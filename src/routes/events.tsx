@@ -193,7 +193,7 @@ const HowItWorks = () => (
                 {step.number}
               </span>
               <h3 className="m-0 text-xl font-bold">{step.title}</h3>
-              <p className="m-0 text-sm leading-relaxed text-dim">
+              <p className="m-0 text-sm/relaxed text-dim">
                 {step.description}
               </p>
             </motion.div>
