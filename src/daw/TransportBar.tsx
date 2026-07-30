@@ -6,6 +6,7 @@ import { useEngine } from "./hooks/useEngine";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useRafLoop } from "./hooks/useRafLoop";
 import { scrollToId } from "./lab-utils";
+import { HoverInfoModeToggle } from "./components/HoverInfo";
 
 type NavItem = { id?: string; path?: string; label: string; num: string };
 
@@ -299,6 +300,7 @@ export function TransportBar() {
         >
           <MenuIcon open={showMenu} />
         </button>
+        <HoverInfoModeToggle />
         <CpuMeter />
         <MemMeter />
       </header>
