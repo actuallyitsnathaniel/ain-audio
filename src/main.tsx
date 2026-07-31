@@ -19,6 +19,8 @@ const WorshipPage = lazy(() => import("../src/routes/worship"));
 const UsageAndAiPolicy = lazy(
   () => import("../src/routes/usage-and-ai-policy"),
 );
+// eslint-disable-next-line react-refresh/only-export-components
+const Disclaimer = lazy(() => import("../src/routes/disclaimer"));
 
 // Mobile debugging - log device and browser info
 console.log("User Agent:", navigator.userAgent);
@@ -76,6 +78,17 @@ const router = createBrowserRouter([
     ),
     errorElement: <ErrorPage />,
   },
+  {
+    path: "/disclaimer",
+    element: (
+      <Suspense fallback={<Loader />}>
+        <Disclaimer />
+      </Suspense>
+    ),
+    errorElement: <ErrorPage />,
+  },
+  // legacy path → studio (keep old links/bookmarks working)
+  { path: "/beatmaker", element: <Navigate to="/studio" replace />, errorElement: <ErrorPage /> },
   { path: "/secret", element: <Secret />, errorElement: <ErrorPage /> },
 ]);
 

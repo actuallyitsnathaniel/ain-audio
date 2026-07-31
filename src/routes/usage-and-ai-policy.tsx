@@ -4,6 +4,7 @@ import type {PortableTextBlock} from '@portabletext/react'
 import {DawShell} from '../daw/DawShell'
 import SEO from '../components/seo'
 import {fetchPolicyPage} from '../sanity/fetch'
+import {Link} from "react-router-dom"
 
 const CONTACT_EMAIL = 'nathanielrbowman@gmail.com'
 
@@ -149,6 +150,21 @@ const UsageAndAiPolicy = () => {
                   .
                 </p>
               </section>
+
+              <section className="mb-6 break-inside-avoid">
+                <h2 className="font-mono text-accent uppercase tracking-widest text-[12px] mb-2">
+                  Studio users
+                </h2>
+                <p className="text-daw-text leading-relaxed">
+                  If you import or create material in the interactive studio, see
+                  also the{" "}
+                  <Link className="text-accent underline underline-offset-2 hover:text-daw-text" to="/disclaimer">
+                    studio disclaimer
+                  </Link>
+                  .
+                </p>
+              </section>
+
             </div>
           )}
         </article>
