@@ -28,6 +28,8 @@ dist-ssr
 db.json
 .tmp_centinel*
 .tmp_formant*
+TODO.md
+*.tmp*
 
 # showcase capture artifacts
 showcase/
