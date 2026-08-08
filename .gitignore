@@ -30,6 +30,8 @@ db.json
 .tmp_formant*
 TODO.md
 *.tmp*
+.tmp_centinel/
+.tmp_formant/
 
 # showcase capture artifacts
 showcase/
