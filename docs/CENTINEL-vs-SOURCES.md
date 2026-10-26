@@ -1,7 +1,7 @@
 # Centinel vs Auto-Tune patent / Autotalent literature
 
 Front-to-back reading of the three sources Nathaniel flagged, mapped onto live
-Centinel (`src/daw/worklets/centinel-processor.js`, build `g6k-clamp`; LPC freeze `g4c-lpc`).
+Centinel (`src/daw/worklets/centinel-processor.js`, build `g6l-cutfix`; LPC freeze `g4c-lpc`).
 
 Interactive companions (open beside chat):
 [`centinel-vs-autotune.canvas.tsx`](/Users/nate/.cursor/projects/Users-nate-Documents-development-website-ain-actuallyitsnathaniel-audio/canvases/centinel-vs-autotune.canvas.tsx)
@@ -53,9 +53,9 @@ Freeze this core. Do **not** open another detector/slew/ε cut unless a listen s
 - [x] **Hop land vs Cher** (`g6d-hop`) — commit-fast is a fraction of Retune Speed (pop isolated 14ms / run 17ms), not a hard 8ms on every held-note hop. That 8ms was the robotic pop transition.
 - [x] **Phrase edges** (`g6e-edge`) — g6c period-hold does not run on cold start or while RMS is falling. Commit-fast skipped during cold start. Holding lock into the tail was the weirder hard stop.
 - [x] **Isolated hop hold** (`g6f` → `g6g` → **reverted**) — period-hold on every land was rough + CPU. Replaced by `g6h`/`g6i`.
-- [x] **Hop-land rate** (`g6h-hoprate`) — keep last R* through re-detect (no identity flash). E/H still drops lock.
-- [x] **Hop-land no-join** (`g6i-nojoin`) — during hop-land `!trackOk`, no ±cycle insert/delete (stale pe + rate≠1 chewed 8–11s). Delay hard-clamped; R* still chases.
-- [x] **Hop-land clamp** (`g6j` → `g6k-clamp`) — hop-land delay ±0.18 pe around N2 (0.25 still thin on lands; full ±1 chewed).
+- [x] **Hop-land rate** (`g6h-hoprate`) — keep last R* in *state* through re-detect.
+- [x] **Hop-land no-join/clamp** (`g6i`→`g6k`) — **reverted in `g6l`**. `rate≠1` + hard clamp + no joins jittered the read pointer every sample at the rail → thin lands / cutouts.
+- [x] **Cutout fix** (`g6l-cutfix`) — `!trackOk` → splice `rate=1` again (continuous N2 tap). R* still held in state for re-acquire. No hop-land delay clamp.
 - [x] **Envelope post** (`g4a-env`) — LPC preserve after splice; settled `|R*|` + voiced only. Knob is amount. IIR stays warm at amt=0.
 - [x] **LPC level + gate** (`g4b-lpc`) — formant=100% was 0↔1 snaps (12ms xfade on an 8¢ chatter) plus all-pole drain (no gain match). Hysteresis + 40ms xfade + RMS match to splice.
 - [x] **LPC latch** (`g4c-lpc`) — stay open through the park (8¢ off was every land). Failed hop kept last poles (identity flash). Slower k/gain, hop 512. Nathaniel: formant 100% better. LPC frozen.

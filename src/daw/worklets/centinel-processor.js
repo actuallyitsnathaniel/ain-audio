@@ -11,9 +11,8 @@
 // g6e: don't hold E/H lock on cold start / phrase-end — that pitched the tail.
 // g6f/g6g reverted — stale period hold on every hop land was rough + CPU heavy.
 // g6h: hop land keeps last R* through re-detect (no identity flash, no stale-period hold).
-// g6i: hop-land !trackOk — no ±cycle joins (stale pe + rate≠1 chewed 8–11s); clamp delay.
-// g6j: tighter hop-land clamp (±0.25 pe around N2, not full ±1 cycle).
-// g6k: lands still thin — clamp ±0.18 pe.
+// g6i–g6k: no-join + tight clamp while rate≠1 — rail jitter cut audio out (g6l).
+// g6l: !trackOk → splice rate=1 (no delay+=1-r vs hard clamp). Keep R* in state only.
 // g4b: LPC preserve — gain-match + slower gate so formant=100% doesn't snap/fade.
 // g4c: latch preserve through parks (8¢ off was every land); keep last poles on a miss.
 //      Ear: formant 100% better (Nathaniel). LPC frozen.
@@ -24,7 +23,7 @@
 // Splice re-arm: exit onset unity on ONSET_SPLICE_MS even when formant≥0.5 (LPC is a post, not a path).
 //
 // Build stamp — bump when diagnosing "did the worklet reload?" (AudioWorklets do NOT HMR).
-const CENTINEL_BUILD = "2026-08-24g6k-clamp";
+const CENTINEL_BUILD = "2026-09-15g6l-cutfix";
 
 const N = 2048;
 const N2 = N >> 1;
@@ -248,8 +247,6 @@ const COMMIT_FAST_ISOLATED_FRAC = 0.7;
 const COMMIT_FAST_RUN_MS = 160;
 /** Run land ≥ this × knob (pop 20 → 17ms). */
 const COMMIT_FAST_RUN_FRAC = 0.85;
-/** Hop-land re-detect: clamp read delay to ±this × pe around N2 (g6j). Full ±1 chewed. */
-const HOP_LAND_CLAMP_FRAC = 0.18;
 /** Skip humanize stretch while |audibleWant − tgt| exceeds this (cents).
  * 20¢ was still mid-glide — Humanize slowed the finish → pitchy 15–35¢ parks.
  * Gate to near-center so Retune Speed owns the last cents, then breathe. */
@@ -1207,8 +1204,9 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this._ehClarity *= 0.5;
     this._ehFail = 0;
     this._ehHoldMs = 0;
-    // Patent: fail → re-detect. Mid-sustain → rate=1. Hop land (g6h): keep
-    // last R* so splice doesn't identity-flash while E/H re-acquires.
+    // Patent: fail → re-detect. Mid-sustain → rate=1 on the splicer (g6l).
+    // Hop land still keeps R*/_phincSlew in state so re-acquire doesn't restart
+    // from identity — but spliceRate is 1 while !trackOk (no rail jitter).
     if (!keepRate) {
       this.phincfact = 1;
       this._phincSlew = 1;
@@ -1483,53 +1481,39 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
       this._spliceDelay = N2;
       this._spliceInit = true;
     }
-    // Hop-land re-detect: R* still chases (g6h) but ±cycle on a stale pe
-    // chewed 8–11s (g6i) — size the window from hold, no new joins.
-    const hopLandBare = this._hopLandActive() && !this._trackOk;
-    // Cycle_period: E/H when tracking; hop-land hold; else last inphinc.
-    let pe;
-    if (EH_DRIVE && this._trackOk && this._periodSamp > 1) {
-      pe = this._periodSamp;
-      this._splicePeHold = pe;
-    } else if (hopLandBare && this._splicePeHold > 1) {
-      pe = this._splicePeHold;
-    } else if (this.inphinc > 1e-6) {
-      pe = 1 / this.inphinc;
-    } else {
-      pe = sampleRate / Math.max(1e-6, midiToHz(this._lockedDet));
-    }
+    // Cycle_period: E/H when tracking; else last inphinc / locked det.
+    // g6l: do not run rate≠1 without joins (g6i–k rail jitter = cutouts).
+    let pe =
+      EH_DRIVE && this._trackOk && this._periodSamp > 1
+        ? this._periodSamp
+        : this.inphinc > 1e-6
+          ? 1 / this.inphinc
+          : sampleRate / Math.max(1e-6, midiToHz(this._lockedDet));
+    if (!(pe > 1) || pe !== pe) pe = N2 / 8;
     pe = this._clampPe(pe);
-    const r = Math.max(FACT_MIN, Math.min(FACT_MAX, rate));
+    if (EH_DRIVE && this._trackOk && this._periodSamp > 1)
+      this._splicePeHold = pe;
+    let r = Math.max(FACT_MIN, Math.min(FACT_MAX, rate));
+    if (!(r > 0) || r !== r) r = 1;
 
     this._spliceDelay += 1 - r;
+    if (this._spliceDelay !== this._spliceDelay) this._spliceDelay = N2;
     if (this._spliceXf > 0) this._spliceXfDelay += 1 - r;
 
-    const minD = hopLandBare
-      ? Math.max(
-          pe * 0.35,
-          N2 - pe * HOP_LAND_CLAMP_FRAC,
-        )
-      : Math.max(pe * 0.35, N2 - pe);
-    const maxD = hopLandBare
-      ? Math.min(N - pe - 4, N2 + pe * HOP_LAND_CLAMP_FRAC)
-      : Math.min(N - pe - 4, N2 + pe);
+    const minD = Math.max(pe * 0.35, N2 - pe);
+    const maxD = Math.min(N - pe - 4, N2 + pe);
     const before = this._spliceDelay;
     // Patent: ± one Cycle_period. Do not start another join while a seam
     // is still fading — overlapping xfades warble on note runs (g6a).
-    // Hop-land bare: hard-clamp only (no insert/delete chew).
-    const canJoin = this._spliceXf <= 0 && !hopLandBare;
+    const canJoin = this._spliceXf <= 0;
     if (canJoin && this._spliceDelay < minD)
       this._spliceDelay += this._alignedPe(this._spliceDelay, pe, 1);
     else if (canJoin && this._spliceDelay > maxD)
       this._spliceDelay -= this._alignedPe(this._spliceDelay, pe, -1);
-    else if (hopLandBare) {
-      if (this._spliceDelay < minD) this._spliceDelay = minD;
-      if (this._spliceDelay > maxD) this._spliceDelay = maxD;
-    }
     if (this._spliceDelay < 4) this._spliceDelay = 4;
     if (this._spliceDelay > N - 4) this._spliceDelay = N - 4;
 
-    if (this._spliceDelay !== before && canJoin) {
+    if (this._spliceDelay !== before) {
       this._spliceXfDelay = before;
       this._spliceXfN = Math.max(8, Math.min(48, pe * 0.25));
       this._spliceXf = 1;
@@ -2878,13 +2862,13 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
       let wetL;
       let wetR;
       if (this._on && this._useCycleSplice()) {
-        // rate=1 while unity / unarmed → wet ≈ latency-dry (delay stays ~N2)
-        const hopLand = this._hopLandActive();
+        // rate=1 while unity / unarmed / !trackOk → wet ≈ latency-dry.
+        // g6l: do NOT keep rate≠1 on hop land without joins (g6i–k cutouts).
         const spliceRate =
           !this._armed ||
           this._onsetUnity ||
           this._edgeQuiet ||
-          (!this._trackOk && !hopLand)
+          !this._trackOk
             ? 1
             : this._phincSlew;
         const pair = this._cycleSpliceSample(spliceRate);
