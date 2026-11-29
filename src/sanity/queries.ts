@@ -38,3 +38,39 @@ export const AUDIO_PRESS_QUERY = defineQuery(`*[_type == "pressItem" && site._re
 export const AUDIO_POLICY_QUERY = defineQuery(`*[_type == "page" && slug.current == "usage-and-ai-policy"][0]{
   title, summary, body, seo
 }`)
+
+export const WORSHIP_PAGE_QUERY = defineQuery(`*[_type == "worshipPage" && _id == "worshipPage"][0]{
+  seo,
+  ogImage,
+  hero{
+    eyebrow,
+    headlineLines,
+    subhead,
+    ctaLabel,
+    secondaryCtaLabel,
+    image
+  },
+  services[]{icon, title, blurb, bullets},
+  steps[]{number, title, description},
+  stepsImage,
+  experience[]{organization, location, role, start, end, bullets, group},
+  experienceCallout,
+  rig[]{label, value},
+  recordings[]{label, date, youtubeId, startSeconds},
+  recordingsCaption,
+  faq[]{question, answer},
+  cta{
+    heading,
+    body,
+    email,
+    emailSubject,
+    instagram,
+    "resumeUrl": resumeFile.asset->url
+  }
+}`)
+
+export const WORSHIP_TESTIMONIALS_QUERY = defineQuery(
+  `*[_type == "testimonial" && category == "worship"] | order(_createdAt desc){
+    name, role, date, platform, quote, category, rating
+  }`,
+)

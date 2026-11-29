@@ -1,22 +1,16 @@
-import { useState } from "react";
 import { motion } from "framer-motion";
 
 import { DawShell } from "../daw/DawShell";
 import { TrackSection } from "../daw/components/TrackSection";
 import { SectionHead } from "../daw/components/SectionHead";
+import { ServiceCards } from "../daw/components/ServiceCards";
+import { FaqAccordion } from "../daw/components/FaqAccordion";
+import { TestimonialCard } from "../daw/components/TestimonialCard";
+import { ctaAccent, ctaBtn } from "../daw/components/cta-styles";
 import SEO from "../components/seo";
 import heroPhoto from "../assets/images/event-photos/ryland-21.jpg";
 import actionPhoto from "../assets/images/event-photos/6-29-19-6.jpg";
 import { fadeUp, stagger } from "../lib/animation";
-
-const ctaAccent =
-  "px-8 py-3 rounded-[3px] border border-accent bg-accent text-[#111] text-lg font-semibold " +
-  "transition-colors duration-150 hover:bg-[color-mix(in_srgb,var(--accent)_85%,white)] " +
-  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
-const ctaBtn =
-  "px-8 py-3 rounded-[3px] border border-line2 bg-panel text-dim text-lg font-semibold " +
-  "transition-colors duration-150 hover:border-dim hover:bg-panel2 hover:text-daw-text " +
-  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 // ─── Hero ────────────────────────────────────────────────────────────────────
 
@@ -133,33 +127,7 @@ const Services = () => (
       <motion.div variants={fadeUp}>
         <SectionHead num="01" title="what i do" />
       </motion.div>
-      <motion.div
-        className="grid grid-cols-1 md:grid-cols-3 gap-6"
-        variants={stagger}
-      >
-        {services.map((s) => (
-          <motion.div
-            key={s.title}
-            className="flex flex-col gap-4 rounded-sm border border-line bg-panel p-8 text-left
-              transition-[border-color,transform] duration-150 hover:-translate-y-0.5 hover:border-line2"
-            variants={fadeUp}
-          >
-            <span className="text-3xl text-accent">{s.icon}</span>
-            <h3 className="text-2xl font-bold">{s.title}</h3>
-            <p className="text-dim text-sm leading-relaxed">{s.description}</p>
-            <ul className="mt-2 flex flex-col gap-2">
-              {s.details.map((d) => (
-                <li
-                  key={d}
-                  className="text-sm text-faint flex items-center gap-2"
-                >
-                  <span className="text-accent">—</span> {d}
-                </li>
-              ))}
-            </ul>
-          </motion.div>
-        ))}
-      </motion.div>
+      <ServiceCards services={services} />
     </motion.div>
   </TrackSection>
 );
@@ -249,15 +217,6 @@ const reviews = [
   },
 ];
 
-const Stars = () => (
-  <span
-    className="text-accent text-lg tracking-wider"
-    aria-label="5 out of 5 stars"
-  >
-    ★★★★★
-  </span>
-);
-
 const Reviews = () => (
   <TrackSection id="reviews" label="reviews" rail="03">
     <motion.div
@@ -274,31 +233,17 @@ const Reviews = () => (
         className="grid grid-cols-1 md:grid-cols-2 gap-6"
         variants={stagger}
       >
-        {reviews.map((r, i) => (
-          <motion.div
-            key={i}
-            className="flex flex-col gap-4 rounded-sm border border-line bg-panel p-8 text-left"
-            variants={fadeUp}
-          >
-            <Stars />
-            <p className="text-daw-text text-sm leading-relaxed italic">
-              &ldquo;{r.quote}&rdquo;
-            </p>
-            <div className="mt-auto pt-4 border-t border-line flex justify-between items-end">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-sm font-semibold">{r.name}</span>
-                <span className="font-mono text-xs text-faint">
-                  {r.eventType}
-                </span>
-              </div>
-              <div className="flex flex-col items-end gap-0.5">
-                <span className="font-mono text-xs text-faint">{r.date}</span>
-                <span className="font-mono text-xs text-accent">
-                  {r.platform}
-                </span>
-              </div>
-            </div>
-          </motion.div>
+        {reviews.map((r) => (
+          <TestimonialCard
+            key={r.name}
+            t={{
+              name: r.name,
+              role: r.eventType,
+              date: r.date,
+              platform: r.platform,
+              quote: r.quote,
+            }}
+          />
         ))}
       </motion.div>
     </motion.div>
@@ -334,41 +279,6 @@ const faqs = [
   },
 ];
 
-const FAQItem = ({ q, a }: { q: string; a: string }) => {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div className="border-b border-line">
-      <button
-        className="w-full flex justify-between items-center py-5 text-left gap-4
-          hover:text-dim transition-colors duration-150
-          focus:outline-none focus-visible:underline focus-visible:decoration-daw-text focus-visible:underline-offset-4"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-      >
-        <span className="text-base font-semibold">{q}</span>
-        <span
-          className={`text-accent text-xl leading-none transition-transform duration-200 ${
-            open ? "rotate-45" : "rotate-0"
-          }`}
-        >
-          +
-        </span>
-      </button>
-      {open && (
-        <motion.p
-          className="pb-5 text-sm text-dim leading-relaxed"
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2 }}
-        >
-          {a}
-        </motion.p>
-      )}
-    </div>
-  );
-};
-
 const FAQ = () => (
   <TrackSection id="faq" label="faq" rail="04">
     <motion.div
@@ -382,9 +292,7 @@ const FAQ = () => (
         <SectionHead num="04" title="faq" />
       </motion.div>
       <motion.div variants={fadeUp}>
-        {faqs.map((item) => (
-          <FAQItem key={item.q} {...item} />
-        ))}
+        <FaqAccordion items={faqs} />
       </motion.div>
     </motion.div>
   </TrackSection>

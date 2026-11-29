@@ -14,6 +14,8 @@ const ProjectPage = lazy(() => import("../src/routes/music/project-page"));
 // eslint-disable-next-line react-refresh/only-export-components
 const EventsPage = lazy(() => import("../src/routes/events"));
 // eslint-disable-next-line react-refresh/only-export-components
+const WorshipPage = lazy(() => import("../src/routes/worship"));
+// eslint-disable-next-line react-refresh/only-export-components
 const UsageAndAiPolicy = lazy(
   () => import("../src/routes/usage-and-ai-policy"),
 );
@@ -46,6 +48,15 @@ const router = createBrowserRouter([
     element: (
       <Suspense fallback={<Loader />}>
         <EventsPage />
+      </Suspense>
+    ),
+    errorElement: <ErrorPage />,
+  },
+  {
+    path: "/worship",
+    element: (
+      <Suspense fallback={<Loader />}>
+        <WorshipPage />
       </Suspense>
     ),
     errorElement: <ErrorPage />,

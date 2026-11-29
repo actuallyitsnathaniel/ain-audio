@@ -12,6 +12,7 @@ const NAV: { id?: string; path?: string; label: string; num: string }[] = [
   { id: "projects", label: "projects", num: "02" },
   { id: "press", label: "press", num: "03" },
   { path: "/events", label: "events", num: "04" },
+  { path: "/worship", label: "worship", num: "05" },
 ];
 
 // Top-bar play/pause + time readout, with a hover tooltip showing the current
@@ -139,15 +140,27 @@ export function TransportBar() {
       </button>
       <MiniTransport />
       <nav className="ml-auto flex gap-0.5 max-[760px]:gap-0">
-        {NAV.map((n) => (
-          <button
-            key={n.path ?? n.id}
-            className="rounded-[3px] px-2.5 py-1.5 font-mono text-[11px] tracking-[0.06em] whitespace-nowrap text-dim transition-[color,background] duration-150 hover:bg-panel2 hover:text-daw-text max-[760px]:px-[7px]"
-            onClick={() => (n.path ? navigate(n.path) : goToSection(n.id!))}
-          >
-            <span className="mr-0.5 text-faint">{n.num}</span> {n.label}
-          </button>
-        ))}
+        {NAV.map((n) => {
+          const active = Boolean(n.path && location.pathname === n.path);
+          return (
+            <button
+              key={n.path ?? n.id}
+              className={
+                "rounded-[3px] px-2.5 py-1.5 font-mono text-[11px] tracking-[0.06em] whitespace-nowrap transition-[color,background] duration-150 max-[760px]:px-[7px] " +
+                (active
+                  ? "bg-panel2 text-accent"
+                  : "text-dim hover:bg-panel2 hover:text-daw-text")
+              }
+              aria-current={active ? "page" : undefined}
+              onClick={() => (n.path ? navigate(n.path) : goToSection(n.id!))}
+            >
+              <span className={"mr-0.5 " + (active ? "text-accent" : "text-faint")}>
+                {n.num}
+              </span>{" "}
+              {n.label}
+            </button>
+          );
+        })}
       </nav>
       <CpuMeter />
       <MemMeter />
