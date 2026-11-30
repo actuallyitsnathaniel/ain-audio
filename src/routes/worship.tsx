@@ -162,18 +162,18 @@ function ImageBand({
   /** Desktop: image first (left) or last (right). Mobile stack follows the same order. */
   imageAt: "start" | "end";
 }) {
+  // Plain div — do not wrap the photo in fadeUp; staggered opacity can stick at 0.
   const imageTile = imageUrl ? (
-    <motion.div
+    <div
       key="band-image"
-      className="min-h-64 overflow-hidden bg-panel md:min-h-0 md:h-full"
-      variants={fadeUp}
+      className="relative min-h-64 overflow-hidden bg-panel md:min-h-full"
     >
       <img
         src={imageUrl}
         alt={imageAlt}
-        className="block h-full w-full min-h-64 object-cover object-center grayscale-20 md:min-h-full"
+        className="absolute inset-0 size-full object-cover object-center grayscale-20"
       />
-    </motion.div>
+    </div>
   ) : null;
 
   const itemTiles = items.map((item) => (
