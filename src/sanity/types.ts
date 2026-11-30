@@ -86,6 +86,7 @@ export type SanityWorshipPage = {
     title?: string
     description?: string
   }>
+  servicesImage?: SanityImage
   stepsImage?: SanityImage
   experience?: Array<{
     organization?: string

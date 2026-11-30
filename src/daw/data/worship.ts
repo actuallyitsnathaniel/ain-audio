@@ -21,6 +21,8 @@ export type WorshipPageContent = {
     imageAlt: string;
   };
   services: ServiceCard[];
+  servicesImageUrl?: string;
+  servicesImageAlt: string;
   steps: Array<{ number: string; title: string; description: string }>;
   stepsImageUrl?: string;
   stepsImageAlt: string;
@@ -115,7 +117,8 @@ export const localWorship: WorshipPageContent = {
         "arrives early with my own rig and in-ears, line-checks fast, and serves the room.",
     },
   ],
-  stepsImageAlt: "Nathaniel Bowman playing in a worship setting",
+  servicesImageAlt: "Nathaniel Bowman playing electric guitar",
+  stepsImageAlt: "Nathaniel Bowman in a worship setting",
   experience: [
     {
       organization: "A Home in LA (Glendale Church)",

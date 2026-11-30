@@ -3,9 +3,12 @@ import {apiVersion, assertSanityEnv, dataset, projectId} from './env'
 
 assertSanityEnv()
 
+const isDev = import.meta.env.DEV
+
 export const client = createClient({
   projectId,
   dataset,
   apiVersion,
-  useCdn: true,
+  // Skip the API CDN in local/dev so schema/content renames show up immediately.
+  useCdn: !isDev,
 })

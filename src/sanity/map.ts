@@ -93,9 +93,15 @@ export function portableTextToParagraphs(
     .filter(Boolean)
 }
 
-function imageUrl(image: SanityWorshipPage['ogImage'], width = 1200) {
+function imageUrl(
+  image: SanityWorshipPage['ogImage'],
+  width = 900,
+  height?: number,
+) {
   if (!image?.asset) return undefined
-  return urlFor(image).width(width).auto('format').url()
+  let builder = urlFor(image).width(width).quality(72).auto('format')
+  if (height) builder = builder.height(height).fit('crop')
+  return builder.url()
 }
 
 export function mapWorshipPage(
@@ -202,12 +208,15 @@ export function mapWorshipPage(
       subhead: doc.hero?.subhead || base.hero.subhead,
       ctaLabel: doc.hero?.ctaLabel || base.hero.ctaLabel,
       secondaryCtaLabel: doc.hero?.secondaryCtaLabel || base.hero.secondaryCtaLabel,
-      imageUrl: imageUrl(doc.hero?.image, 900) || base.hero.imageUrl,
+      imageUrl: imageUrl(doc.hero?.image, 720, 960) || base.hero.imageUrl,
       imageAlt: doc.hero?.image?.alt || base.hero.imageAlt,
     },
     services,
+    servicesImageUrl:
+      imageUrl(doc.servicesImage, 640, 800) || base.servicesImageUrl,
+    servicesImageAlt: doc.servicesImage?.alt || base.servicesImageAlt,
     steps,
-    stepsImageUrl: imageUrl(doc.stepsImage, 900) || base.stepsImageUrl,
+    stepsImageUrl: imageUrl(doc.stepsImage, 1200, 514) || base.stepsImageUrl,
     stepsImageAlt: doc.stepsImage?.alt || base.stepsImageAlt,
     experience,
     experienceCallout: doc.experienceCallout || base.experienceCallout,

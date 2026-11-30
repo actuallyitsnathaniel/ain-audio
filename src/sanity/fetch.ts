@@ -54,9 +54,12 @@ export async function fetchPolicyPage() {
 }
 
 export async function fetchWorshipPage() {
+  // Live API for this page so newly renamed fields (e.g. servicesImage) aren't
+  // stuck behind a CDN-cached document shape during local iteration.
+  const live = client.withConfig({useCdn: false})
   const [doc, testimonials] = await Promise.all([
-    client.fetch<SanityWorshipPage | null>(WORSHIP_PAGE_QUERY),
-    client.fetch<SanityTestimonial[]>(WORSHIP_TESTIMONIALS_QUERY),
+    live.fetch<SanityWorshipPage | null>(WORSHIP_PAGE_QUERY),
+    live.fetch<SanityTestimonial[]>(WORSHIP_TESTIMONIALS_QUERY),
   ])
   return mapWorshipPage(doc, testimonials)
 }

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
+import {
+  motion,
+  useReducedMotion,
+  useScroll,
+  useTransform,
+} from "framer-motion";
 
 import { DawShell } from "../daw/DawShell";
 import { TrackSection } from "../daw/components/TrackSection";
@@ -111,13 +116,13 @@ const Hero = ({ content }: { content: WorshipPageContent }) => {
 
         <motion.div
           ref={bandRef}
-          className="relative aspect-[4/5] min-h-72 w-full overflow-hidden border border-line md:aspect-auto md:min-h-[28rem] md:self-stretch"
+          className="relative aspect-[3/4] w-full max-h-[min(70vh,36rem)] overflow-hidden border border-line md:max-h-[32rem]"
           variants={fadeUp}
         >
           <motion.img
             src={img}
             alt={hero.imageAlt}
-            className="absolute inset-0 h-[112%] w-full object-cover object-top grayscale-20"
+            className="absolute inset-0 h-[115%] w-full object-cover object-bottom"
             style={{ y: imgY }}
           />
           <div
@@ -130,10 +135,89 @@ const Hero = ({ content }: { content: WorshipPageContent }) => {
   );
 };
 
-// ─── Services: setlist rows, not a 3-up card grid ────────────────────────────
+// ─── Shared 4-tile band (image + 3 items), image start or end ────────────────
 
-const Services = ({ content }: { content: WorshipPageContent }) => (
-  <TrackSection id="services" label="services" rail="01" fill={false}>
+type BandItem = {
+  key: string;
+  number: string;
+  title: string;
+  description: string;
+  icon?: string;
+  details?: string[];
+};
+
+function ImageBand({
+  num,
+  title,
+  items,
+  imageUrl,
+  imageAlt,
+  imageAt,
+}: {
+  num: string;
+  title: string;
+  items: BandItem[];
+  imageUrl?: string;
+  imageAlt: string;
+  /** Desktop: image first (left) or last (right). Mobile stack follows the same order. */
+  imageAt: "start" | "end";
+}) {
+  const imageTile = imageUrl ? (
+    <motion.div
+      key="band-image"
+      className="min-h-64 overflow-hidden bg-panel md:min-h-0 md:h-full"
+      variants={fadeUp}
+    >
+      <img
+        src={imageUrl}
+        alt={imageAlt}
+        className="block h-full w-full min-h-64 object-cover object-center grayscale-20 md:min-h-full"
+      />
+    </motion.div>
+  ) : null;
+
+  const itemTiles = items.map((item) => (
+    <motion.article
+      key={item.key}
+      className="flex flex-col gap-4 bg-panel p-6 xl:p-7"
+      variants={fadeUp}
+    >
+      <span className="font-mono text-[11px] tracking-[0.14em] text-faint">
+        {item.number}
+      </span>
+      <h3 className="m-0 flex items-baseline gap-2 text-xl font-bold tracking-[-0.02em]">
+        {item.icon ? (
+          <span className="font-normal text-accent" aria-hidden>
+            {item.icon}
+          </span>
+        ) : null}
+        {item.title}
+      </h3>
+      <p className="m-0 text-sm leading-relaxed text-dim">{item.description}</p>
+      {item.details && item.details.length > 0 ? (
+        <ul className="mt-auto m-0 flex flex-col gap-1.5 p-0 pt-2">
+          {item.details.map((d) => (
+            <li
+              key={d}
+              className="flex list-none items-start gap-2 font-mono text-[11px] leading-snug tracking-[0.04em] text-faint"
+            >
+              <span className="mt-px text-accent" aria-hidden>
+                —
+              </span>
+              <span>{d}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </motion.article>
+  ));
+
+  const tiles =
+    imageAt === "end"
+      ? [...itemTiles, imageTile]
+      : [imageTile, ...itemTiles];
+
+  return (
     <motion.div
       initial="hidden"
       whileInView="visible"
@@ -142,88 +226,56 @@ const Services = ({ content }: { content: WorshipPageContent }) => (
       className="flex flex-col"
     >
       <motion.div variants={fadeUp}>
-        <SectionHead num="01" title="what i do" />
+        <SectionHead num={num} title={title} />
       </motion.div>
-      <div className="flex flex-col">
-        {content.services.map((s, i) => (
-          <motion.article
-            key={s.title}
-            className="grid grid-cols-[2.5rem_1fr] gap-x-4 gap-y-3 border-b border-line py-6 md:grid-cols-[2.5rem_minmax(12rem,18rem)_1fr] md:gap-x-8 md:py-7"
-            variants={fadeUp}
-          >
-            <span className="pt-1.5 font-mono text-[11px] tracking-[0.14em] text-faint">
-              {String(i + 1).padStart(2, "0")}
-            </span>
-            <h3 className="m-0 flex items-baseline gap-2.5 text-xl font-bold tracking-[-0.02em] md:text-2xl">
-              <span className="text-[0.9em] font-normal text-accent" aria-hidden>
-                {s.icon}
-              </span>
-              {s.title}
-            </h3>
-            <div className="col-start-2 flex flex-col gap-3 md:col-start-3 md:row-start-1 md:row-span-2">
-              <p className="m-0 max-w-xl text-sm leading-relaxed text-dim md:text-base">
-                {s.description}
-              </p>
-              <ul className="m-0 flex flex-col gap-1.5 p-0">
-                {s.details.map((d) => (
-                  <li
-                    key={d}
-                    className="flex list-none items-start gap-2 font-mono text-[11px] leading-snug tracking-[0.04em] text-faint"
-                  >
-                    <span className="mt-px text-accent" aria-hidden>
-                      —
-                    </span>
-                    <span>{d}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </motion.article>
-        ))}
-      </div>
+      <motion.div
+        className={
+          "grid grid-cols-1 gap-px overflow-hidden rounded-sm border border-line bg-line " +
+          (imageUrl ? "md:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3")
+        }
+        variants={stagger}
+      >
+        {tiles}
+      </motion.div>
     </motion.div>
+  );
+}
+
+const Services = ({ content }: { content: WorshipPageContent }) => (
+  <TrackSection id="services" label="services" rail="01" fill={false}>
+    <ImageBand
+      num="01"
+      title="what i do"
+      imageAt="start"
+      imageUrl={content.servicesImageUrl}
+      imageAlt={content.servicesImageAlt}
+      items={content.services.map((s, i) => ({
+        key: s.title,
+        number: String(i + 1).padStart(2, "0"),
+        title: s.title,
+        description: s.description,
+        icon: s.icon,
+        details: s.details,
+      }))}
+    />
   </TrackSection>
 );
 
-// ─── How it works: wide photo band + horizontal process ──────────────────────
-
 const HowItWorks = ({ content }: { content: WorshipPageContent }) => (
   <TrackSection id="how-it-works" label="how it works" rail="02" fill={false}>
-    <motion.div
-      initial="hidden"
-      whileInView="visible"
-      viewport={{ once: true, margin: "-60px" }}
-      variants={stagger}
-      className="flex flex-col gap-6"
-    >
-      <motion.div variants={fadeUp}>
-        <SectionHead num="02" title="how it works" />
-      </motion.div>
-
-      <motion.ol
-        className="m-0 grid list-none grid-cols-1 gap-0 border-t border-line p-0 md:grid-cols-3 md:border-t-0"
-        variants={stagger}
-      >
-        {content.steps.map((step, i) => (
-          <motion.li
-            key={step.number}
-            className={
-              "relative flex flex-col gap-2 border-line py-5 md:px-6 md:py-0 " +
-              (i > 0 ? "border-t md:border-t-0 md:border-l md:pl-8" : "md:pl-0")
-            }
-            variants={fadeUp}
-          >
-            <span className="font-mono text-[22px] leading-none tracking-[-0.04em] text-accent">
-              {step.number}
-            </span>
-            <h3 className="m-0 text-lg font-bold">{step.title}</h3>
-            <p className="m-0 max-w-xs text-sm leading-relaxed text-dim">
-              {step.description}
-            </p>
-          </motion.li>
-        ))}
-      </motion.ol>
-    </motion.div>
+    <ImageBand
+      num="02"
+      title="how it works"
+      imageAt="end"
+      imageUrl={content.stepsImageUrl}
+      imageAlt={content.stepsImageAlt}
+      items={content.steps.map((step) => ({
+        key: step.number,
+        number: step.number,
+        title: step.title,
+        description: step.description,
+      }))}
+    />
   </TrackSection>
 );
 
@@ -335,7 +387,9 @@ const Rig = ({ content }: { content: WorshipPageContent }) => (
             <span className="font-mono text-[11px] tracking-[0.14em] text-accent">
               {item.label}
             </span>
-            <span className="text-sm leading-relaxed text-dim">{item.value}</span>
+            <span className="text-sm leading-relaxed text-dim">
+              {item.value}
+            </span>
           </motion.div>
         ))}
       </motion.div>
@@ -436,7 +490,10 @@ const FAQ = ({
       variants={stagger}
       className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,16rem)_1fr] lg:gap-16"
     >
-      <motion.div variants={fadeUp} className="lg:sticky lg:top-20 lg:self-start">
+      <motion.div
+        variants={fadeUp}
+        className="lg:sticky lg:top-20 lg:self-start"
+      >
         <SectionHead num={rail} title="faq" />
         <p className="mt-3 m-0 max-w-[28ch] text-sm text-dim">
           practical questions churches usually ask before a sunday.
@@ -542,8 +599,11 @@ const Worship = () => {
       .then((data) => {
         if (!cancelled) setContent(data);
       })
-      .catch(() => {
-        /* keep local defaults */
+      .catch((err: unknown) => {
+        console.error(
+          "[worship] Sanity fetch failed; using local defaults",
+          err,
+        );
       });
     return () => {
       cancelled = true;

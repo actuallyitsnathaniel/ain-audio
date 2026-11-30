@@ -51,6 +51,7 @@ export const WORSHIP_PAGE_QUERY = defineQuery(`*[_type == "worshipPage" && _id =
     image
   },
   services[]{icon, title, blurb, bullets},
+  servicesImage,
   steps[]{number, title, description},
   stepsImage,
   experience[]{organization, location, role, start, end, bullets, group},
