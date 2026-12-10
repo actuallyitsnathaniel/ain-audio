@@ -1,0 +1,489 @@
+# 03 — State machine catalogue
+
+Every stateful subsystem in the engine, written down. For each machine:
+
+- **As-is** — the fields that encode it *today* (commit `9ab1c82`) and where. Traced from code.
+- **Target** — the explicit machine we implement in Phase 3 (a TypeScript discriminated union +
+  a pure `transition(state, event) → state | Rejected` function + a side-effect runner).
+- **Invariants** — things that must always be true. These become dev-mode assertions and tests.
+
+Conventions for the target machines:
+
+```ts
+// one module per machine: src/daw/engine/<area>/fsm.ts
+type State = { tag: "idle" } | { tag: "playing"; anchor: Anchor } | …;   // data lives IN the state
+type Event = { type: "PLAY"; fromBeat: number } | …;
+function transition(s: State, e: Event): State | Rejected;               // pure, table-tested
+// effects (start sources, schedule, emit) run in a separate runner after a successful transition
+```
+
+Rejected transitions are **no-ops in production and throw in dev**, so the scattered
+`if (this.bouncing) return;` guards become one table.
+
+Diagrams are Mermaid (render on GitHub; Zed needs an extension or the GitHub view).
+
+Index:
+1. [AudioContext lifecycle](#1-audiocontext-lifecycle)
+2. [Lab track loader](#2-lab-track-loader)
+3. [Lab A/B playback](#3-lab-ab-playback)
+4. [Transport](#4-transport) ← the central one
+5. [Launch quantize queue](#5-launch-quantize-queue)
+6. [Loop brace](#6-loop-brace)
+7. [Recording](#7-recording)
+8. [Audio input device](#8-audio-input-device)
+9. [Web MIDI access](#9-web-midi-access)
+10. [Worklet / WASM module loading](#10-worklet--wasm-module-loading)
+11. [Realtime bounce](#11-realtime-bounce)
+12. [Library preview](#12-library-preview)
+13. [Undo / redo](#13-undo--redo)
+14. [Synth voice](#14-synth-voice)
+15. [FX chain rewire](#15-fx-chain-rewire)
+16. [Persistence / save](#16-persistence--save)
+17. [UI machines — to trace in Phase 0](#17-ui-machines--to-trace-in-phase-0)
+
+---
+
+## 1. AudioContext lifecycle
+
+**As-is** — `ctx: AudioContext | null` (`engine.ts` field), created lazily in `ensureCtx()`
+(`engine.ts:724-737`), which also calls `resume()` without awaiting it. No `statechange`
+listener. Output device via `applyOutputSink()`.
+
+**Gaps:** no handling of `"interrupted"` (Safari/iOS), no recovery when the sink device
+disappears, no "needs gesture" state for the UI to prompt on.
+
+**Target**
+
+```mermaid
+stateDiagram-v2
+  [*] --> none
+  none --> needsGesture: engine used before user gesture
+  none --> starting: GESTURE / create ctx
+  needsGesture --> starting: GESTURE
+  starting --> running: ctx.state = running
+  starting --> failed: constructor or resume throws
+  running --> suspended: SUSPEND / statechange=suspended
+  running --> interrupted: statechange=interrupted
+  suspended --> starting: GESTURE / resume()
+  interrupted --> running: statechange=running
+  interrupted --> suspended: statechange=suspended
+  running --> closed: CLOSE
+  failed --> starting: RETRY
+  closed --> [*]
+```
+
+**Invariants:** nothing schedules audio unless state is `running` · the Transport receives
+`CONTEXT_LOST` on `suspended`/`interrupted`/`closed` and moves to `stopped` (no silent "playing"
+with a dead clock) · `resume()` is awaited and its failure surfaces.
+
+## 2. Lab track loader
+
+**As-is** — `loading`, `ready`, `error`, `track`, `buffers`, `duration` (`engine.ts:1021-1083`).
+Supersession is handled with `if (this.track !== track) return` after each await (good).
+
+**Bug R3:** retrying a track that failed: `setTrackMeta` early-returns on same id, so `error` is
+never cleared → `loading && error` at the same time.
+
+**Target**
+
+```mermaid
+stateDiagram-v2
+  [*] --> empty
+  empty --> meta: SET_TRACK(track)
+  meta --> loading: LOAD
+  loading --> ready: decoded(track === current)
+  loading --> failed: fetch/decode error
+  loading --> loading: SET_TRACK(other) / abort + restart
+  failed --> loading: RETRY (clears error)
+  ready --> meta: SET_TRACK(other)
+```
+
+State carries its data: `{tag:"ready", track, buffers, duration}` · `{tag:"failed", track, error}`.
+
+**Invariants:** exactly one of `loading | ready | failed` per track · `buffers` exist iff `ready`.
+
+## 3. Lab A/B playback
+
+**As-is** — `playing`, `_offset`, `_startCtx`, `_srcs` (`play`/`pause`/`seek`,
+`engine.ts:1172-1214`). Position persisted per track in `localStorage` (`ain-pos:<id>`).
+
+**Target**
+
+```mermaid
+stateDiagram-v2
+  [*] --> stopped
+  stopped --> playing: PLAY [loader=ready] / startSources(offset)
+  playing --> stopped: PAUSE / offset = position; stopSources; savePos
+  playing --> playing: SEEK(t) / stopSources; startSources(t)
+  stopped --> stopped: SEEK(t) / offset = t
+  playing --> stopped: TRACK_CHANGED / CONTEXT_LOST
+```
+
+**Invariants (from AUDIO.md, must survive every refactor):** both A/B sources start on the
+**same context sample** (phase lock) · start/stop use the declick ramp (`DECLICK = 12 ms`) on the
+tap gains, never on source timing.
+
+## 4. Transport
+
+The central machine. Owns "what is driving the graph right now".
+
+**As-is** — nine fields spread over the class:
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `playing` | lab player | A/B track playing |
+| `sequencePlaying` | sequencer | clock running |
+| `transportMode` | `"track" \| "sequence"` | which of the two drives `sum` |
+| `arrangeMode` | | sequencer is playing the arrangement (vs a lab clip) |
+| `recording` | `engine.ts:2465` | a take is open |
+| `bouncing` | `engine.ts:5468` | a bounce owns the transport |
+| `_pendingLaunch` | | quantized seek queued |
+| `_libPreview` | | library audition playing |
+| `inCountIn()` | derived | anchor is in the future |
+
+Mutual exclusion today is enforced by hand: `play()` stops the sequencer, `playSequence()`
+pauses the lab, every user verb starts with `if (this.bouncing) return;`.
+
+**Target** — one union. Recording and bounce become *sub-states of playing*, not parallel flags:
+
+```ts
+type TransportState =
+  | { tag: "stopped"; cursorBeat: number }
+  | { tag: "labPlaying"; trackId: string }                      // A/B lab
+  | { tag: "clipPlaying"; clipId: string; anchor: Anchor }       // lab clip / piano-roll audition
+  | { tag: "previewing"; bufId: string }                         // library audition
+  | { tag: "countIn"; anchor: Anchor; then: PlayIntent }
+  | { tag: "arrangePlaying"; anchor: Anchor; take?: TakeRef; pending?: Launch }
+  | { tag: "bouncing"; bounceId: number; anchor: Anchor; cancelling: boolean };
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> stopped
+  stopped --> labPlaying: LAB_PLAY
+  stopped --> clipPlaying: CLIP_PLAY
+  stopped --> previewing: PREVIEW(buf)
+  stopped --> countIn: ARR_PLAY [countInBars>0]
+  stopped --> arrangePlaying: ARR_PLAY [countInBars=0]
+  stopped --> bouncing: BOUNCE
+
+  labPlaying --> stopped: LAB_PAUSE
+  labPlaying --> arrangePlaying: ARR_PLAY / stop lab first
+  clipPlaying --> stopped: STOP
+  previewing --> stopped: PREVIEW_END / STOP
+  previewing --> arrangePlaying: ARR_PLAY / stop preview first
+
+  countIn --> arrangePlaying: anchor reached (clock)
+  countIn --> stopped: STOP
+
+  arrangePlaying --> stopped: STOP (cursor=home) / PAUSE (cursor=here)
+  arrangePlaying --> arrangePlaying: SEEK [quant=0] / re-anchor
+  arrangePlaying --> arrangePlaying: SEEK [quant>0] / queue launch (§5)
+  arrangePlaying --> arrangePlaying: BRACE_TOGGLE / reseat · BRACE_EDIT / rematerialize (§6)
+
+  bouncing --> stopped: BOUNCE_DONE / BOUNCE_CANCELLED
+  note right of bouncing
+    every user verb is Rejected here
+    (replaces the N "if bouncing return" guards)
+  end note
+```
+
+**Invariants:** exactly one source drives `sum` (no double-sum — the reason `transportMode`
+exists) · `take` present ⇒ tag is `countIn`/`arrangePlaying` · stopping always releases
+scheduled voices and stops audio-clip sources · `CONTEXT_LOST` from §1 forces `stopped` from any
+state · the stopped cursor is `insertBeat`; the playing cursor is `currentBeat()` (one cursor,
+AUDIO.md).
+
+## 5. Launch quantize queue
+
+**As-is** — `launchQuant` (beats, 0 = off, persisted `ain-launch-quant`), `_pendingLaunch:
+{target, atBeat} | null`, consumed at the top of `schedTick()`; `nextQuantBoundary` respects the
+loop brace. Cleared on stop. Self-check: `launch-quant.check.mjs`.
+
+**Target** — lives inside `arrangePlaying.pending`:
+
+```mermaid
+stateDiagram-v2
+  [*] --> none
+  none --> queued: SEEK(target) [quant>0] / atBeat = nextQuantBoundary
+  queued --> queued: SEEK(target2) / replace target, keep boundary rule
+  queued --> none: clock ≥ atBeat / doSeek(target)
+  queued --> none: STOP
+```
+
+**Invariants:** at most one pending launch · fires in the scheduler tick (T1) or audio thread
+(T2), never from UI code · fire happens *before* the window is scheduled (today's order — keep it).
+
+## 6. Loop brace
+
+**As-is** — `arrangement.loop {on, start, end}`, `loopOn`, `braceFocus`; transport hand-offs
+`reseatTransport(shown)` (engage/disengage) and `rematerializeTransport(shown)` (geometry change),
+`engine.ts:7495-7574`. Semantics are documented in AUDIO.md ("Loop brace mid-playback").
+
+**Target** — two orthogonal small machines:
+
+```mermaid
+stateDiagram-v2
+  state Brace {
+    [*] --> off
+    off --> on: TOGGLE / reseat
+    on --> off: TOGGLE / reseat
+    on --> on: EDIT(geometry) [changed] / rematerialize
+  }
+  state Focus {
+    [*] --> unfocused
+    unfocused --> focused: SELECT_LOOP / CLICK_BODY
+    focused --> unfocused: CLICK_ELSEWHERE / ESC
+  }
+```
+
+**Invariants:** `start < end`, both ≥ 0 · geometry edits that don't move the snapped brace are
+no-ops (today's behavior) · reseat never flushes the lookahead; rematerialize always does · bounce
+forces brace-off for its duration and **restores it** (fixes B3).
+
+## 7. Recording
+
+**As-is** — `recording`, `_recMode: "midi" | "audio" | null`, `_recTarget`, `_recTrackId`,
+`_recStartBeat`, `_recCapturing`, `_recOpen` (held MIDI notes), `_recChunks`, `_punchStarted`,
+`recordStamp` (`engine.ts:2465-2505`, `3422-3530`). Count-in → capture start happens in
+`schedTick` via `maybeStartAudioCapture()` (good: clock-accurate).
+
+**Bug R1:** `beginRecord()` is async and only sets `recording = true` after `await enableInput()`
+and `await ensureAudioCaptureGraph()`; a second press during the permission prompt starts a
+second take.
+
+**Target**
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> arming: RECORD [not bouncing]
+  arming --> idle: input denied / no target / CANCEL
+  arming --> countIn: ready [countInBars>0] / start transport
+  arming --> capturing: ready [countInBars=0] / start transport
+  countIn --> capturing: clock passes anchor
+  countIn --> idle: STOP / discard
+  capturing --> finishing: RECORD / STOP / transport stopped
+  finishing --> idle: take baked (audio) / notes committed (midi)
+  finishing --> idle: bake failed / keep chunks, surface error
+  note right of arming
+    RECORD while arming is Rejected —
+    this is the R1 fix
+  end note
+```
+
+Data per state: `arming {mode, trackId | target}` · `capturing {mode, startBeat, ring}` ·
+`finishing {endBeat}`.
+
+**Invariants:** one take at a time · `pushUndo` happens once, on `arming → countIn|capturing` ·
+audio chunks exist only in `capturing`/`finishing` · open MIDI notes are committed at the stop
+beat (unless still in count-in — today's rule) · capture never allocates on the audio thread
+(Phase 2 ring).
+
+## 8. Audio input device
+
+**As-is** — `inputStatus: "idle" | "pending" | "live" | "denied" | "unsupported"`
+(`engine.ts:2467`), `_inputStream`, `_inputOpenGen` (generation counter cancels stale opens —
+good), auto-retry once without a pinned device on `NotFoundError`/`OverconstrainedError`
+(`openInput`, `engine.ts:2937-3000`). Monitor path is separate (`syncInputMonitor`).
+
+**Target** — keep the shape (it's already nearly an FSM), make it a union and add `lost`:
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> unsupported: no getUserMedia
+  idle --> pending: OPEN
+  pending --> live: stream [gen current]
+  pending --> pending: device gone / retry with default (once)
+  pending --> denied: NotAllowedError
+  pending --> unsupported: NotSupportedError / TypeError
+  live --> lost: track ended / devicechange removed it
+  lost --> pending: REOPEN
+  live --> idle: CLOSE / teardown
+  denied --> pending: OPEN (user retries after fixing permission)
+```
+
+**Invariants:** at most one live `MediaStream` · stale opens stop their tracks · `lost` forces
+Recording to `finishing` (don't keep "recording" silence).
+
+## 9. Web MIDI access
+
+**As-is** — `midiStatus` (string, `engine.ts:2048`), `_midiAccess`, `_midiEnable` (in-flight
+promise dedupe — good), `onstatechange` rewires inputs (`engine.ts:2067-2104`).
+
+**Target:** `idle → requesting → granted(inputs) | denied | unsupported`; `granted` self-loops on
+`statechange`. Type `midiStatus` as a union (it's a bare `string` today).
+
+## 10. Worklet / WASM module loading
+
+**As-is** — memoized promises `_captureWorkletReady`, `_spectralWorkletsReady` that reset to
+`null` on failure to allow retry (`engine.ts:3241-3284`). Dev cache-busting via
+`workletModuleUrl`. Four spectral modules load as one all-or-nothing `Promise.all`.
+
+**Target** (Phase 1 adds the WASM module):
+
+```mermaid
+stateDiagram-v2
+  [*] --> unloaded
+  unloaded --> loading: ENSURE
+  loading --> ready: addModule ok + WASM compiled
+  loading --> failed: error
+  failed --> loading: ENSURE (retry)
+  ready --> unloaded: CONTEXT_CLOSED (modules die with the ctx)
+```
+
+Per module, not all-or-nothing: a failed `centinel` shouldn't take `cliplim` down.
+**Invariants:** a device node is only constructed when its module is `ready` · `ready` is per
+`AudioContext` (a new context starts `unloaded`).
+
+## 11. Realtime bounce
+
+**As-is** — `bouncing`, `bounceId`, `_bounceCancelled`, `_bounceWake`, `_lastMixBounce`
+(`recordMixBounce`, `engine.ts:5474-5566`; `cancelBounce`, `engine.ts:5452`). Runs the real
+transport and records `master` via `MediaRecorder` for `durationMs` measured by `setTimeout`.
+See audit B1–B3.
+
+**Target** (runner swaps to offline in Phase 5; states stay):
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> preparing: BOUNCE(range) [span valid]
+  idle --> idle: BOUNCE [no span] / error "turn on the brace"
+  preparing --> rendering: graph + recorder ready / Transport → bouncing
+  rendering --> cancelling: CANCEL
+  rendering --> encoding: render complete (audio clock, not setTimeout)
+  cancelling --> idle: runner stopped / discard
+  encoding --> done: blob ready / cache for .ain preview
+  encoding --> failed: encoder error
+  done --> idle: ACK
+  failed --> idle: ACK
+```
+
+**Invariants:** saved settings (count-in, metronome, **loop brace**) restored on every exit path ·
+cancelled bounces write nothing · `bounceId` scopes UI to its own bounce · lossless export is
+lossless end-to-end (fixes B1).
+
+## 12. Library preview
+
+**As-is** — `_libPreview: { bufId, src, gain, startedAt } | null`; stopped by arrangement play,
+toggle, and explicit stop (`previewLibrary` / `stopLibraryPreview`, `engine.ts:5970-6014`).
+
+**Target:** folded into Transport as `previewing` (§4). Ended naturally → `PREVIEW_END`.
+
+## 13. Undo / redo
+
+**As-is** — `_undo`, `_redo` stacks of `{a: structuredClone(arrangement), masterVol, scope}`,
+`UNDO_MAX = 60`; coalescing via `_coalesceKey` + `_coalesceAt` with a 1.2 s window
+(`engine.ts:6964-7037`). Scopes (`"arrange"`, `"content:<clipId>"`) let the editor pane prefer
+content undos.
+
+**Coalescing machine (keep the semantics, document them):**
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> gesture: pushUndoCoalesced(k) / push snapshot, key=k
+  gesture --> gesture: pushUndoCoalesced(k) [<1.2s since last] / refresh time only
+  gesture --> gesture: pushUndoCoalesced(k2≠k) / push snapshot, key=k2
+  gesture --> idle: pushUndo (discrete) / UNDO / REDO / >1.2s gap
+```
+
+**Target (D5):** stack of **patches** (inverse ops), same scopes and coalescing rules.
+**Invariants:** any new edit clears redo · undo restores arrangement **and** master volume
+together · a coalesced gesture is exactly one undo step.
+
+## 14. Synth voice
+
+**As-is** — `VoiceHandle {vg, r, oscs, vf, noiseSrc?, sampleSrc?, lfos?, oneShot?}`;
+`startVoiceAt(midi, vel, when)` / `releaseVoice(h, when, instant?)`; live voices keyed
+`"<channel|_>:<midi>"` in `_liveVoices`; scheduler voices in `_seqVoices`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> scheduled: startVoiceAt(when > now)
+  scheduled --> sounding: ctx time reaches when
+  sounding --> releasing: releaseVoice(t) [!oneShot] / cancelAndHold + exp decay (r/3)
+  sounding --> releasing: oneShot end reached
+  releasing --> stopped: ~6 time constants / sources stop
+  sounding --> stopped: releaseVoice(instant) / hard stop (transport stop, panic)
+  scheduled --> stopped: releaseVoice(instant)
+```
+
+**Invariants:** every started voice is in exactly one registry (live or sequenced) until stopped ·
+note-off for a `oneShot` is ignored · hard stops still use the declick ramp.
+
+## 15. FX chain rewire
+
+**As-is** — `FxChain.wire()` (`fx-chain.ts:41-57`): duck ramp scheduled, then **synchronous**
+disconnect/reconnect, then un-duck scheduled. Bug R2: the disconnect doesn't wait for the duck.
+
+**Target**
+
+```mermaid
+stateDiagram-v2
+  [*] --> stable
+  stable --> ducking: ADD / REMOVE / MOVE / SET_DEVICES / duck → 0 over ~8 ms
+  ducking --> rewiring: duck complete (timer ≥ ramp time)
+  rewiring --> restoring: connections rebuilt
+  restoring --> stable: un-duck → 1
+  ducking --> ducking: another edit / coalesce into one rewire
+```
+
+**Device instance lifecycle** (R6 — missing today: removed devices are never disconnected or
+released, and worklet processors run forever):
+
+```mermaid
+stateDiagram-v2
+  [*] --> live: build(ctx)
+  live --> detaching: REMOVE / SET_DEVICES (dropped)
+  detaching --> disposed: after duck: out.disconnect(); in.disconnect(); port.postMessage({type:"dispose"}) → process() returns false
+  disposed --> [*]
+```
+
+**Invariants:** the graph is never cut while the chain output is audible · every removed device
+reaches `disposed` (no orphans still connected downstream) · a disposed worklet processor returns
+`false` so the browser can collect it · bypass never rewires
+(neutralize in place via `apply` — today's rule, keep it) · bursts of edits produce one rewire.
+
+## 16. Persistence / save
+
+**As-is** — the arrangement is one JSON blob in `localStorage` (`data/arrangement.ts:193-199`),
+written on every `saveArr()`; quota errors are swallowed (R4). Audio lives in IndexedDB
+(`data/audio-store.ts`). `.ain` files can be bound to a `FileSystemFileHandle` for save-in-place
+(`_projectFile`).
+
+**Target (D4)**
+
+```mermaid
+stateDiagram-v2
+  [*] --> clean
+  clean --> dirty: EDIT
+  dirty --> saving: debounce elapsed / write IndexedDB
+  saving --> clean: ok
+  saving --> dirty: EDIT during save / save again after
+  saving --> failed: quota / IO error
+  failed --> saving: RETRY / user frees space
+  note right of failed
+    UI shows a persistent banner;
+    offer "Save .ain to disk" as escape hatch
+  end note
+```
+
+**Invariants:** a failed save is never silent · the UI can always tell clean / dirty / failed ·
+`.ain` save-in-place uses the same machine with a file-handle writer.
+
+## 17. UI machines — to trace in Phase 0
+
+Not traced yet. Each gets a section here before Phase 3 touches its component:
+
+| Component | Likely machine | File |
+| --- | --- | --- |
+| Timeline | pointer gesture modes: select / move / multi-move / resize / ⌥stretch / ⇧⌥slip / brace drag / ruler scrub / ⌘⌥ pan | `components/arrangement/Timeline.tsx` |
+| Piano roll | note draw / move / resize / velocity / marquee | `components/piano-roll/PianoRoll.tsx` |
+| Drum lane editor | step paint / erase / lane drag | `components/arrangement/DrumLaneEditor.tsx` |
+| Pane focus | timeline vs editor focus (drives pane-aware undo + ⌘1/⌘2) | `components/arrangement/ArrangementPage.tsx` |
+| Floating windows | open / dragging / docked | `components/audio-lab/FloatingWindow.tsx` |
+| Context menu | closed / open(at, items) | `components/ContextMenu.tsx`, `context-menu-bus.ts` |
+| Audio accept / nudges | first-run audio limits acceptance, nudge queue | `AudioAcceptSheet.tsx`, `AudioSessionNudges.tsx` |

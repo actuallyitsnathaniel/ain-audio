@@ -1,0 +1,102 @@
+# 01 — Audit of `design-overhaul` @ `9ab1c82`
+
+Snapshot audit taken 2026-12-10 against commit `9ab1c82` ("ui scale re-work. now less condensed").
+Every finding cites a file and line so it can be re-checked. Severity: **S1** = breaks audio or
+loses user data · **S2** = scaling ceiling / latent bug · **S3** = hygiene.
+
+## 1. Baseline health
+
+| Gate | Result | Notes |
+| --- | --- | --- |
+| `vite build` | ✅ passes | esbuild does not typecheck (see CLAUDE.md) |
+| `tsc --noEmit` | ❌ 10 errors | `sanity/AudioContentContext.tsx` ×5, `routes/worship.tsx` ×2, `components/seo` ×1, `daw/engine.ts:5893` (`opts` possibly undefined), `daw/components/arrangement/LibraryPanel.tsx:379` (timer type) |
+| `eslint .` | ❌ 112 errors, 3 warnings | 105 are Tailwind class rules (`enforce-canonical-classes` 56, `no-unknown-classes` 49; 48 in `ShortcutsHelp.tsx` alone). 8 are React-hooks rules (`refs` ×4, `immutability` ×2, `exhaustive-deps` ×2) — those are real. CLAUDE.md says lint "must stay clean"; it isn't. |
+| Tests | ⚠️ none in CI | Only self-checks: `db-fader.check.mjs`, `launch-quant.check.mjs`, plus the Playwright `centinel:*` scripts |
+| CI | ❌ none | No workflow runs build/lint/typecheck |
+
+Bundle (minified, from `build/assets`): `DawShell` 567 KB, `index` 509 KB, `studio` 281 KB.
+The engine lives in the `DawShell` chunk, which loads on the **marketing home page**, so every
+visitor downloads the whole 8.7k-line studio engine. `public/ain-site.gif` ships at ~28 MB.
+
+## 2. Size and shape
+
+| File | Lines | Concern |
+| --- | --- | --- |
+| `src/daw/engine.ts` | 8,716 | One `AudioEngine` class, 320+ methods |
+| `src/daw/worklets/centinel-processor.js` | 2,972 | Pitch-correction DSP in JS on the audio thread |
+| `src/daw/components/FxChainRack.tsx` | 2,564 | Generic chain UI + every device panel |
+| `src/daw/fx-devices.ts` | 1,923 | Device registry |
+| `src/daw/components/arrangement/Timeline.tsx` | 1,393 | Canvas timeline + all pointer gestures |
+| `src/daw/worklets/impartialer-processor.js` | 1,283 | STFT DSP in JS |
+
+`AudioEngine` owns all of the following at once: the audio graph, the A/B lab player, the
+synth/sampler voice factory, the sequencer clock, the arrangement document, **selection**, the
+**clipboard**, **undo/redo**, the sample library + IndexedDB storage, `.ain` file I/O, MIDI
+access, audio input devices, recording, realtime bounce, and **UI preferences**
+(`followPlayhead`, `snapBeats`, `rollSnapBeats`). That's the root cause behind most items below.
+
+## 3. Findings
+
+### 3.1 Audio thread (the "JS AudioWorklet problem")
+
+| ID | Sev | Finding | Evidence |
+| --- | --- | --- | --- |
+| A1 | S1 | `impartialer` builds a 10-field `frameOpts` object literal **per sample, per channel** inside `process()`, plus a `Math.pow` per sample. At 44.1 kHz stereo that's ~88k short-lived objects/s per instance → GC pressure on the audio thread → dropouts that get worse with every instance. | `worklets/impartialer-processor.js:1259,1261` |
+| A2 | S2 | `centinel` allocates a closure (IIFE) every quantum for `wetXfadeMs`, and recomputes several `Math.exp` coefficients per quantum. Smaller than A1 but the same class of bug. 23 `Math.pow/exp/log` call sites. | `worklets/centinel-processor.js:2516` |
+| A3 | S2 | Input capture allocates **two new `Float32Array`s per `bufferSize`** and creates two `subarray` views **every quantum**, then posts them via `port.postMessage` (transfer). Allocation + message per buffer during the take. | `worklets/input-capture-processor.js:59,66` |
+| A4 | S2 | Custom DSP is plain JS: no SIMD, JIT-tier-dependent speed, GC-exposed. The largest DSP modules (centinel 2,972 lines, impartialer 1,283, speccomp 484, cliplim 168) are the ones that matter most for CPU. | `src/daw/worklets/` |
+| A5 | S3 | `spectral-smear-processor.js` (630 lines) is referenced nowhere. Dead code that still ships in the repo. | `grep` finds no importer |
+| A6 | S2 | Each spectral worklet module is loaded with its own `addModule` and carries its own copy of the STFT/FFT core — SPECTRAL.md already calls for a shared core; the code doesn't have one yet. | `engine.ts` `ensureSpectralWorklets` |
+
+Where the code is already doing the right thing: buffers in the four DSP processors are
+**preallocated in constructors** (e.g. `centinel-processor.js:736-749`), `rAF` is never used for
+audio timing, and meters/waveforms are imperative rather than React state.
+
+### 3.2 Timing and transport
+
+| ID | Sev | Finding | Evidence |
+| --- | --- | --- | --- |
+| T1 | S1 | The sequencer clock is a **main-thread `setInterval(25 ms)` with a 120 ms lookahead**. Any main-thread stall > ~120 ms (Timeline re-render, `decodeAudioData` of a big import, GC, a long React commit) → notes/clips are scheduled late or skipped. As the arrangement grows this gets strictly worse. Background-tab timer throttling is a second exposure (Chrome exempts tabs that are playing audio; don't rely on that across browsers). | `engine.ts:535-536`, `playSequence` |
+| T2 | S2 | Transport state is **~9 independent fields**: `playing`, `sequencePlaying`, `arrangeMode`, `transportMode`, `recording`, `bouncing`, `_pendingLaunch`, `_libPreview`, and derived `inCountIn()`. Legal combinations are enforced by scattered guards (`if (this.bouncing) return;` ×N). Nothing makes illegal combos unrepresentable. | `engine.ts:526-560`, `6574-6660` |
+| T3 | S2 | No `AudioContext` `statechange` handling: no reaction to `"interrupted"` (iOS/Safari: call, Siri, other app), device loss, or a suspended context after tab restore. `resume()` is fire-and-forget. | `engine.ts:735`; no `statechange` listener |
+
+### 3.3 Races and lifecycle bugs
+
+| ID | Sev | Finding | Evidence |
+| --- | --- | --- | --- |
+| R1 | S1 | **Record double-start race.** `beginRecord()` awaits `enableInput()` (permission prompt!) and `ensureAudioCaptureGraph()` before setting `recording = true`. A second press during the await passes the `if (this.recording)` check and starts a second take. Needs an explicit `arming` state. | `engine.ts:3422-3460` |
+| R2 | S2 | **FX rewire still clicks.** `FxChain.wire()` schedules the duck with `setTargetAtTime(0, t, 0.008)` and then **disconnects synchronously in the same call** — the ramp hasn't run yet, so the graph is cut at full gain. The un-duck is scheduled correctly; the duck is not effective. | `fx-chain.ts:41-57` |
+| R6 | S1 | **Replaced/removed FX devices are never disposed — audio-thread CPU leak.** `FxDeviceNodes` has no `dispose` hook and `FxChain` never disconnects devices it drops. (a) `removeDevice()` splices the device out *before* `wire()`, so `wire()` never disconnects its `out`. (b) `setDevices()` replaces `this.live` wholesale, so the **entire previous chain** stays wired, its last device still connected to the ducker. `setDevices` runs on project load and in `_restoreArrangement` (**undo/redo**) whenever a track's serialized device states differ, which includes any param change. The custom processors' `process()` always `return true`, so orphaned `centinel`/`impartialer`/`speccomp`/`cliplim` instances keep running full DSP on silence, and native tails (reverb/delay) keep ringing into the chain. CPU load ratchets up with every remove, undo and project load. | `fx-chain.ts:60-64` (`setDevices`), `fx-chain.ts:97-102` (`removeDevice`), `fx-devices.ts:312` (`FxDeviceNodes`), `engine.ts:7055-7057` (undo path), `engine.ts:793,3809,5678` |
+| R3 | S3 | **Stale error on retry.** After a failed `loadTrack`, retrying the same track: `setTrackMeta` early-returns on same id (so `error` is never cleared), then `loading = true` → state is `loading && error` simultaneously. | `engine.ts:1023`, `1039-1083` |
+| R4 | S1 | **Silent data loss.** `saveArrangement` swallows `localStorage` quota errors ("session-only is acceptable"). The whole arrangement is JSON in one key, and grows with every clip/note. When it crosses the quota the user keeps working and loses everything on reload with no warning. | `data/arrangement.ts:193-199` |
+| B1 | S2 | **"WAV" mix export is transcoded from lossy audio.** `recordMixBounce` captures the master bus with `MediaRecorder` (Opus/WebM or AAC/MP4); `bounceMix(format: "wav")` decodes that lossy blob and writes PCM16. The WAV is never better than the Opus it came from. | `engine.ts:5474-5566`, `bounceMix` |
+| B2 | S2 | Bounce length is a main-thread `setTimeout(durationMs)`, not the audio clock. Main-thread stalls stretch or clip the tail; the 250 ms "flush" sleep is a guess. | `engine.ts:5536-5546` |
+| B3 | S3 | Bounce sets `this.loopOn = false` and its `finally` restores count-in and metronome but **not** `loopOn`. Self-heals because `playArrangement` re-reads it from the arrangement, but any reader in between sees the wrong value. | `engine.ts:5530`, `5555-5565` |
+| R5 | S2 | Undo snapshots are `structuredClone(arrangement)` per step × 60 steps. Memory and clone time scale O(arrangement × 60); a big session makes every edit slower. | `engine.ts:6964-6982` |
+
+### 3.4 UI ↔ engine coupling
+
+| ID | Sev | Finding | Evidence |
+| --- | --- | --- | --- |
+| U1 | S2 | `useEngine(events)` re-renders on coarse events (`"arrange"`, `"transport"`, `"state"`) fired from 158 `emit` sites, and reads **mutable** engine fields during render. 23 call sites. There's no snapshot, so React can tear and can't bail out of unchanged renders. | `hooks/useEngine.ts`, `engine.ts` `emit` |
+| U2 | S3 | UI prefs (`followPlayhead`, `snapBeats`, `rollSnapBeats`) and selection live on the audio engine. | `engine.ts:559-560`, `6684` |
+
+### 3.5 Platform / deploy
+
+| ID | Sev | Finding | Evidence |
+| --- | --- | --- | --- |
+| P1 | — | No COOP/COEP headers → no `SharedArrayBuffer`. Required for every SAB-based item in the plan. Turning it on site-wide affects YouTube embeds (`YoutubeFacade`), Sanity CDN images and any third-party script. | `vercel.json` |
+| P2 | S3 | `ScriptProcessorNode` capture fallback is still live (main thread). Fine as a fallback; it should be measured and labelled, not silently taken. | `engine.ts:3324` |
+
+## 4. Implicit state machines found
+
+Each of these exists today only as a set of fields + guards. All are written up (as-is and target)
+in [03-STATE-MACHINES.md](03-STATE-MACHINES.md):
+
+`AudioContext lifecycle` · `Lab track loader` · `Lab A/B playback` · `Transport` ·
+`Launch quantize queue` · `Loop brace` · `Recording (MIDI + audio)` · `Input device + monitor` ·
+`Worklet module loading` · `Realtime bounce` · `Library preview` · `Undo/redo + coalescing` ·
+`Synth voice` · `FX chain rewire` · `Web MIDI access` · `.ain project file binding`.
+
+UI-side machines not yet traced (pointer-gesture modes in `Timeline.tsx`, `PianoRoll.tsx`,
+`DrumLaneEditor.tsx`; pane focus; `FloatingWindow`) are listed as Phase 0 work in the plan.
