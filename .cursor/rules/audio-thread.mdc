@@ -1,0 +1,35 @@
+---
+description: Rules for any code that runs on the audio thread (AudioWorklet processors, WASM DSP shims, dsp/ crates)
+globs: src/daw/worklets/**, dsp/**, src/daw/engine/fx/wasm-device.ts
+alwaysApply: false
+---
+
+# Audio-thread rules (hard requirements)
+
+Code inside `process()` (JS shim) or the DSP `process` export (Rust) runs every ~2.9 ms at
+44.1 kHz. Missing that deadline is an audible dropout. These rules aren't style preferences.
+
+## Never inside `process()` / the per-block path
+- Allocate: no `new`, object/array literals, closures/arrow functions, `.slice()`, `.map()`,
+  `.filter()`, `subarray()`, spread, template strings, `Vec::push` past capacity, `Box::new`.
+- Message: no `port.postMessage`. Use the SAB telemetry ring (fallback: post at most every N
+  blocks from a preallocated buffer, never per block).
+- Block: no locks, no `Atomics.wait`, no I/O, no `console.*` in production builds.
+- Grow WASM memory (`memory.grow`). All memory is reserved in `init(sampleRate, maxBlock)`.
+- Throw. Return `true` and output silence on bad state; report via telemetry.
+
+## Always
+- Preallocate in the constructor / `init`. Reuse buffers; `fill(0)` instead of reallocating.
+- Hoist per-block constants (coefficients from `Math.exp`/`Math.pow`) out of the sample loop;
+  recompute only when the parameter changes (dirty flag), not per sample.
+- Flush denormals explicitly in every recursive path (IIR, envelopes, feedback) — WASM has no FTZ.
+- Read `AudioParam` arrays with the length-1 fast path (`p.length > 1 ? p[i] : p0`) without
+  building objects.
+- Keep the JS shim generic and tiny: copy in → call WASM → copy out.
+
+## Process
+- Every DSP change runs `npm run dsp:golden` (null test vs committed renders) and states the
+  result in the PR.
+- Changing a state machine, a thread boundary, or an invariant → update
+  `docs/refactor/03-STATE-MACHINES.md` / `docs/THREADING.md` in the same PR.
+- Don't touch source-start timing in the A/B player (phase-lock invariant, see CLAUDE.md).

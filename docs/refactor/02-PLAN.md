@@ -1,0 +1,191 @@
+# 02 — Refactor plan: WASM DSP, audio-thread safety, explicit state
+
+Status: **APPROVED** — all decisions D1–D5 made 2026-12-10.
+
+Read first: [01-AUDIT.md](01-AUDIT.md) (what's wrong, with line numbers) ·
+[03-STATE-MACHINES.md](03-STATE-MACHINES.md) (every machine, as-is + target) ·
+[../adr/0001-engine-topology.md](../adr/0001-engine-topology.md) (the big architecture call).
+
+## 0. Goals and non-goals
+
+**Goals**
+1. No JS on the audio thread does real DSP. Custom DSP runs as WASM with zero allocation in
+   `process()`.
+2. Playback timing can't be broken by main-thread work (React, decode, GC).
+3. Every stateful subsystem is an explicit, documented, tested state machine. Illegal states are
+   unrepresentable in the types.
+4. `engine.ts` stops being a god object. Each module has one job and a doc.
+5. Gates that actually hold: build + typecheck + lint + DSP parity tests in CI.
+
+**Non-goals (for this refactor)**
+- Rewriting native-node DSP (gain, biquad, convolver, compressor) in WASM. AUDIO.md's reasoning
+  for keeping those native is sound — see ADR-0001.
+- New features. Behavior stays identical unless a finding in the audit says it's a bug.
+- UI redesign. (`design-overhaul` UI work continues in parallel; see §6 for merge rules.)
+
+## 1. Decisions we need to make together
+
+| ID | Decision | Options | Status |
+| --- | --- | --- | --- |
+| **D1** | Engine topology | **T1** hardened hybrid (native graph + WASM devices, main-thread clock) · **T2** audio-thread transport (WASM worklet owns clock + instruments + clip playback; native mixer kept) · **T3** full monolith | ✅ **Decided: T1 now, T2 by measurement** at the Phase 3.7 gate. T3 rejected. ADR-0001 (Accepted). |
+| **D2** | DSP language | Rust (`wasm32-unknown-unknown`, no wasm-bindgen in the worklet) · C++ (Emscripten, has a Wasm Audio Worklets API) | ✅ **Decided: Rust.** Clean wasm32 target, `#![no_std]`-friendly core, `assert_no_alloc` in tests; no existing C++ to reuse. |
+| **D3** | Cross-origin isolation scope | Site-wide COOP/COEP · `/studio` only | ✅ **Decided: whole site.** Keeps the SPA as one document (no hard navigation into /studio). Cost: every cross-origin embed must be isolation-compatible, and Safari has no `credentialless`. See ADR-0002 and task 2.3. |
+| **D4** | Arrangement persistence | Keep localStorage · IndexedDB · OPFS | ✅ **Decided: IndexedDB** (already used by `audio-store.ts`) with a loud failure path; OPFS later if we stream audio from disk. |
+| **D5** | Undo model | Keep full snapshots · command/patch-based | ✅ **Decided: patch-based** (inverse changes) in Phase 3. Snapshots × 60 don't scale. |
+
+## 2. Phases
+
+Each phase ends with an exit gate. Nothing merges to `design-overhaul` with a red gate.
+
+### Phase 0 — Foundations (no behavior change) · ~1 week
+
+| # | Task | Done when |
+| --- | --- | --- |
+| 0.1 | Fix the 10 `tsc` errors; add `"typecheck": "tsc --noEmit"` | `npm run typecheck` exits 0 |
+| 0.2 | Fix the 8 React-hooks lint errors properly; run `eslint --fix` for the 56 canonical-class errors; resolve or allowlist the 49 unknown-class errors | `npm run lint` exits 0 |
+| 0.3 | CI: GitHub Actions on every push/PR: install, typecheck, lint, build, `*.check.mjs` | Workflow green on the branch |
+| 0.4 | Delete `spectral-smear-processor.js` (git keeps the history; SPECTRAL.md §11 already pins the ideas) | Removed; nothing references it |
+| 0.5 | **Golden renders.** Generalize `scripts/centinel-render.mjs` into `scripts/dsp-golden.mjs`: for each custom device × preset, render a fixed set of input WAVs through `OfflineAudioContext` and commit the outputs (Git LFS or a hash manifest) | `npm run dsp:golden` reproduces committed outputs bit-exactly on the current JS |
+| 0.6 | **Perf harness.** Same harness, timing mode: render N seconds offline and report ×realtime per device | Baseline numbers recorded in `docs/refactor/PERF.md` |
+| 0.7 | Trace the UI-side state machines (Timeline / PianoRoll / DrumLaneEditor gesture modes, pane focus, FloatingWindow) into 03-STATE-MACHINES.md | Every `mode`/`drag`/`focus`-style field in those files maps to a documented state |
+| 0.8 | Hot fixes that don't wait for the refactor, in this order: **R6** (add `dispose()` to `FxDeviceNodes`; disconnect + tell worklets to return `false` on remove and on `setDevices`; diff-patch chains on undo instead of rebuilding them), **R1** (record arming guard), **R2** (defer disconnect until the duck has landed), **R4** (surface save failure in the UI), **R3** (clear error on retry) | Each has a repro note + fix commit. R6 repro: add+remove centinel 10×, watch audio-thread CPU in Chrome's performance panel stay flat |
+
+**Exit gate:** CI green · golden renders committed · perf baseline recorded · R1–R4 and R6 fixed.
+
+### Phase 1 — Rust DSP crate + first port · ~1–2 weeks
+
+```
+dsp/                      # new Cargo workspace (not under src/)
+  crates/
+    ain-dsp-core/         # no_std: FFT/STFT, envelopes, biquad math, ring buffers, smoothing
+    ain-cliplim/          # first port (168 lines JS — smallest, proves the toolchain)
+    ain-speccomp/
+    ain-impartialer/
+    ain-centinel/
+  wasm/                   # cdylib that exports a flat C ABI for all devices
+```
+
+| # | Task | Done when |
+| --- | --- | --- |
+| 1.1 | Toolchain: `cargo build --target wasm32-unknown-unknown --release` with `+simd128`; `wasm-opt -O3`; Vite copies `ain_dsp.wasm` to `assets/` with a content hash | `npm run build` produces the hashed `.wasm` |
+| 1.2 | **One WASM module, many instances.** Main thread compiles once (`WebAssembly.compileStreaming`) and passes the `WebAssembly.Module` to each `AudioWorkletNode` via `processorOptions`; each processor instantiates its own instance (own linear memory). The worklet scope has no `fetch`, so compiling there isn't an option anyway. | One fetch per page load regardless of device count |
+| 1.3 | **Worklet shim contract** (thin JS, ~100 lines, shared by all devices): instantiate → get pointers to preallocated in/out buffers → per quantum: copy 128 frames in, call `process(n)`, copy out. Params come from `AudioParam` arrays → written into a preallocated param block. **No objects, closures, or `postMessage` in `process()`.** | Shim reviewed against `.cursor/rules/audio-thread.mdc` |
+| 1.4 | Allocation policy: all memory reserved in `init(sample_rate, max_block)`. A dev-build feature panics on any heap allocation inside `process` (Rust `assert_no_alloc` in native tests) | Native `cargo test` runs every device under the alloc guard |
+| 1.5 | Denormals: WASM has no FTZ/DAZ. Add an explicit flush (tiny DC offset or threshold flush) in every recursive path (IIR, envelopes, feedback) | A silence-tail test shows no CPU spike after input stops |
+| 1.6 | Port `cliplim` behind the existing `FxDeviceDef` contract (`build → { in, out, apply }`) with a `?dsp=js|wasm` dev toggle | Golden null test passes (see §4) and perf ≥ JS |
+
+**Exit gate:** cliplim WASM in production behind a flag · null test passing · toolchain documented
+in `dsp/README.md`.
+
+### Phase 2 — Port the spectral family + SAB channels · ~3–5 weeks
+
+| # | Task | Done when |
+| --- | --- | --- |
+| 2.1 | Shared STFT core in `ain-dsp-core` (window, FFT, overlap-add, phase helpers per SPECTRAL.md §2) | Unit tests vs a reference FFT |
+| 2.2 | Port `speccomp` → `impartialer` → `centinel`, in that order (smallest to largest). Centinel last because it has the most tuning; keep the JS version selectable until the ear-pass signs off. | Each passes its golden null test or an agreed tolerance (§4) **and** an ear A/B with `scripts/centinel-ab.mjs` |
+| 2.3 | **Site-wide cross-origin isolation** (D3, ADR-0002). `vercel.json` + Vite dev/preview server send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on every document. Audit every cross-origin load first: Sanity CDN images/API (`crossorigin="anonymous"` + verify CORS), Google Fonts (if any), analytics. **YouTube iframes can't load under `require-corp`**, and Safari has no `credentialless`, so `YoutubeFacade` opens the video on youtube.com in a new tab instead of inlining it. Ship behind a report-only header first (`Cross-Origin-Embedder-Policy-Report-Only`) for a week to catch breakage. | `crossOriginIsolated === true` site-wide in Chrome, Firefox and Safari; no COEP violation reports; facade works everywhere |
+| 2.4 | SAB **telemetry** ring (audio → UI): device viz, GR meters, centinel pitch. Replaces `port.postMessage` from processors. UI reads in its rAF loop. Fallback to `postMessage` when not isolated. | Zero `postMessage` from processors in isolated mode |
+| 2.5 | SAB **capture** ring for recording: the capture processor writes into a preallocated SPSC ring; a Worker drains it into chunks/IndexedDB. Fixes A3. | Capture processor has no allocations; long takes don't grow main-thread memory |
+| 2.6 | Delete the JS processors once their WASM ports are signed off | `src/daw/worklets/` holds only shims |
+
+**Exit gate:** all custom DSP in WASM · golden + ear sign-off for each · telemetry and capture
+over SAB on /studio.
+
+### Phase 3 — Break up `engine.ts`; explicit state machines · ~3–4 weeks (can overlap Phase 2)
+
+Target module layout (each gets a `README.md` with its state machines and invariants):
+
+```
+src/daw/engine/
+  index.ts              # thin facade — same public API during migration
+  context.ts            # AudioContext lifecycle FSM (+ statechange, interrupted, sink)
+  graph.ts              # master bus, strips, fixed tail, analysers
+  fx/                   # fx-chain.ts, fx-devices.ts, wasm-device.ts (shim factory)
+  voices.ts             # voice factory (startVoiceAt / releaseVoice)
+  transport/
+    fsm.ts              # Transport FSM (one discriminated union replaces 9 flags)
+    clock.ts            # beat⇄time mapping, loop fold, launch quantize
+    scheduler.ts        # lookahead scheduler (T1) — swappable for the T2 audio-thread clock
+  record/               # Recording FSM, input device FSM, capture ring
+  bounce.ts             # Bounce FSM; offline render path
+  library/              # import, decode, peaks, IndexedDB store
+  project/              # arrangement doc, persistence (D4), .ain I/O, undo (D5)
+src/daw/state/          # UI-only state: selection, clipboard, snap, follow — OUT of the engine
+```
+
+| # | Task | Done when |
+| --- | --- | --- |
+| 3.1 | Strangler pattern: `engine/index.ts` keeps today's API; methods move one module at a time; components don't change until their module is done | Each move is its own PR with green CI |
+| 3.2 | Transport FSM per 03-STATE-MACHINES §4 — a single `TransportState` union; every verb is `dispatch(event)`; illegal transitions throw in dev | Unit tests cover the full transition table |
+| 3.3 | Recording FSM with `arming` (fixes R1 structurally), Bounce FSM, Context FSM, Loader FSM | Transition-table tests |
+| 3.4 | React binding: replace `useEngine(events)` with `useSyncExternalStore` over **immutable snapshots** per module (`useTransport()`, `useArrangement()`, …) | No component reads mutable engine fields during render |
+| 3.5 | Persistence (D4) + patch-based undo (D5) | Quota failure shows UI; undo memory flat w.r.t. session size |
+| 3.6 | Code-split: the marketing home loads a small lab player; `/studio` loads the full engine | Home JS < 50% of today |
+| 3.7 | **Measurement gate for D1.** On a reference session (e.g. 24 tracks, 6 custom devices, heavy UI), record late-scheduled events + underruns while doing UI work | Numbers in PERF.md → decide T2 yes/no |
+
+### Phase 4 — (only if D1 → T2) Audio-thread transport · ~4–6 weeks
+
+The sequencer clock, synth/sampler voices and audio-clip playback move into the WASM engine
+worklet. The UI posts **commands** (play, seek, edit-applied) over an SAB SPSC ring; the engine
+owns time. Audio clip data streams from a Worker (IndexedDB/OPFS → SAB rings) instead of
+`AudioBufferSourceNode`s. The graph is swapped as immutable snapshots (build on a worker, swap
+the pointer in the audio thread, free the old one off-thread). Native strips/FX stay downstream
+of the engine node.
+
+Must preserve: the **A/B phase-lock invariant** (both sources start on the same sample — trivially
+true when one engine renders both), declick behavior, launch-quantize and loop-brace semantics
+exactly as documented in AUDIO.md.
+
+### Phase 5 — Offline bounce · ~1 week
+
+Replace realtime bounce (`recordMixBounce`) with faster-than-realtime offline rendering: an
+`OfflineAudioContext` (T1) or the WASM engine run directly in a Worker (T2). The Bounce FSM keeps
+the same states; only the runner changes.
+
+## 3. Documentation deliverables (definition of done for "documented")
+
+| Doc | Owner module | Contents |
+| --- | --- | --- |
+| `docs/refactor/03-STATE-MACHINES.md` | all | Every machine: states, events, guards, side effects, invariants, as-is → target |
+| `docs/adr/NNNN-*.md` | — | One ADR per D-decision, plus any change to an invariant |
+| `src/daw/engine/*/README.md` | each module | Public API, threading (which thread may call what), invariants, failure modes |
+| `dsp/README.md` | DSP | Toolchain, memory layout, shim contract, denormal policy, how to add a device |
+| `docs/refactor/PERF.md` | — | Baselines and every gate measurement |
+| `docs/THREADING.md` | — | What runs on main / worklet / workers; what may cross which boundary (SAB layouts with byte offsets) |
+| `src/daw/AUDIO.md` | — | Updated in each phase; the "Architecture principle" section is amended by ADR-0001 |
+| `CLAUDE.md` + `.cursor/rules/*.mdc` | — | Kept in sync so agents (Cursor, Claude) follow the same rules |
+
+Rule: a PR that adds or changes a state, a transition, a thread boundary or an invariant updates
+the doc **in the same PR**. CI can't check prose, so this is a review checklist item.
+
+## 4. Testing strategy
+
+- **Golden null tests (DSP).** Render input → JS processor and input → WASM processor through the
+  same `OfflineAudioContext`; subtract. Pass if peak |diff| ≤ −120 dBFS (bit-near-identical).
+  For devices whose math legitimately changes (f32 vs f64 FFT, SIMD reassociation), a documented
+  per-device tolerance plus an ear A/B sign-off. Centinel additionally keeps its existing
+  `centinel:score` metrics.
+- **Native Rust tests** for the DSP core: FFT accuracy, STFT perfect reconstruction, envelope
+  step responses, denormal flush, no-alloc guard.
+- **FSM tests:** table-driven — for every (state, event) pair, assert next state or rejection.
+- **Engine integration tests** with Playwright + `OfflineAudioContext`: schedule a known
+  arrangement, render, assert onsets at exact sample positions (catches timing regressions).
+- **Perf gates** from PERF.md run in CI on a fixed runner (warn, not fail, at first).
+
+## 5. Risk register
+
+| Risk | Mitigation |
+| --- | --- |
+| Centinel retune changes character after port (f32 math, operation order) | Port last; keep JS selectable; golden + `centinel:score` + ear pass; tolerate tiny numeric drift, not audible drift |
+| Site-wide COOP/COEP breaks embeds/images/analytics; Safari lacks `credentialless` | Report-only rollout first; `require-corp` + CORS on every asset; YouTube facade links out instead of inlining; checklist in THREADING.md (ADR-0002) |
+| Safari: WASM SIMD / SAB / AudioWorklet quirks | Feature-detect; SAB paths fall back to `postMessage`; keep JS fallback until parity on Safari is verified |
+| Refactor stalls UI work on `design-overhaul` | Strangler facade keeps the public API stable; small PRs; §6 merge rules |
+| WASM memory growth on the audio thread | Fixed-size memory per instance, sized at `init`; `memory.grow` forbidden after init (asserted) |
+
+## 6. Working agreement (Zed + Cursor agent flow)
+
+- Branch per phase task: `refactor/p1-cliplim-wasm`, etc., PR into `design-overhaul`.
+- Cursor agents read `.cursor/rules/audio-thread.mdc` (added with this plan) and CLAUDE.md. Any
+  agent-generated change to a worklet, the transport, or a state machine needs a human review
+  against 03-STATE-MACHINES.md.
+- One PR = one concern. Moves (Phase 3) never change behavior in the same PR.
