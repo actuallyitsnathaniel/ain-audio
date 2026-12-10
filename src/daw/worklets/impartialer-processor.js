@@ -1018,8 +1018,14 @@ class AinImpartialerProcessor extends AudioWorkletProcessor {
     this._ehScratchE = new Float32Array(EH_TRACK_N);
     this._ehScratchH = new Float32Array(EH_TRACK_N);
     this._subSticky = { v: 0 };
+    this._disposed = false;
     this.port.onmessage = (ev) => {
       const d = ev.data || {};
+      if (d.type === "dispose") {
+        // FxChain retired this device: stop processing so the node can be collected
+        this._disposed = true;
+        return;
+      }
       if (d.type !== "config") return;
       let reset = false;
       if (typeof d.on === "boolean" && d.on !== this._on) {
@@ -1222,6 +1228,7 @@ class AinImpartialerProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs, outputs, parameters) {
+    if (this._disposed) return false;
     const input = inputs[0];
     const output = outputs[0];
     if (!output || !output[0]) return true;

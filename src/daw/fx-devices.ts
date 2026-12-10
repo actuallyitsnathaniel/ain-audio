@@ -321,9 +321,36 @@ export interface FxDeviceNodes {
   setMidiTargets?: (notes: number[]) => void;
   /** Transport seek / loop wrap — clear sticky pitch state (centinel). */
   resetCorrection?: () => void;
+  /**
+   * Release resources that outlive disconnection: started oscillators, AudioWorklet
+   * processors (which otherwise keep running because `process()` returns true).
+   * FxChain calls this exactly once when the device leaves the chain, after
+   * disconnecting `in`/`out`. Native-only devices with no sources can omit it.
+   */
+  dispose?: () => void;
 }
 
 export type { FxVizSlot };
+
+/**
+ * Retire an AudioWorkletNode for good: detach it from the graph and tell its
+ * processor to return `false` from `process()` so the browser can collect it.
+ * A merely disconnected processor that returns `true` keeps running forever.
+ */
+function retireWorkletNode(node: AudioWorkletNode) {
+  try {
+    node.disconnect();
+  } catch {
+    /* not connected */
+  }
+  try {
+    node.port.onmessage = null;
+    node.port.postMessage({ type: "dispose" });
+    node.port.close();
+  } catch {
+    /* port already closed */
+  }
+}
 
 // synthesised reverb IR — base algorithm matches the original decay-only IR;
 // size / damping / diffusion add Ableton-style shaping on top (all 0 = original).
@@ -602,6 +629,22 @@ function buildChorus(ctx: AudioContext): FxDeviceNodes {
       wet.gain.setTargetAtTime(mix, t, 0.05);
       dry.gain.setTargetAtTime(on ? 1 - mix * 0.55 : 1, t, 0.05);
     },
+    dispose: () => {
+      // started LFOs run until stopped, even with nothing downstream
+      for (const v of [vL, vR]) {
+        try {
+          v.lfo.stop();
+        } catch {
+          /* already stopped */
+        }
+        try {
+          v.lfo.disconnect();
+          v.fb.disconnect(); // break the delay↔fb feedback cycle
+        } catch {
+          /* fine */
+        }
+      }
+    },
   };
 }
 
@@ -862,6 +905,7 @@ function buildSpectralWorklet(
   let node: AudioWorkletNode | null = null;
   let quality: SpectralQuality = "low";
   let passthrough = false;
+  let disposed = false; // apply() after dispose must not remount a processor
 
   const bindPort = (n: AudioWorkletNode) => {
     n.port.onmessage = (ev) => {
@@ -878,11 +922,8 @@ function buildSpectralWorklet(
       } catch {
         /* not connected */
       }
-      try {
-        node.disconnect();
-      } catch {
-        /* not connected */
-      }
+      // quality change remounts: the old processor must stop, not just detach
+      retireWorkletNode(node);
       node = null;
     }
     try {
@@ -928,11 +969,17 @@ function buildSpectralWorklet(
       }
     },
     apply: (p, c) => {
+      if (disposed) return;
       const q = qualityOf(p);
       if (!node || passthrough) mount(q);
       else if (q !== quality) mount(q);
       if (!node) return;
       applyNode(node, p, c.currentTime);
+    },
+    dispose: () => {
+      disposed = true;
+      if (node) retireWorkletNode(node);
+      node = null;
     },
   };
 }
@@ -1014,6 +1061,7 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
   const viz = createFxVizSlot("centinel");
   let node: AudioWorkletNode | null = null;
   let passthrough = false;
+  let disposed = false; // apply() after dispose must not remount a processor
 
   const mount = () => {
     if (node) return true;
@@ -1073,7 +1121,13 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
         /* node gone */
       }
     },
+    dispose: () => {
+      disposed = true;
+      if (node) retireWorkletNode(node);
+      node = null;
+    },
     apply: (p, c) => {
+      if (disposed) return;
       if (!node || passthrough) mount();
       if (!node) return;
       const fx = p as FxParams["centinel"];

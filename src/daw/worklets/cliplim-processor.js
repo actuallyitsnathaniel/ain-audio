@@ -50,8 +50,14 @@ class AinCliplimProcessor extends AudioWorkletProcessor {
     this._vizCount = 0;
     this._hpCoeff = 1 - Math.exp((-2 * Math.PI * 2800) / sampleRate);
 
+    this._disposed = false;
     this.port.onmessage = (ev) => {
       const d = ev.data || {};
+      if (d.type === "dispose") {
+        // FxChain retired this device: stop processing so the node can be collected
+        this._disposed = true;
+        return;
+      }
       if (d.type !== "config") return;
       if (typeof d.on === "boolean") this._on = d.on;
       if (typeof d.viz === "boolean") this._viz = d.viz;
@@ -59,6 +65,7 @@ class AinCliplimProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs, outputs, parameters) {
+    if (this._disposed) return false;
     const input = inputs[0];
     const output = outputs[0];
     if (!output || !output[0]) return true;

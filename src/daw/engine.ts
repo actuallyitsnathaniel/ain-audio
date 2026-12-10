@@ -3902,22 +3902,26 @@ class AudioEngine {
     this.arrangement.tracks = this.arrangement.tracks.filter(
       (t) => t.id !== id,
     );
-    const s = this._arrStrips[id];
-    if (s) {
-      try {
-        s.fx.dispose();
-        s.in.disconnect();
-        s.adc.disconnect();
-        s.gain.disconnect();
-        s.pan.disconnect();
-        s.an.disconnect();
-      } catch {
-        /* fine */
-      }
-      delete this._arrStrips[id];
-    }
+    this.dropStrip(id);
     this.refreshTrackAdc();
     this.saveArr();
+  }
+  /**
+   * Tear down a track's mixer strip: retire its FX devices (stops worklet
+   * processors — audit R6) and detach every strip node. No-op if absent.
+   */
+  private dropStrip(id: string) {
+    const s = this._arrStrips[id];
+    if (!s) return;
+    s.fx.dispose();
+    for (const n of [s.in, s.adc, s.gain, s.pan, s.an]) {
+      try {
+        n.disconnect();
+      } catch {
+        /* not connected */
+      }
+    }
+    delete this._arrStrips[id];
   }
   private findTrack(id: string) {
     return this.arrangement.tracks.find((t) => t.id === id);
@@ -5291,21 +5295,7 @@ class AudioEngine {
     this._waveCache = {};
     this._warpCache.clear();
     for (const id in this._stretch) this.disposeStretch(id);
-    for (const id of Object.keys(this._arrStrips)) {
-      const s = this._arrStrips[id];
-      if (!s) continue;
-      try {
-        s.fx.dispose();
-        s.in.disconnect();
-        s.adc.disconnect();
-        s.gain.disconnect();
-        s.pan.disconnect();
-        s.an.disconnect();
-      } catch {
-        /* fine */
-      }
-      delete this._arrStrips[id];
-    }
+    for (const id of Object.keys(this._arrStrips)) this.dropStrip(id);
     this.insertBeat = 0;
     this.clearSelection();
     this._lastMixBounce = null;
@@ -7043,6 +7033,11 @@ class AudioEngine {
     // restored values (vol/pan/devices live in nodes, not just in the arrangement)
     this.masterVol = snap.masterVol;
     this.applyMasterVol();
+    // strips of tracks the restored arrangement no longer has (undo of "add track")
+    // would otherwise stay wired to `sum` with their devices still running
+    for (const id of Object.keys(this._arrStrips)) {
+      if (!this.arrangement.tracks.some((t) => t.id === id)) this.dropStrip(id);
+    }
     if (this.ctx) {
       const tt = this.ctx.currentTime;
       this.refreshTrackGains();
@@ -7053,10 +7048,16 @@ class AudioEngine {
         // re-sync the live FX chain when the restored device list differs (FX edits
         // aren't undoable themselves, but snapshots carry whatever devices existed)
         if (JSON.stringify(s.fx.states()) !== JSON.stringify(t.devices || [])) {
-          s.fx.setDevices((t.devices || []).map((d) => structuredClone(d)));
-          s.fx.applyAll(this.bpm);
+          // param-only differences re-apply in place; structural ones rebuild
+          // (and retire the old devices — see FxChain.syncStates / audit R6)
+          s.fx.syncStates(
+            (t.devices || []).map((d) => structuredClone(d)),
+            this.bpm,
+          );
         }
       }
+      // device sets / strips may have changed → re-pad latency compensation
+      this.refreshTrackAdc();
     }
     // keep whatever selection still EXISTS in the restored state — undo must not
     // yank the editor out from under the user; only vanished ids are dropped
