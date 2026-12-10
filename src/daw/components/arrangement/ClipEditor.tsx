@@ -25,7 +25,7 @@ function SwingKnob({ trackId, clipId, value }: { trackId: string; clipId: string
       min={0.5}
       max={0.75}
       defaultValue={0.5}
-      size={24}
+      size={30}
       onChange={(v) => engine.setClipSwing(trackId, clipId, v)}
       label="swing"
       fmt={(v) => (v <= 0.505 ? "off" : Math.round(v * 100) + "%")}
@@ -79,7 +79,7 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
   const tab = (v: "seq" | "roll", label: string) => (
     <button
       onClick={() => setView(v)}
-      className={"rounded-[3px] px-2.25 py-0.75 font-mono text-[9px] tracking-[0.08em] transition-colors " + (view === v ? "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-accent" : "text-faint hover:text-dim")}
+      className={"rounded-[3px] px-2.25 py-0.75 font-mono text-[11.5px] tracking-[0.08em] transition-colors " + (view === v ? "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-accent" : "text-faint hover:text-dim")}
     >
       {label}
     </button>
@@ -87,7 +87,7 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-line bg-[#0e0e12] p-2.5">
       <div className="flex items-center gap-2">
-        <span className="font-mono text-[10px] tracking-[0.08em] text-faint">DRUMS</span>
+        <span className="font-mono text-[12.5px] tracking-[0.08em] text-faint">DRUMS</span>
         {/* per-clip kit picker — switching kits re-voices the same pattern (lane ids match) */}
         <span className="relative inline-flex items-center">
           <select
@@ -98,7 +98,7 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
               void engine.loadKit(findKit(id));
             }}
             aria-label="kit"
-            className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 py-0.5 pr-4 pl-1.5 font-mono text-[9px] text-daw-text hover:border-accent focus:outline-none"
+            className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 py-0.5 pr-4 pl-1.5 font-mono text-[11.5px] text-daw-text hover:border-accent focus:outline-none"
           >
             {kits.map((k) => (
               <option key={k.id} value={k.id} className="bg-panel2">
@@ -106,23 +106,23 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
               </option>
             ))}
           </select>
-          <span className="pointer-events-none absolute right-1 text-[7px] text-faint">▼</span>
+          <span className="pointer-events-none absolute right-1 text-[9px] text-faint">▼</span>
         </span>
         <button
           type="button"
           onClick={saveKit}
-          className="rounded-xs border border-line2 px-1.5 py-0.5 font-mono text-[9px] text-faint hover:border-accent hover:text-accent"
+          className="rounded-xs border border-line2 px-1.5 py-0.5 font-mono text-[11.5px] text-faint hover:border-accent hover:text-accent"
           title="Save the current kit (with any dropped samples) to your library"
         >
           save kit
         </button>
         {/* pattern length — the grid scrolls, so any bar count stays editable */}
-        <label className="flex items-center gap-1 font-mono text-[9px] text-faint">
+        <label className="flex items-center gap-1 font-mono text-[11.5px] text-faint">
           <select
             value={patBars}
             onChange={(e) => setBars(Number(e.target.value))}
             aria-label="pattern length (bars)"
-            className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1.5 py-0.5 font-mono text-[9px] text-daw-text hover:border-accent focus:outline-none"
+            className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1.5 py-0.5 font-mono text-[11.5px] text-daw-text hover:border-accent focus:outline-none"
           >
             {barOpts.map((b) => (
               <option key={b} value={b} className="bg-panel2">{b}</option>
@@ -150,7 +150,7 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
       ) : (
         <PianoRoll
           key={clipId + "-roll:" + stamp + ":" + pat.steps}
-          height={220}
+          height={275}
           trackId={trackId}
           initialClip={notes ?? patternToNotes(pat, kit)}
           pitchLabel={(p) => pitchLaneName(kit, p)}
@@ -187,12 +187,12 @@ export function ClipEditor({ trackId, clipId }: { trackId: string; clipId: strin
     return (
       <div className="flex flex-col gap-2 rounded-sm border border-line bg-[#0e0e12] p-2.5">
         <div className="flex items-center justify-between">
-          <span className="font-mono text-[10px] tracking-[0.08em] text-faint">CLIP · {clip.name || "midi"}</span>
+          <span className="font-mono text-[12.5px] tracking-[0.08em] text-faint">CLIP · {clip.name || "midi"}</span>
           <SwingKnob trackId={trackId} clipId={clipId} value={clip.swing} />
         </div>
         <PianoRoll
           key={clipId + ":" + stamp}
-          height={220}
+          height={275}
           trackId={trackId}
           initialClip={midi.clip}
           onCommit={(nc) => engine.setClipContent(trackId, clipId, { kind: "midi", clip: nc })}
@@ -209,7 +209,7 @@ export function ClipEditor({ trackId, clipId }: { trackId: string; clipId: strin
   const audio = clip.content; // narrow (kind === "audio")
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-line bg-[#0e0e12] p-2.5">
-      <span className="font-mono text-[10px] tracking-[0.08em] text-faint">CLIP · {clip.name || "audio"}</span>
+      <span className="font-mono text-[12.5px] tracking-[0.08em] text-faint">CLIP · {clip.name || "audio"}</span>
       <AudioClipEditor content={audio} looping={engine.audioClipLoops(clip)} onCommit={(c) => engine.setClipContent(trackId, clipId, c)} />
     </div>
   );

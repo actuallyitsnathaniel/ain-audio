@@ -6,9 +6,9 @@ import { engine } from "../../engine";
 import { canSaveFilePicker } from "../../file-source";
 
 const field =
-  "h-7 w-full rounded-sm border border-line2 bg-panel2 px-2 font-mono text-[10px] text-daw-text placeholder:text-faint focus:border-accent focus:outline-none";
+  "h-9 w-full rounded-sm border border-line2 bg-panel2 px-2 font-mono text-[12.5px] text-daw-text placeholder:text-faint focus:border-accent focus:outline-none";
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border px-2.5 font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border px-2.5 font-mono text-[12.5px] transition-colors ";
 
 export function SaveAinPanel({
   onClose,
@@ -73,15 +73,15 @@ export function SaveAinPanel({
           src={AIN_ICON}
           alt=""
           width={36}
-          height={36}
+          height={45}
           draggable={false}
           className="size-9 shrink-0 rounded-[3px] object-cover ring-1 ring-line2"
         />
         <div className="min-w-0">
-          <div className="font-mono text-[11px] tracking-[0.04em] text-daw-text">
+          <div className="font-mono text-[14px] tracking-[0.04em] text-daw-text">
             Save AIN project
           </div>
-          <p className="mt-1 font-mono text-[9.5px] leading-snug text-faint">
+          <p className="mt-1 font-mono text-[12px] leading-snug text-faint">
             One file, two lives: the whole project pack, with your latest master
             bounce up front — playable as audio as-is (spacebar in Finder if you
             mask the name as .wav).
@@ -91,7 +91,7 @@ export function SaveAinPanel({
 
       <label
         htmlFor={nameId}
-        className="mb-1 block font-mono text-[9px] tracking-[0.06em] text-faint"
+        className="mb-1 block font-mono text-[11.5px] tracking-[0.06em] text-faint"
       >
         name
       </label>
@@ -126,17 +126,17 @@ export function SaveAinPanel({
           disabled={busy}
         />
         <span className="min-w-0">
-          <span className="block font-mono text-[10px] text-dim">
+          <span className="block font-mono text-[12.5px] text-dim">
             Save with .wav name (Finder preview)
           </span>
-          <span className="mt-0.5 block font-mono text-[9px] leading-snug text-faint">
+          <span className="mt-0.5 block font-mono text-[11.5px] leading-snug text-faint">
             Same AIN bytes — only the extension changes so macOS Quick Look /
             Music treat it as audio. Default stays {AIN_EXT}.
           </span>
         </span>
       </label>
 
-      <div className="mb-2.5 font-mono text-[9px] text-faint">
+      <div className="mb-2.5 font-mono text-[11.5px] text-faint">
         {canSaveFilePicker() ? "saves as " : "downloads as "}
         <span className="text-accent">{filename}</span>
         {canSaveFilePicker() && (
@@ -153,7 +153,7 @@ export function SaveAinPanel({
       </div>
 
       {err && (
-        <div className="mb-2 font-mono text-[9.5px] leading-snug text-[#e98c79]">
+        <div className="mb-2 font-mono text-[12px] leading-snug text-[#e98c79]">
           {err}
         </div>
       )}

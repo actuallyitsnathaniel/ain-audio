@@ -5,7 +5,7 @@ import { useRafLoop } from "../hooks/useRafLoop";
 import { labDuration } from "../lab-time";
 
 // Waveform with scrub. Decoded peaks once available; placeholder before.
-export function Waveform({ height = 110 }: { height?: number }) {
+export function Waveform({ height = 138 }: { height?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const scrub = useRef<number | null>(null);
 

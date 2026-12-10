@@ -8,7 +8,7 @@ export function ABDial() {
   const eng = useEngine(["wet"]);
   const wet = eng.wet;
   return (
-    <div className="flex items-center justify-center gap-5.5 px-0 pt-2 pb-0.5">
+    <div className="flex items-center justify-center gap-7 px-0 pt-2.5 pb-1">
       <button className={wet < 0.02 ? abSnapActive : abSnap} onClick={() => engine.setWet(0)}>
         A · MIX
       </button>
@@ -17,7 +17,7 @@ export function ABDial() {
         min={0}
         max={1}
         defaultValue={1}
-        size={104}
+        size={130}
         onChange={(v) => engine.setWet(v)}
         label="dry / wet"
         fmt={(v) => (v * 100).toFixed(0) + "% master"}

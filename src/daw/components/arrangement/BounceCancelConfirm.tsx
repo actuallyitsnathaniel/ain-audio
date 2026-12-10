@@ -11,7 +11,7 @@ import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border px-3 font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border px-3 font-mono text-[12.5px] transition-colors ";
 
 export function BounceCancelConfirm({
   onKeep,
@@ -49,11 +49,11 @@ export function BounceCancelConfirm({
       >
         <h2
           id={titleId}
-          className="m-0 mb-2 font-mono text-[11px] tracking-[0.14em] text-accent uppercase"
+          className="m-0 mb-2 font-mono text-[14px] tracking-[0.14em] text-accent uppercase"
         >
           cancel bounce?
         </h2>
-        <p className="mb-4 font-mono text-[10px] leading-relaxed text-dim">
+        <p className="mb-4 font-mono text-[12.5px] leading-relaxed text-dim">
           A bounce records in real time. Cancelling stops the transport now and
           writes no file.
         </p>
@@ -65,7 +65,7 @@ export function BounceCancelConfirm({
             onClick={onKeep}
           >
             Keep bouncing
-            <span className="ml-1.5 text-[9px] text-faint">Esc</span>
+            <span className="ml-1.5 text-[11.5px] text-faint">Esc</span>
           </button>
           <button
             type="button"

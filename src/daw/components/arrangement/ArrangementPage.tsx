@@ -33,15 +33,15 @@ import {
   type ImportFile,
 } from "../../file-source";
 
-const HEAD_H = 30; // must match Timeline
-const ROW_H = 64; // must match Timeline ROW_H
+const HEAD_H = 38; // must match Timeline
+const ROW_H = 80; // must match Timeline ROW_H
 const KIND_BAR: Record<TrackKind, string> = {
   midi: "#4a7fd4",
   drum: "#5aa0b8",
   audio: "#7a9a4a",
 };
 const chip = (active: boolean, danger?: boolean) =>
-  "rounded-[3px] border px-1 py-px font-mono text-[8.5px] tracking-[0.04em] transition-colors duration-150 " +
+  "rounded-[3px] border px-1 py-px font-mono text-[10.5px] tracking-[0.04em] transition-colors duration-150 " +
   (active
     ? danger
       ? "border-[color-mix(in_srgb,#e0654f_60%,transparent)] bg-[color-mix(in_srgb,#e0654f_22%,transparent)] text-[#e98c79]"
@@ -50,7 +50,7 @@ const chip = (active: boolean, danger?: boolean) =>
 
 /** Track arm — same vocabulary as transport ●: square chip + red disk (not a naked circle). */
 const armChip = (armed: boolean, arming?: boolean) =>
-  "flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[3px] border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/60 " +
+  "flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/60 " +
   (arming
     ? "border-red-500/70 bg-[color-mix(in_srgb,#ef4444_18%,transparent)]"
     : armed
@@ -58,7 +58,7 @@ const armChip = (armed: boolean, arming?: boolean) =>
       : "border-line hover:border-[color-mix(in_srgb,#ef4444_55%,transparent)]");
 
 const armDot = (armed: boolean) =>
-  "inline-block size-1.5 rounded-full transition-[background-color,box-shadow] duration-150 " +
+  "inline-block size-2 rounded-full transition-[background-color,box-shadow] duration-150 " +
   (armed
     ? "bg-red-500 shadow-[0_0_5px_color-mix(in_srgb,#ef4444_55%,transparent)]"
     : "bg-[color-mix(in_srgb,#ef4444_40%,#5c5c66)]");
@@ -85,7 +85,7 @@ function TrackHeader({
   return (
     <div
       className={
-        "relative flex flex-col justify-center gap-0.5 border-b border-line py-1 pr-1.5 pl-2.5 transition-colors " +
+        "relative flex flex-col justify-center gap-1 border-b border-line py-1.25 pr-2 pl-3 transition-colors " +
         (selected ? "bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]" : "")
       }
       style={{ height: ROW_H }}
@@ -133,12 +133,12 @@ function TrackHeader({
               if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") setEditing(false);
             }}
-            className="w-18 rounded-xs border border-accent bg-panel2 px-1 py-px font-mono text-[9px] text-daw-text focus:outline-none"
+            className="w-18 rounded-xs border border-accent bg-panel2 px-1 py-px font-mono text-[11.5px] text-daw-text focus:outline-none"
           />
         ) : (
           <button
             onClick={() => setEditing(true)}
-            className="min-w-0 flex-1 truncate text-left font-mono text-[9px] tracking-[0.03em] text-dim transition-colors hover:text-daw-text"
+            className="min-w-0 flex-1 truncate text-left font-mono text-[11.5px] tracking-[0.03em] text-dim transition-colors hover:text-daw-text"
             title="rename"
           >
             {t.name}
@@ -184,7 +184,7 @@ function TrackHeader({
             S
           </button>
           <button
-            className="rounded-[3px] border border-line px-1 py-px font-mono text-[8.5px] text-faint transition-colors duration-150 hover:border-[#e0654f] hover:text-[#e98c79]"
+            className="rounded-[3px] border border-line px-1 py-px font-mono text-[10.5px] text-faint transition-colors duration-150 hover:border-[#e0654f] hover:text-[#e98c79]"
             onClick={() => engine.removeTrack(t.id)}
             title="remove track"
           >
@@ -199,7 +199,7 @@ function TrackHeader({
           min={-1}
           max={1}
           defaultValue={0}
-          size={18}
+          size={23}
           bipolar
           onChange={(v) => engine.setTrackPan(t.id, v)}
           label=""
@@ -230,7 +230,7 @@ function TrackHeader({
           <select
             value={t.presetId}
             onChange={(e) => engine.setTrackPreset(t.id, e.target.value)}
-            className="max-w-22 min-w-0 flex-1 cursor-pointer appearance-none truncate rounded-xs border border-line2 bg-panel2 px-0.75 py-px font-mono text-[8px] text-daw-text hover:border-accent focus:outline-none"
+            className="max-w-22 min-w-0 flex-1 cursor-pointer appearance-none truncate rounded-xs border border-line2 bg-panel2 px-0.75 py-px font-mono text-[10px] text-daw-text hover:border-accent focus:outline-none"
             aria-label="instrument"
             title={t.presetId}
           >
@@ -241,7 +241,7 @@ function TrackHeader({
             ))}
           </select>
         ) : (
-          <span className="shrink-0 font-mono text-[8px] text-faint">{t.kind}</span>
+          <span className="shrink-0 font-mono text-[10px] text-faint">{t.kind}</span>
         )}
       </div>
     </div>
@@ -258,8 +258,8 @@ function MasterHeader({ fxOpen, onFx }: { fxOpen: boolean; onFx: () => void }) {
   return (
     <div className="flex flex-col justify-center gap-0.5 px-2 py-1" style={{ height: ROW_H }}>
       <div className="flex items-center gap-1">
-        <span className="font-mono text-[9px] tracking-[0.03em] text-accent">master</span>
-        <span className="font-mono text-[8px] text-faint">bus</span>
+        <span className="font-mono text-[11.5px] tracking-[0.03em] text-accent">master</span>
+        <span className="font-mono text-[10px] text-faint">bus</span>
         <button className={"ml-auto " + chip(fxOpen)} onClick={onFx} title="master fx">
           fx
         </button>
@@ -279,7 +279,7 @@ function TrackFxPanel({ t }: { t: ArrTrack }) {
   useEngine(["fx"]);
   return (
     <div className="border-t border-line pt-3.5">
-      <div className="mb-2.5 font-mono text-[10.5px] tracking-[0.06em] text-faint">
+      <div className="mb-2.5 font-mono text-[13px] tracking-[0.06em] text-faint">
         track fx — <span className="text-dim">{t.name}</span> · inserted between the track's volume and pan
       </div>
       <FxChainRack
@@ -794,35 +794,35 @@ export function ArrangementPage() {
               }}
             />
             <span className="mx-0.5 hidden h-4 w-px bg-line sm:block" aria-hidden />
-            <span className="font-mono text-[9px] tracking-widest text-faint">
+            <span className="font-mono text-[11.5px] tracking-widest text-faint">
               +
             </span>
             <button
               type="button"
-              className="flex h-7 items-center rounded-sm border border-line2 px-2 font-mono text-[10px] text-dim transition-colors hover:border-accent hover:text-accent"
+              className="flex h-9 items-center rounded-sm border border-line2 px-2.5 font-mono text-[12.5px] text-dim transition-colors hover:border-accent hover:text-accent"
               onClick={() => addTrack("midi")}
             >
               midi
             </button>
             <button
               type="button"
-              className="flex h-7 items-center rounded-sm border border-line2 px-2 font-mono text-[10px] text-dim transition-colors hover:border-accent hover:text-accent"
+              className="flex h-9 items-center rounded-sm border border-line2 px-2.5 font-mono text-[12.5px] text-dim transition-colors hover:border-accent hover:text-accent"
               onClick={() => addTrack("drum")}
             >
               drum
             </button>
             <button
               type="button"
-              className="flex h-7 items-center rounded-sm border border-line2 px-2 font-mono text-[10px] text-dim transition-colors hover:border-accent hover:text-accent"
+              className="flex h-9 items-center rounded-sm border border-line2 px-2.5 font-mono text-[12.5px] text-dim transition-colors hover:border-accent hover:text-accent"
               onClick={() => addTrack("audio")}
             >
               audio
             </button>
-            <span className="mx-0.5 hidden h-4 w-px bg-line sm:block" aria-hidden />
+            <span className="mx-0.5 hidden h-5 w-px bg-line sm:block" aria-hidden />
             <button
               type="button"
               className={
-                "flex h-7 items-center rounded-sm border px-2 font-mono text-[10px] transition-colors " +
+                "flex h-9 items-center rounded-sm border px-2.5 font-mono text-[12.5px] transition-colors " +
                 (libOpen
                   ? "border-accent text-accent"
                   : "border-line2 text-dim hover:border-accent hover:text-accent")
@@ -898,7 +898,7 @@ export function ArrangementPage() {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <div className="flex min-h-0 flex-1 overflow-hidden">
               <div
-                className="flex w-60 shrink-0 flex-col overflow-hidden border-r border-line bg-[#0e0e12]"
+                className="flex w-75 shrink-0 flex-col overflow-hidden border-r border-line bg-[#0e0e12]"
                 onWheel={(e) => {
                   // headers: plain wheel scrolls tracks (same axis as timeline). Shift does
                   // NOT pan time here — horizontal scroll only when the pointer is over
@@ -928,7 +928,7 @@ export function ArrangementPage() {
                       />
                     ))}
                     {tracks.length === 0 && (
-                      <div className="px-2.5 py-3 font-mono text-[9px] leading-snug text-faint">
+                      <div className="px-2.5 py-3 font-mono text-[11.5px] leading-snug text-faint">
                         no tracks — add midi / drum / audio above, then double-click a
                         lane.
                       </div>
@@ -948,14 +948,14 @@ export function ArrangementPage() {
               </div>
             </div>
             <div className="flex border-t border-line">
-              <div className="w-60 shrink-0 border-r border-line bg-[color-mix(in_srgb,var(--accent)_7%,#0e0e12)]">
+              <div className="w-75 shrink-0 border-r border-line bg-[color-mix(in_srgb,var(--accent)_7%,#0e0e12)]">
                 <MasterHeader
                   fxOpen={fxTrackId === MASTER_ID}
                   onFx={() => toggleFx(MASTER_ID)}
                 />
               </div>
               <div className="flex min-w-0 flex-1 items-center bg-[#0a0a0e] px-3">
-                <span className="font-mono text-[9px] tracking-[0.08em] text-faint">
+                <span className="font-mono text-[11.5px] tracking-[0.08em] text-faint">
                   sum bus · all tracks → master fx → out
                 </span>
               </div>
@@ -972,10 +972,10 @@ export function ArrangementPage() {
               onPointerDownCapture={() => focusPane("editor")}
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="font-mono text-[9px] tracking-widest text-faint">
+                <span className="font-mono text-[11.5px] tracking-widest text-faint">
                   EDITOR
                 </span>
-                <span className="min-w-0 truncate font-mono text-[9.5px] text-dim">
+                <span className="min-w-0 truncate font-mono text-[12px] text-dim">
                   {[
                     sel &&
                       (engine.getArrClip(sel.trackId, sel.clipId)?.name ||

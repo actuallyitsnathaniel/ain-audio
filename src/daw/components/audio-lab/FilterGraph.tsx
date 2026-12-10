@@ -8,7 +8,7 @@ import { useRef } from "react";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { biquadMagDb } from "./filter-math";
 
-export function FilterGraph({ type, cut, q, height = 44 }: { type: BiquadFilterType; cut: number; q: number; height?: number }) {
+export function FilterGraph({ type, cut, q, height = 55 }: { type: BiquadFilterType; cut: number; q: number; height?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useRafLoop(() => {

@@ -3,7 +3,7 @@ import { engine } from "../engine";
 import { useRafLoop } from "../hooks/useRafLoop";
 
 // Output spectrum analyzer (log-spaced bars).
-export function Spectrum({ height = 120 }: { height?: number }) {
+export function Spectrum({ height = 150 }: { height?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const data = useRef(new Uint8Array(1024));
 

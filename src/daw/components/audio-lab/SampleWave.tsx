@@ -19,7 +19,7 @@ export function SampleWave({
   loopStart,
   loopEnd,
   onEdit,
-  height = 64,
+  height = 80,
 }: {
   presetId: string;
   loop: boolean;

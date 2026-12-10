@@ -87,21 +87,21 @@ export function AudioClipEditor({
         }}
         className="flex h-30 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-sm border border-dashed border-line2 bg-[#0c0c10] text-center transition-colors hover:border-accent"
       >
-        <span className="font-mono text-[11px] tracking-[0.05em] text-dim">
+        <span className="font-mono text-[14px] tracking-[0.05em] text-dim">
           {busy ? "decoding…" : "⤓ drop an audio file, or click to pick"}
         </span>
-        <span className="font-mono text-[9px] text-faint">
+        <span className="font-mono text-[11.5px] text-faint">
           wav · mp3 · m4a · ogg · flac — added to the library
         </span>
         {err && (
-          <span className="font-mono text-[9px] text-[#e98c79]">{err}</span>
+          <span className="font-mono text-[11.5px] text-[#e98c79]">{err}</span>
         )}
       </div>
     );
   }
 
   const toggle =
-    "rounded-[3px] border px-1.75 py-0.75 font-mono text-[9px] transition-colors";
+    "rounded-[3px] border px-1.75 py-0.75 font-mono text-[11.5px] transition-colors";
   const on = (v: boolean) =>
     v ? "border-accent text-accent" : "border-line text-faint";
   return (
@@ -109,7 +109,7 @@ export function AudioClipEditor({
       <div className="flex items-center gap-2.5">
         <ClipWave content={content} onCommit={onCommit} />
         <Knob
-          size={38}
+          size={48}
           label="gain"
           value={content.gain ?? 1}
           min={0}
@@ -126,7 +126,7 @@ export function AudioClipEditor({
           overflowing AND loop is on. */}
       <div className="flex flex-wrap items-end gap-x-3 gap-y-1.5">
         <Knob
-          size={34}
+          size={43}
           label="semi"
           value={content.semi ?? 0}
           min={-24}
@@ -137,7 +137,7 @@ export function AudioClipEditor({
           fmt={(v) => (Math.round(v) > 0 ? "+" : "") + Math.round(v)}
         />
         <Knob
-          size={34}
+          size={43}
           label="fine"
           value={content.cents ?? 0}
           min={-100}
@@ -150,7 +150,7 @@ export function AudioClipEditor({
         {/* the warp-algorithm dropdown (Ableton-style). Writing warpMode clears the
             legacy sync/warp flags — warpModeOf keeps old saves working. */}
         <label
-          className="flex items-center gap-1 self-end font-mono text-[9px] text-faint"
+          className="flex items-center gap-1 self-end font-mono text-[11.5px] text-faint"
           title="warp algorithm: off = natural speed (time-true) · varispeed = tape varispeed to the grid (pitch follows tempo) · beats = transient slicer, punch preserved (drums) · complex = pitch-locked stretch (melodic/full mixes). beats + complex need the native bpm below for tempo-fit; transpose stays pitch-true in complex, per-slice in beats"
         >
           <select
@@ -168,7 +168,7 @@ export function AudioClipEditor({
             }
             aria-label="warp mode"
             className={
-              "cursor-pointer appearance-none rounded-[3px] border px-1.75 py-0.75 font-mono text-[9px] transition-colors focus:outline-none " +
+              "cursor-pointer appearance-none rounded-[3px] border px-1.75 py-0.75 font-mono text-[11.5px] transition-colors focus:outline-none " +
               (warpModeOf(content) !== "off"
                 ? "border-accent bg-panel2 text-accent"
                 : "border-line bg-panel2 text-faint")
@@ -203,7 +203,7 @@ export function AudioClipEditor({
         </button>
         {looping && (
           <span className="flex items-end gap-3 rounded-[3px] border border-line bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-2 py-0.75">
-            <span className="self-center font-mono text-[8.5px] tracking-[0.08em] text-accent uppercase">
+            <span className="self-center font-mono text-[10.5px] tracking-[0.08em] text-accent uppercase">
               loop ↻
             </span>
             <button
@@ -216,7 +216,7 @@ export function AudioClipEditor({
               snap {content.snap !== false ? "on" : "off"}
             </button>
             <Knob
-              size={34}
+              size={43}
               label="xfade"
               value={content.xfade ?? 0}
               min={0}
@@ -229,7 +229,7 @@ export function AudioClipEditor({
         )}
       </div>
 
-      <div className="flex items-center gap-2 font-mono text-[9px] text-faint">
+      <div className="flex items-center gap-2 font-mono text-[11.5px] text-faint">
         <span className="truncate text-dim">♪ {content.name || "audio"}</span>
         <span>· {engine.importSeconds(content.bufId!).toFixed(2)}s</span>
         {content.key && <span className="text-accent">· {content.key}</span>}
@@ -274,7 +274,7 @@ export function AudioClipEditor({
 function ClipWave({
   content,
   onCommit,
-  height = 60,
+  height = 75,
 }: {
   content: AudioContentT;
   onCommit: (c: AudioContentT) => void;

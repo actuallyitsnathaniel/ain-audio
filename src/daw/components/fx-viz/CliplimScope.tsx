@@ -10,7 +10,7 @@ export function CliplimScope({
   readViz,
   ceilingDb,
   enabled,
-  height = 88,
+  height = 110,
 }: {
   deviceId: string;
   readViz: (id: string) => FxVizSlot | null;

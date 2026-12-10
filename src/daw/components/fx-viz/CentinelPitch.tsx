@@ -18,7 +18,7 @@ export function CentinelPitch({
   deviceId,
   readViz,
   enabled,
-  height = 140,
+  height = 175,
 }: {
   deviceId: string;
   readViz: (id: string) => FxVizSlot | null;

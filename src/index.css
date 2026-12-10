@@ -54,40 +54,40 @@ body {
 .icon-play {
   width: 0;
   height: 0;
-  border-left: 12px solid currentColor;
-  border-top: 7px solid transparent;
-  border-bottom: 7px solid transparent;
+  border-left: 15px solid currentColor;
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
   display: inline-block;
 }
 .icon-play.small {
+  border-left-width: 11px;
+  border-top-width: 7px;
+  border-bottom-width: 7px;
+}
+.icon-play.tiny {
   border-left-width: 9px;
   border-top-width: 5.5px;
   border-bottom-width: 5.5px;
 }
-.icon-play.tiny {
-  border-left-width: 7px;
-  border-top-width: 4.5px;
-  border-bottom-width: 4.5px;
-}
 .icon-pause {
   display: inline-flex;
-  gap: 4px;
+  gap: 5px;
 }
 .icon-pause::before,
 .icon-pause::after {
   content: "";
-  width: 4px;
-  height: 14px;
+  width: 5px;
+  height: 18px;
   background: currentColor;
 }
 .icon-pause.small::before,
 .icon-pause.small::after {
-  width: 3px;
-  height: 11px;
+  width: 4px;
+  height: 14px;
 }
 .play-spinner {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   border: 2px solid var(--line2);
   border-top-color: var(--accent);
   border-radius: 50%;
@@ -95,8 +95,8 @@ body {
   animation: spin 0.8s linear infinite;
 }
 .play-spinner.small {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
 }
 @keyframes spin {
   to {

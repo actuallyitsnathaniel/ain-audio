@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border font-mono text-[12.5px] transition-colors ";
 const idle = "border-line2 text-dim hover:border-accent hover:text-accent";
 const on = "border-accent text-accent";
 
@@ -17,7 +17,7 @@ function Sec({
 }) {
   return (
     <div>
-      <div className="mb-1.5 text-[9px] tracking-widest text-faint uppercase">
+      <div className="mb-1.5 text-[11.5px] tracking-widest text-faint uppercase">
         {title}
       </div>
       <ul className="flex flex-col gap-y-1.5">{children}</ul>
@@ -96,7 +96,7 @@ export function ShortcutsHelp() {
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3">
                 <h2
                   id={titleId}
-                  className="m-0 font-mono text-[11px] tracking-[0.14em] text-accent uppercase"
+                  className="m-0 font-mono text-[14px] tracking-[0.14em] text-accent uppercase"
                 >
                   shortcuts
                 </h2>
@@ -112,7 +112,7 @@ export function ShortcutsHelp() {
               </div>
 
               {/* .keycap (index.css) inflates unicode key glyphs to match this mono size */}
-              <div className="grid gap-5 overflow-y-auto px-4 py-4 font-mono text-[11px] leading-[1.55] tracking-[0.03em] text-faint sm:grid-cols-2">
+              <div className="grid gap-5 overflow-y-auto px-4 py-4 font-mono text-[14px] leading-[1.55] tracking-[0.03em] text-faint sm:grid-cols-2">
                 <Sec title="file">
                   <Li label="open">
                     <span className="keycap">⌘</span>O

@@ -18,7 +18,7 @@ function AinMark({ className = "" }: { className?: string }) {
       src={AIN_ICON}
       alt=""
       width={14}
-      height={14}
+      height={18}
       draggable={false}
       className={
         "size-3.5 shrink-0 rounded-[2px] object-cover ring-1 ring-line2 " +
@@ -29,7 +29,7 @@ function AinMark({ className = "" }: { className?: string }) {
 }
 
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border font-mono text-[12.5px] transition-colors ";
 const px = "px-2.5 ";
 const onOff = (on: boolean) =>
   on
@@ -37,11 +37,11 @@ const onOff = (on: boolean) =>
     : "border-line2 text-faint hover:border-accent hover:text-dim";
 
 const item =
-  "flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left font-mono text-[10.5px] text-dim transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] hover:text-daw-text disabled:opacity-40";
+  "flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left font-mono text-[13px] text-dim transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] hover:text-daw-text disabled:opacity-40";
 const dangerItem =
-  "flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left font-mono text-[10.5px] text-[#e98c79] transition-colors hover:bg-[color-mix(in_srgb,#e0654f_14%,transparent)] disabled:opacity-40";
+  "flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left font-mono text-[13px] text-[#e98c79] transition-colors hover:bg-[color-mix(in_srgb,#e0654f_14%,transparent)] disabled:opacity-40";
 const sep = "my-1 border-t border-line2";
-const kbd = "font-mono text-[9px] text-faint";
+const kbd = "font-mono text-[11.5px] text-faint";
 
 export function FileMenu({
   onRequestAccept,
@@ -234,7 +234,7 @@ export function FileMenu({
           title="File — new, open, save, bounce, I/O (⌘O · ⌘S · ⌘⇧S)"
         >
           {fileLabel}
-          <span className="ml-1.5 text-[8px] text-faint" aria-hidden>
+          <span className="ml-1.5 text-[10px] text-faint" aria-hidden>
             ▾
           </span>
         </button>
@@ -243,7 +243,7 @@ export function FileMenu({
           <div
             role="menu"
             aria-label="File"
-            className="absolute top-[calc(100%+4px)] left-0 z-50 min-w-[220px] rounded-sm border border-line bg-[#0e0e12] py-1 shadow-[0_12px_40px_rgba(0,0,0,0.55)]"
+            className="absolute top-[calc(100%+4px)] left-0 z-50 min-w-[275px] rounded-sm border border-line bg-[#0e0e12] py-1 shadow-[0_12px_40px_rgba(0,0,0,0.55)]"
           >
             <button
               type="button"

@@ -67,7 +67,7 @@ function FxChip({
     <button
       type="button"
       className={
-        "flex items-center justify-center gap-1 rounded-[3px] border px-1.5 py-0.75 font-mono text-[8.5px] leading-none tracking-[0.05em] transition-colors " +
+        "flex items-center justify-center gap-1 rounded-[3px] border px-1.5 py-0.75 font-mono text-[10.5px] leading-none tracking-[0.05em] transition-colors " +
         (on
           ? "border-[color-mix(in_srgb,var(--accent)_55%,transparent)] text-accent"
           : "border-line text-faint") +
@@ -148,7 +148,7 @@ function DevicePanel({
                 freq={p.freq ?? 2000}
                 reso={p.reso ?? 0.7}
                 enabled={vizOn}
-                height={88}
+                height={110}
               />
             ) : null
           }
@@ -204,7 +204,7 @@ function DevicePanel({
                 readViz={vizReader}
                 threshold={p.threshold}
                 enabled={vizOn}
-                height={72}
+                height={90}
               />
             ) : null
           }
@@ -311,7 +311,7 @@ function DevicePanel({
                 div={p.div}
                 feel={p.feel}
                 enabled={vizOn}
-                height={72}
+                height={90}
               />
             ) : null
           }
@@ -416,7 +416,7 @@ function DevicePanel({
                 depth={p.depth}
                 mix={p.mix}
                 enabled={vizOn}
-                height={72}
+                height={90}
               />
             ) : null
           }
@@ -491,7 +491,7 @@ function DevicePanel({
                 damp={p.damp}
                 mix={p.mix}
                 enabled={vizOn}
-                height={88}
+                height={110}
               />
             ) : null
           }
@@ -571,7 +571,7 @@ function DevicePanel({
                 freq={p.freq}
                 amount={p.amount}
                 enabled={vizOn}
-                height={120}
+                height={150}
               />
             ) : null
           }
@@ -628,7 +628,7 @@ function DevicePanel({
                 drive={p.drive}
                 autoGain={p.autoGain}
                 enabled={vizOn}
-                height={88}
+                height={110}
               />
             ) : null
           }
@@ -681,7 +681,7 @@ function DevicePanel({
                 size={p.size ?? 0}
                 damping={p.damping ?? 0}
                 enabled={vizOn}
-                height={80}
+                height={100}
               />
             ) : null
           }
@@ -820,7 +820,7 @@ function DevicePanel({
                   deviceId={d.id}
                   readViz={vizReader}
                   enabled={vizOn}
-                  height={100}
+                  height={125}
                   historySec={1}
                 />
               ) : (
@@ -828,7 +828,7 @@ function DevicePanel({
                   deviceId={d.id}
                   readViz={vizReader}
                   enabled={vizOn}
-                  height={140}
+                  height={175}
                 />
               )
             ) : null
@@ -915,7 +915,7 @@ function DevicePanel({
             min={0}
             max={1}
             defaultValue={1}
-            size={44}
+            size={55}
             onChange={(v) => set({ lo: v })}
             label="lo"
             disabled={!p.on || !mapOn}
@@ -927,7 +927,7 @@ function DevicePanel({
             min={0}
             max={1}
             defaultValue={1}
-            size={44}
+            size={55}
             onChange={(v) => set({ mid: v })}
             label="mid"
             disabled={!p.on || !mapOn}
@@ -939,7 +939,7 @@ function DevicePanel({
             min={0}
             max={1}
             defaultValue={0.4}
-            size={44}
+            size={55}
             onChange={(v) => set({ hi: v })}
             label="hi"
             disabled={!p.on || !mapOn}
@@ -1125,7 +1125,7 @@ function DevicePanel({
                   deviceId={d.id}
                   readViz={vizReader}
                   enabled={vizOn}
-                  height={140}
+                  height={175}
                 />
               ) : null}
               <div
@@ -1133,7 +1133,7 @@ function DevicePanel({
                   "mt-1.5 flex flex-wrap gap-1 " + (vizOn ? "border-t border-line pt-1.5" : "")
                 }
               >
-                <span className="mr-1 self-center font-mono text-[8px] tracking-widest text-faint">
+                <span className="mr-1 self-center font-mono text-[10px] tracking-widest text-faint">
                   map
                 </span>
                 {Array.from({ length: 12 }, (_, pc) => {
@@ -1393,7 +1393,7 @@ function DevicePanel({
                 readViz={vizReader}
                 ceilingDb={p.ceiling}
                 enabled={vizOn}
-                height={88}
+                height={110}
               />
             ) : null
           }
@@ -1508,7 +1508,7 @@ function SpeccompPanel({
               deviceId={dId}
               readViz={vizReader}
               enabled={vizOn}
-              height={168}
+              height={210}
               curves={curves}
               onCurvesChange={(next) => set({ curves: next, viz: true })}
               globalThreshold={p.threshold}
@@ -1602,7 +1602,7 @@ function SpeccompPanel({
                       fmt={(v) => v.toFixed(1) + ":1"}
                     />
                   </span>
-                  <div className="max-w-44 font-mono text-[8.5px] leading-snug text-faint">
+                  <div className="max-w-44 font-mono text-[10.5px] leading-snug text-faint">
                     pulls threshold · caps GR at range
                     <br />
                     gold ghost = thresh − range
@@ -1610,7 +1610,7 @@ function SpeccompPanel({
                 </div>
               </>
             ) : (
-              <div className="text-center font-mono text-[8.5px] text-faint">
+              <div className="text-center font-mono text-[10.5px] text-faint">
                 double-click analyzer to sculpt a threshold · Delete removes selection
               </div>
             )}
@@ -1619,7 +1619,7 @@ function SpeccompPanel({
       }
     >
       <div
-        className="max-w-44 px-1 font-mono text-[9px] leading-snug text-dim"
+        className="max-w-44 px-1 font-mono text-[11.5px] leading-snug text-dim"
         data-tip="Spectral compressor — sculpts a frequency-dependent threshold. Unlike EQ, this does not boost/cut statically; it only compresses when energy crosses the curve."
       >
         spectral dyn · {curves.length} node{curves.length === 1 ? "" : "s"}
@@ -1827,7 +1827,7 @@ function EqPanel({
               deviceId={dId}
               readViz={vizReader}
               enabled={vizOn}
-              height={168}
+              height={210}
               bands={bands}
               onBandsChange={setBands}
               selectedId={sel}
@@ -1960,7 +1960,7 @@ function EqPanel({
                         fmt={(v) => (v > 0 ? "+" : "") + Math.round(v) + "dB"}
                       />
                     </span>
-                    <div className="max-w-40 font-mono text-[8.5px] leading-snug text-faint">
+                    <div className="max-w-40 font-mono text-[10.5px] leading-snug text-faint">
                       dyn: quiet → Gain · loud → Gain+Range
                       <br />
                       ghost handle on curve = dyn target
@@ -1969,7 +1969,7 @@ function EqPanel({
                 ) : null}
               </>
             ) : (
-              <div className="text-center font-mono text-[8.5px] text-faint">
+              <div className="text-center font-mono text-[10.5px] text-faint">
                 Select or double-click the curve to add a band — Delete / del removes it
               </div>
             )}
@@ -1978,7 +1978,7 @@ function EqPanel({
       }
     >
       <div
-        className="max-w-48 px-1 font-mono text-[9px] leading-snug text-dim"
+        className="max-w-48 px-1 font-mono text-[11.5px] leading-snug text-dim"
         data-tip="Parametric equalizer — place bands on the analyzer to boost or cut. Unlike SPECCOMP, this changes tone with filters, not spectral compression."
       >
         parametric EQ · {bands.length}/{EQ_MAX_BANDS} band
@@ -2385,7 +2385,7 @@ export function FxChainRack({
                   title={"expand " + FX_DEVICES[d.type].label}
                 >
                   <span
-                    className="text-[11px] leading-none text-faint"
+                    className="text-[14px] leading-none text-faint"
                     aria-hidden
                   >
                     ▶
@@ -2401,7 +2401,7 @@ export function FxChainRack({
                   <span
                     style={{ writingMode: "vertical-rl" }}
                     className={
-                      "font-mono text-[9px] tracking-[0.09em] " +
+                      "font-mono text-[11.5px] tracking-[0.09em] " +
                       (on ? "text-daw-text" : "text-dim")
                     }
                   >
@@ -2412,7 +2412,7 @@ export function FxChainRack({
                 <>
                   <button
                     onClick={() => toggleFold(d.id)}
-                    className="absolute top-0.75 right-10.25 z-3 flex h-6 w-4.5 items-center justify-center rounded-[3px] text-[12px] leading-none text-faint transition-colors hover:bg-panel hover:text-dim"
+                    className="absolute top-0.75 right-10.25 z-3 flex h-6 w-4.5 items-center justify-center rounded-[3px] text-[15px] leading-none text-faint transition-colors hover:bg-panel hover:text-dim"
                     aria-label={"fold " + FX_DEVICES[d.type].label}
                     title="fold device"
                   >
@@ -2421,7 +2421,7 @@ export function FxChainRack({
                   <button
                     type="button"
                     onPointerDown={startDrag(d.id)}
-                    className="absolute top-0.75 right-5.5 z-3 flex h-6 w-4.5 cursor-grab touch-none items-center justify-center rounded-[3px] text-[15px] leading-none text-faint transition-colors hover:bg-panel hover:text-dim active:cursor-grabbing"
+                    className="absolute top-0.75 right-5.5 z-3 flex h-6 w-4.5 cursor-grab touch-none items-center justify-center rounded-[3px] text-[19px] leading-none text-faint transition-colors hover:bg-panel hover:text-dim active:cursor-grabbing"
                     aria-label={"reorder " + FX_DEVICES[d.type].label}
                     title="drag to reorder — pick up; Esc cancels"
                     data-tip="Pick up and drag — devices slide apart to make room; release to drop · Esc cancels"
@@ -2430,7 +2430,7 @@ export function FxChainRack({
                   </button>
                   <button
                     onClick={() => onRemove(d.id)}
-                    className="absolute top-0.75 right-0.75 z-3 flex h-6 w-4.5 items-center justify-center rounded-[3px] text-[11px] leading-none text-faint transition-colors hover:bg-panel hover:text-[#e98c79]"
+                    className="absolute top-0.75 right-0.75 z-3 flex h-6 w-4.5 items-center justify-center rounded-[3px] text-[14px] leading-none text-faint transition-colors hover:bg-panel hover:text-[#e98c79]"
                     aria-label={"remove " + FX_DEVICES[d.type].label}
                     title="remove device"
                   >
@@ -2449,7 +2449,7 @@ export function FxChainRack({
           );
         })}
         {devices.length === 0 && (
-          <div className="flex shrink-0 items-center rounded-sm border border-dashed border-line px-3 font-mono text-[9.5px] text-faint">
+          <div className="flex shrink-0 items-center rounded-sm border border-dashed border-line px-3 font-mono text-[12px] text-faint">
             no devices — add one →
           </div>
         )}
@@ -2457,7 +2457,7 @@ export function FxChainRack({
           type="button"
           aria-label="add device"
           aria-haspopup="menu"
-          className="cursor-pointer rounded-[3px] border border-line2 bg-panel2 px-2 py-1.25 font-mono text-[9.5px] tracking-[0.05em] text-dim transition-colors hover:border-accent hover:text-accent focus:border-accent focus:outline-none"
+          className="cursor-pointer rounded-[3px] border border-line2 bg-panel2 px-2 py-1.25 font-mono text-[12px] tracking-[0.05em] text-dim transition-colors hover:border-accent hover:text-accent focus:border-accent focus:outline-none"
           onClick={(e) => {
             const btn = e.currentTarget;
             const r = btn.getBoundingClientRect();
@@ -2506,7 +2506,7 @@ export function FxChainRack({
       {edges.left && (
         <div className="pointer-events-none absolute top-0 bottom-3.5 left-0 flex w-14 items-center justify-start bg-[linear-gradient(to_left,transparent,var(--panel))]">
           <span
-            className="pl-0.5 text-[11px] leading-none text-accent"
+            className="pl-0.5 text-[14px] leading-none text-accent"
             aria-hidden
           >
             ◀
@@ -2516,7 +2516,7 @@ export function FxChainRack({
       {edges.right && (
         <div className="pointer-events-none absolute top-0 right-0 bottom-3.5 flex w-14 items-center justify-end bg-[linear-gradient(to_right,transparent,var(--panel))]">
           <span
-            className="pr-0.5 text-[11px] leading-none text-accent"
+            className="pr-0.5 text-[14px] leading-none text-accent"
             aria-hidden
           >
             ▶
@@ -2548,12 +2548,12 @@ export function FxChainRack({
                     : "bg-faint")
                 }
               />
-              <span className="font-mono text-[10.5px] tracking-widest text-daw-text">
+              <span className="font-mono text-[13px] tracking-widest text-daw-text">
                 {dragUi.label.toUpperCase()}
               </span>
-              <span className="ml-auto font-mono text-[9px] text-faint">esc cancels</span>
+              <span className="ml-auto font-mono text-[11.5px] text-faint">esc cancels</span>
             </div>
-            <div className="flex h-[calc(100%-28px)] items-center justify-center bg-[color-mix(in_srgb,var(--panel)_70%,transparent)] font-mono text-[9px] text-faint">
+            <div className="flex h-[calc(100%-28px)] items-center justify-center bg-[color-mix(in_srgb,var(--panel)_70%,transparent)] font-mono text-[11.5px] text-faint">
               drop to place
             </div>
           </div>,

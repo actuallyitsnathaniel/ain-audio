@@ -46,7 +46,7 @@ export function FilterResponseViz({
   freq,
   reso,
   enabled,
-  height = 88,
+  height = 110,
 }: {
   on: boolean;
   mode: FilterMode;
@@ -132,7 +132,7 @@ export function CompGrViz({
   readViz,
   threshold,
   enabled,
-  height = 72,
+  height = 90,
 }: {
   deviceId: string;
   readViz: (id: string) => FxVizSlot | null;
@@ -208,7 +208,7 @@ export function DelayEchoViz({
   div,
   feel,
   enabled,
-  height = 72,
+  height = 90,
 }: {
   on: boolean;
   time: number;
@@ -293,7 +293,7 @@ export function ChorusLfoViz({
   depth,
   mix,
   enabled,
-  height = 72,
+  height = 90,
 }: {
   on: boolean;
   rate: number;
@@ -365,7 +365,7 @@ export function CombResponseViz({
   damp,
   mix,
   enabled,
-  height = 88,
+  height = 110,
 }: {
   on: boolean;
   freq: number;
@@ -463,7 +463,7 @@ export function CrushCurveViz({
   drive,
   autoGain,
   enabled,
-  height = 88,
+  height = 110,
 }: {
   on: boolean;
   drive: number;
@@ -550,7 +550,7 @@ export function ReverbTailViz({
   size = 0.55,
   damping = 0.35,
   enabled,
-  height = 72,
+  height = 90,
 }: {
   on: boolean;
   decay: number;

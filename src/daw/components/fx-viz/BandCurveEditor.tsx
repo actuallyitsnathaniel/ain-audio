@@ -41,7 +41,7 @@ export function BandCurveEditor({
   deviceId,
   readViz,
   enabled,
-  height = 160,
+  height = 200,
   // EQ
   bands,
   onBandsChange,

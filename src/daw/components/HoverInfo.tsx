@@ -134,7 +134,7 @@ export function HoverInfoHost() {
       {mode === "tip" && tipVisible && tipPos && text && (
         <div
           data-hover-info-ui
-          className="fixed z-80 max-w-72 rounded-[3px] border border-line2 bg-panel2 px-2.5 py-1.5 font-mono text-[11px] leading-snug text-daw-text shadow-[0_6px_20px_-8px_rgba(0,0,0,0.8)]"
+          className="fixed z-80 max-w-72 rounded-[3px] border border-line2 bg-panel2 px-2.5 py-1.5 font-mono text-[14px] leading-snug text-daw-text shadow-[0_6px_20px_-8px_rgba(0,0,0,0.8)]"
           style={{
             left: tipPos.x,
             top: tipPos.y,
@@ -154,14 +154,14 @@ export function HoverInfoHost() {
           aria-live="polite"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[9px] tracking-[0.14em] text-faint uppercase">
+            <span className="font-mono text-[11.5px] tracking-[0.14em] text-faint uppercase">
               Info
             </span>
-            <span className="font-mono text-[9px] tracking-[0.06em] text-faint">
+            <span className="font-mono text-[11.5px] tracking-[0.06em] text-faint">
               hover a control
             </span>
           </div>
-          <p className="min-h-10 font-mono text-[11px] leading-relaxed text-daw-text">
+          <p className="min-h-10 font-mono text-[14px] leading-relaxed text-daw-text">
             {text ?? (
               <span className="text-faint">
                 Details for knobs, buttons, and clips show up here.
@@ -178,7 +178,7 @@ export function HoverInfoHost() {
 export function HoverInfoModeToggle() {
   const [mode, setMode] = useHoverInfoMode();
   const chip =
-    "rounded-[3px] border px-1.75 py-1 font-mono text-[10px] tracking-[0.05em] transition-colors max-[760px]:hidden ";
+    "rounded-[3px] border px-1.75 py-1 font-mono text-[12.5px] tracking-[0.05em] transition-colors max-[760px]:hidden ";
   return (
     <div className="flex items-center gap-0.5">
       <button

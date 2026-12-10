@@ -6,7 +6,7 @@
 import { useRef } from "react";
 import { useRafLoop } from "../../hooks/useRafLoop";
 
-export function EnvGraph({ a, d, s, r, height = 44 }: { a: number; d: number; s: number; r: number; height?: number }) {
+export function EnvGraph({ a, d, s, r, height = 55 }: { a: number; d: number; s: number; r: number; height?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useRafLoop(() => {

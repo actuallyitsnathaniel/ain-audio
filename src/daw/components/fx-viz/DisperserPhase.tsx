@@ -29,7 +29,7 @@ export function DisperserPhase({
   freq,
   amount,
   enabled,
-  height = 120,
+  height = 150,
 }: {
   on: boolean;
   freq: number;

@@ -34,8 +34,8 @@ import { Knob } from "../Knob";
 // the roll's grid size comes from the engine (adjustable, separate from the timeline's
 // snap): the drawn grid, note creation, nudge steps and min lengths all follow it live
 const snapSize = () => engine.rollSnapBeats || 0.25;
-const ROW_H = 14; // px per semitone row
-const KEY_W = 30; // left piano-key gutter
+const ROW_H = 18; // px per semitone row
+const KEY_W = 38; // left piano-key gutter
 const LO_MIDI = 12; // C0
 const HI_MIDI = 108; // C8
 const PITCH_SPAN = HI_MIDI - LO_MIDI;
@@ -43,8 +43,8 @@ const FULL_H = (PITCH_SPAN + 1) * ROW_H;
 const MIN_PPB = 28;
 const MAX_PPB = 220;
 const DRAG_SLOP = 3; // px before a press becomes a drag
-const VEL_H = 52; // automation lane height (px) docked at the canvas bottom when open
-const LANE_TAB_H = 16; // collapsed: just the VEL|VIB tab strip
+const VEL_H = 65; // automation lane height (px) docked at the canvas bottom when open
+const LANE_TAB_H = 20; // collapsed: just the VEL|VIB tab strip
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const noteName = (m: number) => NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
@@ -80,7 +80,7 @@ interface View {
 // A MIDI clip editor. Binds to an arrangement clip (`onCommit` writes it back) or,
 // standalone, the Audio-Lab's active clip. `trackId` routes note-preview auditions
 // through that track's instrument; undefined ⇒ the global Audio-Lab patch.
-export function PianoRoll({ height = 280, trackId, initialClip, onCommit, pitchLabel }: { height?: number; trackId?: string; initialClip?: NoteClip; onCommit?: (clip: NoteClip) => void; pitchLabel?: (pitch: number) => string | null }) {
+export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchLabel }: { height?: number; trackId?: string; initialClip?: NoteClip; onCommit?: (clip: NoteClip) => void; pitchLabel?: (pitch: number) => string | null }) {
   const auditionId = trackId;
   const ref = useRef<HTMLCanvasElement>(null);
   const clipRef = useRef<NoteClip | null>(null);
@@ -1107,7 +1107,7 @@ export function PianoRoll({ height = 280, trackId, initialClip, onCommit, pitchL
   // lane tab buttons (real DOM, overlaid on the canvas) — sit at the lane's top-left.
   // `bottom` = lane height minus a hair, so they hug the top edge of the lane band.
   const tabBtn = (active: boolean) =>
-    "rounded-[3px] border px-1.75 py-0.5 font-mono text-[10px] leading-none transition-colors " +
+    "rounded-[3px] border px-1.75 py-0.5 font-mono text-[12.5px] leading-none transition-colors " +
     (active ? "border-accent bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-accent" : "border-line bg-panel text-faint hover:text-dim");
 
   return (
@@ -1136,7 +1136,7 @@ export function PianoRoll({ height = 280, trackId, initialClip, onCommit, pitchL
         <select
           value={String(engine.rollSnapBeats)}
           onChange={(e) => engine.setRollSnapBeats(Number(e.target.value))}
-          className="pointer-events-auto ml-0.5 cursor-pointer appearance-none rounded-[3px] border border-line bg-panel px-1.25 py-0.5 font-mono text-[9px] leading-none text-faint transition-colors hover:text-accent focus:outline-none"
+          className="pointer-events-auto ml-0.5 cursor-pointer appearance-none rounded-[3px] border border-line bg-panel px-1.25 py-0.5 font-mono text-[11.5px] leading-none text-faint transition-colors hover:text-accent focus:outline-none"
           title="note grid (⌘1 finer · ⌘2 coarser while the editor pane is focused)"
           aria-label="note grid"
         >
@@ -1146,7 +1146,7 @@ export function PianoRoll({ height = 280, trackId, initialClip, onCommit, pitchL
           <option value="0.125">1/32</option>
         </select>
         <button
-          className="pointer-events-auto ml-auto rounded-[3px] border border-line bg-panel px-1.5 py-0.5 font-mono text-[10px] leading-none text-faint transition-colors hover:text-accent"
+          className="pointer-events-auto ml-auto rounded-[3px] border border-line bg-panel px-1.5 py-0.5 font-mono text-[12.5px] leading-none text-faint transition-colors hover:text-accent"
           onClick={() => setLane((l) => ({ ...l, open: !l.open }))}
           title={lane.open ? "collapse lane" : "expand lane"}
         >
@@ -1160,8 +1160,8 @@ export function PianoRoll({ height = 280, trackId, initialClip, onCommit, pitchL
           className="pointer-events-auto absolute flex flex-col items-center gap-1.5 rounded-[3px] border border-line bg-panel px-1.5 py-1.25"
           style={{ right: "calc(100% + 6px)", bottom: 0 }}
         >
-          <Knob size={30} label="speed" value={vibLane()?.rate ?? 5.5} min={0.5} max={12} defaultValue={5.5} onChange={(v) => setVibField("rate", v)} fmt={(v) => v.toFixed(1) + "Hz"} />
-          <Knob size={30} label="depth" value={vibLane()?.intensity ?? 1} min={0} max={2} defaultValue={1} onChange={(v) => setVibField("intensity", v)} fmt={(v) => Math.round(v * 100) + "%"} />
+          <Knob size={38} label="speed" value={vibLane()?.rate ?? 5.5} min={0.5} max={12} defaultValue={5.5} onChange={(v) => setVibField("rate", v)} fmt={(v) => v.toFixed(1) + "Hz"} />
+          <Knob size={38} label="depth" value={vibLane()?.intensity ?? 1} min={0} max={2} defaultValue={1} onChange={(v) => setVibField("intensity", v)} fmt={(v) => Math.round(v * 100) + "%"} />
         </div>
       )}
     </div>

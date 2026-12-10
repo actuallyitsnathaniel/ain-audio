@@ -23,7 +23,7 @@ function PlayStop() {
   const playing = engine.sequencePlaying;
   return (
     <button
-      className={(playing ? abSnapActive : abSnap) + " flex items-center gap-2 px-3 py-1.5 text-[11px]"}
+      className={(playing ? abSnapActive : abSnap) + " flex items-center gap-2 px-3 py-1.5 text-[14px]"}
       onClick={() => engine.toggleSequence()}
     >
       <span className={playing ? "icon-pause small" : "icon-play small"} aria-hidden />
@@ -72,17 +72,17 @@ export function RollLab() {
   const controls = (
     <>
         <PlayStop />
-        <span className="font-mono text-[10.5px] tabular-nums text-accent" ref={readout}>
+        <span className="font-mono text-[13px] tabular-nums text-accent" ref={readout}>
           —
         </span>
         <button
-          className={(eng.loopOn ? abSnapActive : abSnap) + " px-2.5 py-1.25 text-[10.5px]"}
+          className={(eng.loopOn ? abSnapActive : abSnap) + " px-2.5 py-1.25 text-[13px]"}
           onClick={() => engine.setLoop(!eng.loopOn)}
           title="loop the phrase"
         >
           loop
         </button>
-        <button className={abSnap + " px-2.5 py-1.25 text-[10.5px]"} onClick={resetPhrase} title="restore the preset's default phrase">
+        <button className={abSnap + " px-2.5 py-1.25 text-[13px]"} onClick={resetPhrase} title="restore the preset's default phrase">
           reset
         </button>
         <span className="ml-auto flex items-center gap-2">
@@ -91,7 +91,7 @@ export function RollLab() {
             min={60}
             max={180}
             defaultValue={eng.samplePresets.find((p) => p.id === eng.samplePreset)?.bpmHint || 110}
-            size={40}
+            size={50}
             onChange={(v) => engine.setBpm(v)}
             label="tempo"
             fmt={(v) => Math.round(v) + " bpm"}
@@ -104,7 +104,7 @@ export function RollLab() {
     <LabPanel title="PIANO ROLL" controls={controls}>
       <div ref={wrapRef} className="flex flex-col gap-2.5">
       <PianoRoll />
-      <div className="flex flex-col gap-0.75 font-mono text-[10.5px] leading-[1.55] tracking-[0.03em] text-faint">
+      <div className="flex flex-col gap-0.75 font-mono text-[13px] leading-[1.55] tracking-[0.03em] text-faint">
         <span>
           <span className="text-dim">draw / select</span> · <span className="text-dim">B</span> toggles Draw mode
           (single-click creates) · default Editor = double-click to create · click a note to select · shift+click

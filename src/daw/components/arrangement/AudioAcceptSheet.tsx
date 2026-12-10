@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { engine } from "../../engine";
 
-const cap = "font-mono text-[9px] tracking-[0.06em] text-faint";
+const cap = "font-mono text-[11.5px] tracking-[0.06em] text-faint";
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border font-mono text-[12.5px] transition-colors ";
 
 const CHECKS = [
   {
@@ -51,11 +51,11 @@ export function AudioAcceptSheet({
       <div className="w-[min(440px,100%)] rounded-sm border border-line bg-[#0e0e12] p-4 shadow-[0_16px_48px_rgba(0,0,0,0.65)]">
         <h2
           id="ain-audio-accept-title"
-          className="font-mono text-[13px] tracking-[0.08em] text-daw-text"
+          className="font-mono text-[16.5px] tracking-[0.08em] text-daw-text"
         >
           Before you record
         </h2>
-        <p className="mt-2 font-mono text-[10px] leading-relaxed text-dim">
+        <p className="mt-2 font-mono text-[12.5px] leading-relaxed text-dim">
           This studio runs in the <span className="text-daw-text">browser</span>
           — not as a native ASIO / Core Audio driver stack. Latency will never
           match an audio interface’s hardware direct-monitor loop. Glitches under heavy FX, many
@@ -69,7 +69,7 @@ export function AudioAcceptSheet({
           <ul className="mt-3 flex flex-col gap-2">
             {CHECKS.map((c) => (
               <li key={c.id}>
-                <label className="flex cursor-pointer items-start gap-2 font-mono text-[10px] text-dim">
+                <label className="flex cursor-pointer items-start gap-2 font-mono text-[12.5px] text-dim">
                   <input
                     type="checkbox"
                     checked={!!on[c.id]}

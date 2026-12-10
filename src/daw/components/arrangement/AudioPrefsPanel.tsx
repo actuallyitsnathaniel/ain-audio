@@ -14,17 +14,17 @@ import { useRafLoop } from "../../hooks/useRafLoop";
 import { requestMidiEnable } from "../midi-gate-bus";
 
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border font-mono text-[12.5px] transition-colors ";
 const idle = "border-line2 text-dim hover:border-accent hover:text-accent";
 const onOff = (on: boolean) =>
   on
     ? "border-accent text-accent"
     : "border-line2 text-faint hover:border-accent hover:text-dim";
 const field =
-  "h-7 w-full cursor-pointer appearance-none rounded-sm border border-line2 bg-panel2 px-2 font-mono text-[10px] text-daw-text hover:border-accent focus:border-accent focus:outline-none";
+  "h-9 w-full cursor-pointer appearance-none rounded-sm border border-line2 bg-panel2 px-2 font-mono text-[12.5px] text-daw-text hover:border-accent focus:border-accent focus:outline-none";
 const numIn =
-  "h-7 w-14 rounded-sm border border-line2 bg-panel2 text-center font-mono text-[10px] text-daw-text focus:border-accent focus:outline-none";
-const cap = "font-mono text-[9px] tracking-[0.06em] text-faint";
+  "h-9 w-18 rounded-sm border border-line2 bg-panel2 text-center font-mono text-[12.5px] text-daw-text focus:border-accent focus:outline-none";
+const cap = "font-mono text-[11.5px] tracking-[0.06em] text-faint";
 
 const STATUS: Record<string, string> = {
   idle: "idle — arm an audio track to open input",
@@ -399,7 +399,7 @@ export function AudioPrefsPanel({
                   <span className={cap}>ms</span>
                 </span>
               ) : (
-                <span className="font-mono text-[10px] text-dim">~{est} ms</span>
+                <span className="font-mono text-[12.5px] text-dim">~{est} ms</span>
               )}
               <button
                 type="button"
@@ -468,7 +468,7 @@ export function AudioPrefsPanel({
                   : "allow mic to list devices…"}
             </button>
           )}
-          <div className="rounded-sm border border-line2 bg-panel2 px-2 py-1.5 font-mono text-[10px] text-dim">
+          <div className="rounded-sm border border-line2 bg-panel2 px-2 py-1.5 font-mono text-[12.5px] text-dim">
             <div>
               {report.browser} · {report.os}
               {report.sampleRate != null ? ` · ${report.sampleRate} Hz` : ""}
@@ -522,7 +522,7 @@ export function AudioPrefsPanel({
               {[...CEILINGS_BASE, ceilingMonitorLine(report)].map((line) => (
                 <li
                   key={line}
-                  className="font-mono text-[9.5px] leading-snug text-faint"
+                  className="font-mono text-[12px] leading-snug text-faint"
                 >
                   · {line}
                 </li>
@@ -536,7 +536,7 @@ export function AudioPrefsPanel({
               {report.recommendations.map((line) => (
                 <li
                   key={line}
-                  className="font-mono text-[9.5px] leading-snug text-dim"
+                  className="font-mono text-[12px] leading-snug text-dim"
                 >
                   · {line}
                 </li>

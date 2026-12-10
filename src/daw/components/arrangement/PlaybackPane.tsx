@@ -19,7 +19,7 @@ const SIGS: [number, string][] = [
 ];
 
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border font-mono text-[12.5px] transition-colors ";
 const idle = "border-line2 text-dim hover:border-accent hover:text-accent";
 const activeCls = "border-accent bg-accent text-[#111]";
 const onOff = (on: boolean) =>
@@ -31,9 +31,9 @@ const px = "px-2.5 ";
 const fieldSel =
   ctl +
   "cursor-pointer appearance-none border-line2 bg-[#121218] pl-2 pr-5 text-daw-text hover:border-accent focus:border-accent focus:outline-none";
-const cap = "font-mono text-[9px] tracking-[0.06em] text-faint";
+const cap = "font-mono text-[11.5px] tracking-[0.06em] text-faint";
 const stepBtn =
-  "flex h-7 w-5 shrink-0 items-center justify-center border border-line2 font-mono text-[11px] text-faint transition-colors hover:border-accent hover:text-accent disabled:opacity-30";
+  "flex h-9 w-6 shrink-0 items-center justify-center border border-line2 font-mono text-[14px] text-faint transition-colors hover:border-accent hover:text-accent disabled:opacity-30";
 
 function Select({
   value,
@@ -56,7 +56,7 @@ function Select({
       >
         {children}
       </select>
-      <span className="pointer-events-none absolute top-1/2 right-1.75 -translate-y-1/2 text-[7px] text-faint">
+      <span className="pointer-events-none absolute top-1/2 right-1.75 -translate-y-1/2 text-[9px] text-faint">
         ▼
       </span>
     </span>
@@ -129,7 +129,7 @@ export function PlaybackPane() {
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line bg-[#0a0a0e] px-2.5 py-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-[#0a0a0e] px-3 py-2">
         {/* transport */}
         <div className="flex items-center gap-0.5">
           <button
@@ -177,16 +177,16 @@ export function PlaybackPane() {
         </div>
 
         {/* readout */}
-        <div className="flex h-7 min-w-18 flex-col justify-center leading-none">
+        <div className="flex h-9 min-w-22 flex-col justify-center leading-none">
           <span
             ref={barBeat}
-            className="font-mono text-[13px] tabular-nums text-accent"
+            className="font-mono text-[16.5px] tabular-nums text-accent"
           >
             1.1.1
           </span>
           <span
             ref={timeStr}
-            className="mt-0.5 font-mono text-[9px] tabular-nums text-faint"
+            className="mt-0.5 font-mono text-[11.5px] tabular-nums text-faint"
           >
             0:00.000
           </span>
@@ -225,7 +225,7 @@ export function PlaybackPane() {
               ‹
             </button>
             <span
-              className="flex h-7 min-w-9 items-center justify-center border-y border-line2 bg-[#121218] px-1 font-mono text-[10px] tabular-nums text-daw-text"
+              className="flex h-9 min-w-11 items-center justify-center border-y border-line2 bg-[#121218] px-1.25 font-mono text-[12.5px] tabular-nums text-daw-text"
               title="loop start (bar.beat)"
             >
               {loop ? fmtBarBeat(loop.start, bpb) : "—"}
@@ -239,7 +239,7 @@ export function PlaybackPane() {
             >
               ›
             </button>
-            <span className="px-0.5 font-mono text-[9px] text-faint">–</span>
+            <span className="px-0.5 font-mono text-[11.5px] text-faint">–</span>
             <button
               type="button"
               className={stepBtn}
@@ -250,7 +250,7 @@ export function PlaybackPane() {
               ‹
             </button>
             <span
-              className="flex h-7 min-w-9 items-center justify-center border-y border-line2 bg-[#121218] px-1 font-mono text-[10px] tabular-nums text-daw-text"
+              className="flex h-9 min-w-11 items-center justify-center border-y border-line2 bg-[#121218] px-1.25 font-mono text-[12.5px] tabular-nums text-daw-text"
               title="loop end (bar.beat)"
             >
               {loop ? fmtBarBeat(loop.end, bpb) : "—"}
@@ -346,7 +346,7 @@ export function PlaybackPane() {
             min={40}
             max={220}
             defaultValue={120}
-            size={36}
+            size={45}
             onChange={(v) => engine.setArrangementBpm(v)}
             label="tempo"
             fmt={(v) => Math.round(v) + ""}
@@ -355,7 +355,7 @@ export function PlaybackPane() {
       </div>
 
       {eng.recording && loopOn && (
-        <div className="px-2.5 font-mono text-[9.5px] text-faint" role="status">
+        <div className="px-2.5 font-mono text-[12px] text-faint" role="status">
           punch = loop brace — audio keeps PCM inside the loop
         </div>
       )}

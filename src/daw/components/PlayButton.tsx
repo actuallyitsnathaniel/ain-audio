@@ -1,7 +1,7 @@
 import { engine } from "../engine";
 import { useEngine } from "../hooks/useEngine";
 
-export function PlayButton({ size = 44 }: { size?: number }) {
+export function PlayButton({ size = 55 }: { size?: number }) {
   const eng = useEngine(["state"]);
   return (
     <button

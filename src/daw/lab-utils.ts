@@ -34,9 +34,9 @@ export function loadLabEntry(track: Track, jump = true) {
 
 // Shared button styles translated from the prototype's .ab-snap.
 export const abSnap =
-  "rounded-[3px] border border-line2 px-[13px] py-2 font-mono text-[11px] tracking-[0.07em] whitespace-nowrap text-dim transition-all duration-150 hover:border-dim hover:text-daw-text";
+  "rounded-[3px] border border-line2 px-[16px] py-2.5 font-mono text-[14px] tracking-[0.07em] whitespace-nowrap text-dim transition-all duration-150 hover:border-dim hover:text-daw-text";
 export const abSnapActive =
-  "rounded-[3px] border border-accent bg-accent px-[13px] py-2 font-mono text-[11px] font-semibold tracking-[0.07em] whitespace-nowrap text-[#111]";
+  "rounded-[3px] border border-accent bg-accent px-[16px] py-2.5 font-mono text-[14px] font-semibold tracking-[0.07em] whitespace-nowrap text-[#111]";
 
 export const lockChip =
-  "rounded-[3px] border border-line2 px-[9px] py-1 font-mono text-[10.5px] tracking-[0.05em] whitespace-nowrap text-dim";
+  "rounded-[3px] border border-line2 px-[11px] py-1.25 font-mono text-[13px] tracking-[0.05em] whitespace-nowrap text-dim";

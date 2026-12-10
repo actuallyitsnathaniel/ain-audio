@@ -416,18 +416,18 @@ export function LibraryPanel({
       }}
       onDrop={onDropFiles}
     >
-      <div className="flex h-7.5 shrink-0 items-center gap-1.5 border-b border-line px-2">
-        <span className="font-mono text-[9px] tracking-widest text-faint">
+      <div className="flex h-9.5 shrink-0 items-center gap-1.5 border-b border-line px-2">
+        <span className="font-mono text-[11.5px] tracking-widest text-faint">
           LIBRARY
         </span>
         {selected.length > 0 && (
-          <span className="min-w-0 truncate font-mono text-[8px] text-accent">
+          <span className="min-w-0 truncate font-mono text-[10px] text-accent">
             {selected.length} sel
           </span>
         )}
         <button
           type="button"
-          className="ml-auto rounded-[3px] border border-line px-1.5 py-px font-mono text-[8px] text-faint hover:border-accent hover:text-accent"
+          className="ml-auto rounded-[3px] border border-line px-1.5 py-px font-mono text-[10px] text-faint hover:border-accent hover:text-accent"
           onClick={() => void pickAudioFiles(true).then(importPicked)}
           title="Import audio into the library"
         >
@@ -436,7 +436,7 @@ export function LibraryPanel({
         {onClose && (
           <button
             type="button"
-            className="rounded-[3px] border border-line px-1.5 py-px font-mono text-[8px] text-faint hover:border-accent hover:text-accent"
+            className="rounded-[3px] border border-line px-1.5 py-px font-mono text-[10px] text-faint hover:border-accent hover:text-accent"
             onClick={onClose}
             title="Hide library"
           >
@@ -451,7 +451,7 @@ export function LibraryPanel({
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="search"
-          className="h-6 w-full rounded-[3px] border border-line bg-[#0c0c10] px-1.5 font-mono text-[10px] text-daw-text placeholder:text-faint focus:border-accent focus:outline-none"
+          className="h-6 w-full rounded-[3px] border border-line bg-[#0c0c10] px-1.5 font-mono text-[12.5px] text-daw-text placeholder:text-faint focus:border-accent focus:outline-none"
         />
       </div>
 
@@ -480,13 +480,13 @@ export function LibraryPanel({
             onDrop={onDropFiles}
             className="flex size-full min-h-28 flex-col items-center justify-center gap-1.5 px-3 text-center"
           >
-            <span className="font-mono text-[10px] leading-snug text-dim">
+            <span className="font-mono text-[12.5px] leading-snug text-dim">
               {q.trim()
                 ? "no matches"
                 : "Drop files or folders here or onto the timeline"}
             </span>
             {!q.trim() && (
-              <span className="font-mono text-[8.5px] leading-snug text-faint">
+              <span className="font-mono text-[10.5px] leading-snug text-faint">
                 click to pick · ⇧/⌘ select · wav / mp3 / m4a / ogg
               </span>
             )}
@@ -550,7 +550,7 @@ export function LibraryPanel({
         />
       )}
 
-      <p className="shrink-0 border-t border-line px-2 py-1.5 font-mono text-[8px] leading-snug text-faint">
+      <p className="shrink-0 border-t border-line px-2 py-1.5 font-mono text-[10px] leading-snug text-faint">
         {persistFailed
           ? "Couldn't save to this browser (private mode or quota). Files here vanish on reload."
           : storage && storage.quota > 0
@@ -649,7 +649,7 @@ function LibraryRow({
       <button
         type="button"
         className={
-          "flex h-7 w-5 shrink-0 items-center justify-center rounded-xs font-mono text-[8px] " +
+          "flex h-9 w-6 shrink-0 items-center justify-center rounded-xs font-mono text-[10px] " +
           (previewing
             ? "border border-accent text-accent"
             : "border border-line text-faint hover:border-accent hover:text-accent")
@@ -675,14 +675,14 @@ function LibraryRow({
               if (e.key === "Escape") onEditDone();
             }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-xs border border-accent bg-panel2 px-0.5 font-mono text-[9px] text-daw-text focus:outline-none"
+            className="w-full rounded-xs border border-accent bg-panel2 px-0.5 font-mono text-[11.5px] text-daw-text focus:outline-none"
           />
         ) : (
-          <div className="truncate font-mono text-[9.5px] text-daw-text">
+          <div className="truncate font-mono text-[12px] text-daw-text">
             {it.name}
           </div>
         )}
-        <div className="flex min-w-0 items-center gap-1 font-mono text-[8px] text-faint">
+        <div className="flex min-w-0 items-center gap-1 font-mono text-[10px] text-faint">
           <span>{KIND[it.kind]}</span>
           <span aria-hidden>·</span>
           <span>
@@ -742,7 +742,7 @@ function LibWave({ bufId, previewing }: { bufId: string; previewing: boolean }) 
   return (
     <canvas
       ref={ref}
-      className="pointer-events-none h-7 w-9 shrink-0 rounded-xs bg-[#0c0c10]"
+      className="pointer-events-none h-9 w-11 shrink-0 rounded-xs bg-[#0c0c10]"
     />
   );
 }

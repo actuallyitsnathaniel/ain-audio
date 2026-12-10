@@ -31,13 +31,13 @@ import {
   peekOsAudioDragNames,
 } from "../../file-source";
 
-const HEAD_H = 30; // ruler height (must match ArrangementPage) — tall enough for brace grips
-const ROW_H = 64; // track lane height (must match ArrangementPage ROW_H)
+const HEAD_H = 38; // ruler height (must match ArrangementPage) — tall enough for brace grips
+const ROW_H = 80; // track lane height (must match ArrangementPage ROW_H)
 const KEY_W = 0; // no gutter (headers are a separate column)
 const MIN_PPB = 4;
 const MAX_PPB = 64;
 /** Hit radius (px) for loop-brace start/end grips — generous so they aren't finicky. */
-const BRACE_GRIP = 10;
+const BRACE_GRIP = 13;
 
 const accent = () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#54adbd";
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));

@@ -95,15 +95,15 @@ export function FloatingWindow({ id, title, onDock, children }: { id: string; ti
         onPointerUp={onUp}
         className="flex cursor-grab items-center gap-2 border-b border-line bg-panel2 px-2.75 py-1.75 active:cursor-grabbing"
       >
-        <span className="text-[9px] text-faint">⠿</span>
-        <span className="font-mono text-[10.5px] tracking-widest text-daw-text">{title}</span>
+        <span className="text-[11.5px] text-faint">⠿</span>
+        <span className="font-mono text-[13px] tracking-widest text-daw-text">{title}</span>
         <button
           // stop the title-bar drag handler from capturing this press (it would
           // swallow the button's click via pointer capture)
           onPointerDown={(e) => e.stopPropagation()}
           onClick={onDock}
           title="dock back inline"
-          className="ml-auto rounded-[3px] border border-line px-1.75 py-0.5 font-mono text-[9px] text-faint transition-colors hover:border-accent hover:text-accent"
+          className="ml-auto rounded-[3px] border border-line px-1.75 py-0.5 font-mono text-[11.5px] text-faint transition-colors hover:border-accent hover:text-accent"
         >
           dock
         </button>

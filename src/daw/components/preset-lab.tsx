@@ -81,7 +81,7 @@ export function PresetKeyboard({ octave, vel }: { octave: number; vel: number })
             {...keyProps(k.midi)}
           >
             {k.midi % 12 === 0 ? (
-              <span className="pointer-events-none font-mono text-[8px] tracking-[0.02em] text-[#6a6a72]">{midiLabel(k.midi)}</span>
+              <span className="pointer-events-none font-mono text-[10px] tracking-[0.02em] text-[#6a6a72]">{midiLabel(k.midi)}</span>
             ) : null}
           </div>
         ))}

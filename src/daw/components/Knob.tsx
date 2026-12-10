@@ -23,7 +23,7 @@ export function Knob({
   min = 0,
   max = 1,
   defaultValue = null,
-  size = 52,
+  size = 65,
   fmt = null,
   bipolar = false,
   disabled = false,
@@ -92,7 +92,7 @@ export function Knob({
   return (
     <div
       className={"flex flex-col items-center gap-0.5 " + (disabled ? "opacity-[0.38]" : "")}
-      style={{ width: size + 16 }}
+      style={{ width: size + 20 }}
       {...(tip ? { "data-tip": tip } : {})}
     >
       <svg
@@ -117,7 +117,7 @@ export function Knob({
         <circle cx="32" cy="32" r="17" fill="var(--panel2)" stroke="var(--line2)" strokeWidth="1" />
         <line x1="32" y1="32" x2={px} y2={py} stroke="var(--color-daw-text, #d8d8dc)" strokeWidth="2.5" strokeLinecap="round" />
       </svg>
-      <div className="text-center font-mono text-[10px] tracking-[0.07em] whitespace-nowrap text-dim">{label}</div>
+      <div className="text-center font-mono text-[12.5px] tracking-[0.07em] whitespace-nowrap text-dim">{label}</div>
       {editing ? (
         <input
           autoFocus
@@ -129,12 +129,12 @@ export function Knob({
             if (e.key === "Enter") commitEdit();
             else if (e.key === "Escape") setEditing(false);
           }}
-          className="w-13 rounded-xs border border-accent bg-inset text-center font-mono text-[10.5px] text-accent outline-none"
+          className="w-13 rounded-xs border border-accent bg-inset text-center font-mono text-[13px] text-accent outline-none"
           aria-label={label + " value"}
         />
       ) : (
         <div
-          className={"text-center font-mono text-[10.5px] whitespace-nowrap text-accent " + (disabled ? "" : "cursor-text")}
+          className={"text-center font-mono text-[13px] whitespace-nowrap text-accent " + (disabled ? "" : "cursor-text")}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={beginEdit}
           title="click to type a value"

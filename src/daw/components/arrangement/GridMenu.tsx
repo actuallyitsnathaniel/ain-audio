@@ -5,7 +5,7 @@ import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
 
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border font-mono text-[12.5px] transition-colors ";
 const px = "px-2.5 ";
 const onOff = (on: boolean) =>
   on
@@ -14,7 +14,7 @@ const onOff = (on: boolean) =>
 const fieldSel =
   ctl +
   "w-full cursor-pointer appearance-none border-line2 bg-panel2 pl-2 pr-5 text-daw-text hover:border-accent focus:border-accent focus:outline-none";
-const cap = "font-mono text-[9px] tracking-[0.06em] text-faint";
+const cap = "font-mono text-[11.5px] tracking-[0.06em] text-faint";
 
 function Select({
   value,
@@ -37,7 +37,7 @@ function Select({
       >
         {children}
       </select>
-      <span className="pointer-events-none absolute top-1/2 right-1.75 -translate-y-1/2 text-[7px] text-faint">
+      <span className="pointer-events-none absolute top-1/2 right-1.75 -translate-y-1/2 text-[9px] text-faint">
         ▼
       </span>
     </span>
@@ -108,7 +108,7 @@ export function GridMenu() {
         <div
           role="dialog"
           aria-label="grid settings"
-          className="absolute top-[calc(100%+6px)] left-0 z-40 w-[220px] rounded-sm border border-line bg-[#0e0e12] p-3 shadow-[0_12px_40px_rgba(0,0,0,0.55)]"
+          className="absolute top-[calc(100%+6px)] left-0 z-40 w-[275px] rounded-sm border border-line bg-[#0e0e12] p-3 shadow-[0_12px_40px_rgba(0,0,0,0.55)]"
         >
           <label className="mb-2.5 flex flex-col gap-1">
             <span className={cap}>snap</span>

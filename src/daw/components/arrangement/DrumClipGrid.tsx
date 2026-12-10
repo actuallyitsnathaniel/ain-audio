@@ -91,7 +91,7 @@ export function DrumClipGrid({
     onCommit({ ...pattern, laneMix });
   };
   const msBtn = (on: boolean, danger?: boolean) =>
-    "w-4 rounded-xs border py-0.25 font-mono text-[8px] leading-none transition-colors " +
+    "w-4 rounded-xs border py-0.25 font-mono text-[10px] leading-none transition-colors " +
     (on ? (danger ? "border-[color-mix(in_srgb,#e0654f_60%,transparent)] bg-[color-mix(in_srgb,#e0654f_22%,transparent)] text-[#e98c79]" : "border-accent bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-accent") : "border-line text-faint hover:text-dim");
 
   // imperative playhead highlight (no per-frame React render)
@@ -139,7 +139,7 @@ export function DrumClipGrid({
                 type="button"
                 onClick={() => onSelectLane(lane.id)}
                 className={
-                  "w-11 shrink-0 text-right font-mono text-[10px] tracking-[0.05em] " +
+                  "w-11 shrink-0 text-right font-mono text-[12.5px] tracking-[0.05em] " +
                   (hasSample ? "text-accent" : "text-dim")
                 }
                 title={`Select ${lane.name} voice`}
@@ -331,7 +331,7 @@ function SampleWell({
       {hasSample ? (
         <canvas ref={waveRef} className="pointer-events-none size-full" />
       ) : (
-        <span className="font-mono text-[7px] tracking-[0.04em]">drop</span>
+        <span className="font-mono text-[9px] tracking-[0.04em]">drop</span>
       )}
     </div>
   );

@@ -16,7 +16,7 @@ export function ImpartialerHeatmap({
   deviceId,
   readViz,
   enabled,
-  height = 96,
+  height = 120,
   historySec = 1,
 }: {
   deviceId: string;

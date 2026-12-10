@@ -4,11 +4,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import { engine } from "../../engine";
 
 const field =
-  "h-7 w-full rounded-sm border border-line2 bg-panel2 px-2 font-mono text-[10px] text-daw-text placeholder:text-faint focus:border-accent focus:outline-none";
+  "h-9 w-full rounded-sm border border-line2 bg-panel2 px-2 font-mono text-[12.5px] text-daw-text placeholder:text-faint focus:border-accent focus:outline-none";
 const ctl =
-  "flex h-7 items-center justify-center rounded-sm border px-2.5 font-mono text-[10px] transition-colors ";
+  "flex h-9 items-center justify-center rounded-sm border px-2.5 font-mono text-[12.5px] transition-colors ";
 const seg =
-  "flex overflow-hidden rounded-sm border border-line2 [&_button]:flex-1 [&_button]:px-2 [&_button]:py-1.5 [&_button]:font-mono [&_button]:text-[10px]";
+  "flex overflow-hidden rounded-sm border border-line2 [&_button]:flex-1 [&_button]:px-2 [&_button]:py-1.5 [&_button]:font-mono [&_button]:text-[12.5px]";
 const segOn = "bg-accent/20 text-accent";
 const segOff = "text-faint hover:text-dim";
 
@@ -75,10 +75,10 @@ export function BounceMixPanel({
       role="dialog"
       aria-label="Bounce mix"
     >
-      <div className="mb-2.5 font-mono text-[11px] tracking-[0.04em] text-daw-text">
+      <div className="mb-2.5 font-mono text-[14px] tracking-[0.04em] text-daw-text">
         Bounce Mix
       </div>
-      <p className="mb-3 font-mono text-[9.5px] leading-snug text-faint">
+      <p className="mb-3 font-mono text-[12px] leading-snug text-faint">
         Plays the arrangement in real time and downloads the mix (you’ll hear
         it). Metronome and count-in are muted for the bounce.
         {lengthSec > 0 && (
@@ -93,7 +93,7 @@ export function BounceMixPanel({
 
       <label
         htmlFor={nameId}
-        className="mb-1 block font-mono text-[9px] tracking-[0.06em] text-faint uppercase"
+        className="mb-1 block font-mono text-[11.5px] tracking-[0.06em] text-faint uppercase"
       >
         Name
       </label>
@@ -109,7 +109,7 @@ export function BounceMixPanel({
         disabled={busy}
       />
 
-      <div className="mb-1 font-mono text-[9px] tracking-[0.06em] text-faint uppercase">
+      <div className="mb-1 font-mono text-[11.5px] tracking-[0.06em] text-faint uppercase">
         Range
       </div>
       <div className={seg + " mb-3"} role="group" aria-label="Bounce range">
@@ -137,7 +137,7 @@ export function BounceMixPanel({
         </button>
       </div>
 
-      <div className="mb-1 font-mono text-[9px] tracking-[0.06em] text-faint uppercase">
+      <div className="mb-1 font-mono text-[11.5px] tracking-[0.06em] text-faint uppercase">
         Format
       </div>
       <div className={seg + " mb-3"} role="group" aria-label="Bounce format">
@@ -162,12 +162,12 @@ export function BounceMixPanel({
       </div>
 
       {err && (
-        <p className="mb-2 font-mono text-[10px] text-[#e98c79]" role="alert">
+        <p className="mb-2 font-mono text-[12.5px] text-[#e98c79]" role="alert">
           {err}
         </p>
       )}
       {note && (
-        <p className="mb-2 font-mono text-[10px] text-dim" role="status">
+        <p className="mb-2 font-mono text-[12.5px] text-dim" role="status">
           {note}
         </p>
       )}

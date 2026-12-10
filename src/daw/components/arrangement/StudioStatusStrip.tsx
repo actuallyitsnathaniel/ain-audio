@@ -8,7 +8,7 @@ import { shortDeviceLabel } from "../../audio-capability";
 import { dbToMeter, fmtDb, lin2db } from "../../db-fader";
 
 const chip =
-  "rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[9px] text-faint transition-colors hover:border-accent hover:text-dim";
+  "rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[11.5px] text-faint transition-colors hover:border-accent hover:text-dim";
 
 export function StudioStatusStrip({
   onOpenIo,
@@ -49,14 +49,14 @@ export function StudioStatusStrip({
         : "…";
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-sm border border-line2 bg-[#0c0c10] px-2.5 py-1.5">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-sm border border-line2 bg-[#0c0c10] px-3 py-2">
       {/* master peek */}
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:max-w-[280px]">
-        <span className="shrink-0 font-mono text-[9px] tracking-[0.08em] text-accent">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:max-w-[438px]">
+        <span className="shrink-0 font-mono text-[11.5px] tracking-[0.08em] text-accent">
           master
         </span>
         <div
-          className="relative h-2.5 min-w-16 flex-1 overflow-hidden rounded-[2px] border border-line bg-[#0a0a0e]"
+          className="relative h-3 min-w-20 flex-1 overflow-hidden rounded-[2px] border border-line bg-[#0a0a0e]"
           title="master bus level (same tap as the master strip)"
         >
           <div
@@ -71,7 +71,7 @@ export function StudioStatusStrip({
         </div>
         <span
           ref={dbRef}
-          className="w-9 shrink-0 text-right font-mono text-[9px] tabular-nums text-dim"
+          className="w-9 shrink-0 text-right font-mono text-[11.5px] tabular-nums text-dim"
         >
           −∞
         </span>
@@ -90,7 +90,7 @@ export function StudioStatusStrip({
         type="button"
         data-audio-prefs-open
         onClick={onOpenIo}
-        className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-left font-mono text-[9.5px] transition-colors hover:text-daw-text"
+        className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-left font-mono text-[12px] transition-colors hover:text-daw-text"
         title="open I/O preferences"
       >
         <span className={"tracking-[0.06em] " + statusTone}>

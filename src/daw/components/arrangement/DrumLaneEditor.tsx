@@ -114,10 +114,10 @@ export function DrumLaneEditor({
       style={{ borderLeftWidth: 2, borderLeftColor: "var(--accent)" }}
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-mono text-[9px] tracking-[0.08em] text-accent">
+        <span className="font-mono text-[11.5px] tracking-[0.08em] text-accent">
           {lane.name.toUpperCase()} VOICE
         </span>
-        <span className="font-mono text-[8px] text-faint">
+        <span className="font-mono text-[10px] text-faint">
           {hasSample
             ? secs > 0
               ? `sample · ${secs.toFixed(2)}s`
@@ -127,7 +127,7 @@ export function DrumLaneEditor({
         <button
           type="button"
           onClick={() => engine.auditionDrumLane(kit.id, lane.id)}
-          className="rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[8px] text-faint hover:border-accent hover:text-accent"
+          className="rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[10px] text-faint hover:border-accent hover:text-accent"
           title="Audition this lane"
         >
           ▶
@@ -136,7 +136,7 @@ export function DrumLaneEditor({
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="ml-auto rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[8px] text-faint hover:border-accent hover:text-accent"
+            className="ml-auto rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[10px] text-faint hover:border-accent hover:text-accent"
             title="Replace this lane’s one-shot"
           >
             replace
@@ -145,7 +145,7 @@ export function DrumLaneEditor({
           <button
             type="button"
             onClick={() => patch({ tone: { ...recipe } })}
-            className="ml-auto rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[8px] text-faint hover:border-accent hover:text-accent"
+            className="ml-auto rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[10px] text-faint hover:border-accent hover:text-accent"
             title="Reset tone to recipe defaults"
           >
             reset
@@ -168,7 +168,7 @@ export function DrumLaneEditor({
         <>
           {/* ── BODY ── */}
           <div className="flex flex-wrap items-end gap-2">
-            <span className="w-full font-mono text-[8px] tracking-[0.08em] text-faint">
+            <span className="w-full font-mono text-[10px] tracking-[0.08em] text-faint">
               BODY
             </span>
             <select
@@ -176,7 +176,7 @@ export function DrumLaneEditor({
               onChange={(e) =>
                 patchTone({ bodyWave: e.target.value as DrumBodyWave })
               }
-              className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1.5 py-0.5 font-mono text-[9px] text-daw-text"
+              className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1.5 py-0.5 font-mono text-[11.5px] text-daw-text"
               title="body waveform"
             >
               {(["sine", "triangle", "square"] as const).map((w) => (
@@ -186,7 +186,7 @@ export function DrumLaneEditor({
               ))}
             </select>
             <Knob
-              size={30}
+              size={38}
               label="start"
               value={tone.startHz}
               min={20}
@@ -196,7 +196,7 @@ export function DrumLaneEditor({
               fmt={fmtHz}
             />
             <Knob
-              size={30}
+              size={38}
               label="end"
               value={tone.endHz}
               min={20}
@@ -206,7 +206,7 @@ export function DrumLaneEditor({
               fmt={fmtHz}
             />
             <Knob
-              size={28}
+              size={35}
               label="sweep"
               value={tone.sweep}
               min={0}
@@ -216,7 +216,7 @@ export function DrumLaneEditor({
               fmt={fmtSec}
             />
             <Knob
-              size={28}
+              size={35}
               label="decay"
               value={tone.bodyDecay}
               min={0.01}
@@ -226,7 +226,7 @@ export function DrumLaneEditor({
               fmt={fmtSec}
             />
             <Knob
-              size={28}
+              size={35}
               label="level"
               value={tone.bodyLevel}
               min={0}
@@ -255,11 +255,11 @@ export function DrumLaneEditor({
 
           {/* ── HEAD ── */}
           <div className="flex flex-wrap items-end gap-2 border-t border-line pt-2">
-            <span className="w-full font-mono text-[8px] tracking-[0.08em] text-faint">
+            <span className="w-full font-mono text-[10px] tracking-[0.08em] text-faint">
               HEAD · NOISE
             </span>
             <Knob
-              size={28}
+              size={35}
               label="level"
               value={tone.noiseLevel}
               min={0}
@@ -269,7 +269,7 @@ export function DrumLaneEditor({
               fmt={(v) => Math.round(v * 100) + "%"}
             />
             <Knob
-              size={28}
+              size={35}
               label="decay"
               value={tone.noiseDecay}
               min={0.01}
@@ -279,7 +279,7 @@ export function DrumLaneEditor({
               fmt={fmtSec}
             />
             <Knob
-              size={28}
+              size={35}
               label="HP"
               value={tone.noiseHp}
               min={20}
@@ -290,7 +290,7 @@ export function DrumLaneEditor({
               disabled={tone.noiseBp > 0}
             />
             <Knob
-              size={28}
+              size={35}
               label="BP"
               value={tone.noiseBp}
               min={0}
@@ -301,7 +301,7 @@ export function DrumLaneEditor({
             />
             {tone.noiseBp > 0 && (
               <Knob
-                size={28}
+                size={35}
                 label="Q"
                 value={tone.noiseQ}
                 min={0.1}
@@ -312,7 +312,7 @@ export function DrumLaneEditor({
               />
             )}
             <Knob
-              size={28}
+              size={35}
               label="bursts"
               value={tone.bursts}
               min={1}
@@ -323,7 +323,7 @@ export function DrumLaneEditor({
             />
             {tone.bursts > 1 && (
               <Knob
-                size={28}
+                size={35}
                 label="gap"
                 value={tone.burstGap}
                 min={0}
@@ -343,9 +343,9 @@ export function DrumLaneEditor({
 
           {/* ── TAIL ── */}
           <div className="flex flex-wrap items-end gap-2 border-t border-line pt-2">
-            <span className="w-full font-mono text-[8px] tracking-[0.08em] text-faint">
+            <span className="w-full font-mono text-[10px] tracking-[0.08em] text-faint">
               TAIL
-              <span className="ml-1.5 tracking-normal text-[7px] opacity-70">
+              <span className="ml-1.5 tracking-normal text-[9px] opacity-70">
                 length / air · off when level 0
               </span>
             </span>
@@ -356,7 +356,7 @@ export function DrumLaneEditor({
                   tailSource: e.target.value as DrumTailSource,
                 })
               }
-              className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1.5 py-0.5 font-mono text-[9px] text-daw-text"
+              className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1.5 py-0.5 font-mono text-[11.5px] text-daw-text"
             >
               <option value="noise" className="bg-panel2">
                 noise
@@ -366,7 +366,7 @@ export function DrumLaneEditor({
               </option>
             </select>
             <Knob
-              size={28}
+              size={35}
               label="level"
               value={tone.tailLevel}
               min={0}
@@ -376,7 +376,7 @@ export function DrumLaneEditor({
               fmt={(v) => Math.round(v * 100) + "%"}
             />
             <Knob
-              size={28}
+              size={35}
               label="decay"
               value={tone.tailDecay}
               min={0.02}
@@ -387,7 +387,7 @@ export function DrumLaneEditor({
             />
             {tone.tailSource === "sine" ? (
               <Knob
-                size={28}
+                size={35}
                 label="Hz"
                 value={tone.tailHz}
                 min={20}
@@ -399,7 +399,7 @@ export function DrumLaneEditor({
             ) : (
               <>
                 <Knob
-                  size={28}
+                  size={35}
                   label="HP"
                   value={tone.tailHp}
                   min={20}
@@ -410,7 +410,7 @@ export function DrumLaneEditor({
                   disabled={tone.tailBp > 0}
                 />
                 <Knob
-                  size={28}
+                  size={35}
                   label="BP"
                   value={tone.tailBp}
                   min={0}
@@ -421,7 +421,7 @@ export function DrumLaneEditor({
                 />
                 {tone.tailBp > 0 && (
                   <Knob
-                    size={28}
+                    size={35}
                     label="Q"
                     value={tone.tailQ}
                     min={0.1}
@@ -450,7 +450,7 @@ export function DrumLaneEditor({
             onClick={() => fileRef.current?.click()}
             className="flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-dashed border-line2 px-2 py-1.5 text-center transition-colors hover:border-accent"
           >
-            <span className="font-mono text-[8px] text-faint">
+            <span className="font-mono text-[10px] text-faint">
               or drop a one-shot to replace synth → sample
             </span>
           </div>
@@ -467,7 +467,7 @@ export function DrumLaneEditor({
               onTrim={(a, b) => patch({ a, b })}
             />
             <Knob
-              size={32}
+              size={40}
               label="level"
               value={lane.gain ?? 1}
               min={0}
@@ -481,7 +481,7 @@ export function DrumLaneEditor({
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <Knob
-              size={28}
+              size={35}
               label="start"
               value={lane.a ?? 0}
               min={0}
@@ -493,7 +493,7 @@ export function DrumLaneEditor({
               fmt={(v) => Math.round(v * 100) + "%"}
             />
             <Knob
-              size={28}
+              size={35}
               label="end"
               value={lane.b ?? 1}
               min={0}
@@ -508,18 +508,18 @@ export function DrumLaneEditor({
 
           {/* amp envelope */}
           <div className="flex flex-wrap items-end gap-2 border-t border-line pt-2">
-            <span className="w-full font-mono text-[8px] tracking-[0.08em] text-faint">
+            <span className="w-full font-mono text-[10px] tracking-[0.08em] text-faint">
               AMP ENV
             </span>
             <AdsrKnobs env={amp} onChange={(ampEnv) => patch({ ampEnv })} />
             <div className="mt-0.5 min-w-40 flex-1 basis-full">
-              <EnvGraph a={amp.a} d={amp.d} s={amp.s} r={amp.r} height={40} />
+              <EnvGraph a={amp.a} d={amp.d} s={amp.s} r={amp.r} height={50} />
             </div>
           </div>
 
           {/* filter + response curve + filt env */}
           <div className="flex flex-wrap items-end gap-2 border-t border-line pt-2">
-            <span className="w-full font-mono text-[8px] tracking-[0.08em] text-faint">
+            <span className="w-full font-mono text-[10px] tracking-[0.08em] text-faint">
               FILTER
             </span>
             <button
@@ -528,7 +528,7 @@ export function DrumLaneEditor({
                 patch({ filter: { ...filt, on: filt.on === false } })
               }
               className={
-                "rounded-[3px] border px-1.5 py-0.75 font-mono text-[9px] " +
+                "rounded-[3px] border px-1.5 py-0.75 font-mono text-[11.5px] " +
                 (filtOn
                   ? "border-accent text-accent"
                   : "border-line text-faint")
@@ -547,7 +547,7 @@ export function DrumLaneEditor({
                   },
                 })
               }
-              className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1.5 py-0.5 font-mono text-[9px] text-daw-text disabled:opacity-40"
+              className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1.5 py-0.5 font-mono text-[11.5px] text-daw-text disabled:opacity-40"
             >
               {FILT_TYPES.map((t) => (
                 <option key={t} value={t} className="bg-panel2">
@@ -556,7 +556,7 @@ export function DrumLaneEditor({
               ))}
             </select>
             <Knob
-              size={30}
+              size={38}
               label="cut"
               value={filt.cut}
               min={40}
@@ -571,7 +571,7 @@ export function DrumLaneEditor({
               }
             />
             <Knob
-              size={30}
+              size={38}
               label="reso"
               value={filt.q}
               min={0.1}
@@ -591,7 +591,7 @@ export function DrumLaneEditor({
                 type={filtOn ? filt.type : "allpass"}
                 cut={filt.cut}
                 q={filt.q}
-                height={40}
+                height={50}
               />
             </div>
           </div>
@@ -602,11 +602,11 @@ export function DrumLaneEditor({
               (!filtOn ? "opacity-40" : "")
             }
           >
-            <span className="w-full font-mono text-[8px] tracking-[0.08em] text-faint">
+            <span className="w-full font-mono text-[10px] tracking-[0.08em] text-faint">
               FILTER ENV
             </span>
             <Knob
-              size={28}
+              size={35}
               label="amt"
               value={fe.amt}
               min={-6000}
@@ -629,7 +629,7 @@ export function DrumLaneEditor({
               onChange={(e) => patch({ filtEnv: { ...fe, ...e } })}
             />
             <div className="mt-0.5 min-w-40 flex-1 basis-full">
-              <EnvGraph a={fe.a} d={fe.d} s={fe.s} r={fe.r} height={40} />
+              <EnvGraph a={fe.a} d={fe.d} s={fe.s} r={fe.r} height={50} />
             </div>
           </div>
         </>
@@ -655,7 +655,7 @@ function PartialFiltRow({
   const envOff = filt.env.amt === 0 && filt.mode === "off";
   return (
     <div className="flex flex-wrap items-end gap-2 border-t border-line/60 pt-1.5">
-      <span className="flex w-full items-center gap-1.5 font-mono text-[8px] tracking-[0.08em] text-faint">
+      <span className="flex w-full items-center gap-1.5 font-mono text-[10px] tracking-[0.08em] text-faint">
         {label}
         <select
           value={filt.mode}
@@ -665,7 +665,7 @@ function PartialFiltRow({
               mode: e.target.value as DrumFiltMode,
             })
           }
-          className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1 py-0.25 font-mono text-[8px] tracking-normal text-daw-text"
+          className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 px-1 py-0.25 font-mono text-[10px] tracking-normal text-daw-text"
         >
           {PARTIAL_FILT_MODES.map((m) => (
             <option key={m} value={m} className="bg-panel2">
@@ -690,13 +690,13 @@ function PartialFiltRow({
               },
             })
           }
-          className="ml-auto rounded-[3px] border border-line px-1 py-0.25 font-mono text-[7px] tracking-normal text-faint hover:border-accent hover:text-accent"
+          className="ml-auto rounded-[3px] border border-line px-1 py-0.25 font-mono text-[9px] tracking-normal text-faint hover:border-accent hover:text-accent"
         >
           follow amp
         </button>
       </span>
       <Knob
-        size={26}
+        size={33}
         label="cut"
         value={filt.cut}
         min={40}
@@ -707,7 +707,7 @@ function PartialFiltRow({
         fmt={fmtHz}
       />
       <Knob
-        size={26}
+        size={33}
         label="Q"
         value={filt.q}
         min={0.1}
@@ -740,9 +740,9 @@ function HeadFiltEnvRow({
 }) {
   return (
     <div className="flex flex-wrap items-end gap-2 border-t border-line/60 pt-1.5">
-      <span className="flex w-full items-center gap-1.5 font-mono text-[8px] tracking-[0.08em] text-faint">
+      <span className="flex w-full items-center gap-1.5 font-mono text-[10px] tracking-[0.08em] text-faint">
         HEAD FILT ENV
-        <span className="tracking-normal text-[7px] opacity-70">
+        <span className="tracking-normal text-[9px] opacity-70">
           {useBp ? "→ BP center" : "→ HP cut"}
         </span>
         <button
@@ -758,7 +758,7 @@ function HeadFiltEnvRow({
               amt: env.amt === 0 ? (useBp ? 600 : 2000) : env.amt,
             })
           }
-          className="ml-auto rounded-[3px] border border-line px-1 py-0.25 font-mono text-[7px] tracking-normal text-faint hover:border-accent hover:text-accent"
+          className="ml-auto rounded-[3px] border border-line px-1 py-0.25 font-mono text-[9px] tracking-normal text-faint hover:border-accent hover:text-accent"
         >
           follow amp
         </button>
@@ -781,7 +781,7 @@ function FiltEnvKnobs({
   return (
     <>
       <Knob
-        size={28}
+        size={35}
         label="amt"
         value={env.amt}
         min={-6000}
@@ -799,7 +799,7 @@ function FiltEnvKnobs({
         }
       />
       <Knob
-        size={26}
+        size={33}
         label="A"
         value={env.a}
         min={0.001}
@@ -810,7 +810,7 @@ function FiltEnvKnobs({
         fmt={fmtSec}
       />
       <Knob
-        size={26}
+        size={33}
         label="D"
         value={env.d}
         min={0.005}
@@ -821,7 +821,7 @@ function FiltEnvKnobs({
         fmt={fmtSec}
       />
       <Knob
-        size={26}
+        size={33}
         label="S"
         value={env.s}
         min={0}
@@ -832,7 +832,7 @@ function FiltEnvKnobs({
         fmt={(v) => Math.round(v * 100) + "%"}
       />
       <Knob
-        size={26}
+        size={33}
         label="R"
         value={env.r}
         min={0.005}
@@ -847,7 +847,7 @@ function FiltEnvKnobs({
           "mt-0.5 min-w-40 flex-1 basis-full " + (off ? "opacity-40" : "")
         }
       >
-        <EnvGraph a={env.a} d={env.d} s={env.s} r={env.r} height={36} />
+        <EnvGraph a={env.a} d={env.d} s={env.s} r={env.r} height={45} />
       </div>
     </>
   );
@@ -859,7 +859,7 @@ function PitchEnvGraph({
   sweep,
   decay,
   level,
-  height = 40,
+  height = 50,
 }: {
   startHz: number;
   endHz: number;
@@ -964,7 +964,7 @@ function LaneWave({
   a,
   b,
   onTrim,
-  height = 56,
+  height = 70,
 }: {
   kitId: string;
   laneId: string;
@@ -1094,7 +1094,7 @@ function AdsrKnobs({
   return (
     <>
       <Knob
-        size={28}
+        size={35}
         label="A"
         value={env.a}
         min={0.001}
@@ -1105,7 +1105,7 @@ function AdsrKnobs({
         fmt={fmtSec}
       />
       <Knob
-        size={28}
+        size={35}
         label="D"
         value={env.d}
         min={0.005}
@@ -1116,7 +1116,7 @@ function AdsrKnobs({
         fmt={fmtSec}
       />
       <Knob
-        size={28}
+        size={35}
         label="S"
         value={env.s}
         min={0}
@@ -1127,7 +1127,7 @@ function AdsrKnobs({
         fmt={(v) => Math.round(v * 100) + "%"}
       />
       <Knob
-        size={28}
+        size={35}
         label="R"
         value={env.r}
         min={0.005}
