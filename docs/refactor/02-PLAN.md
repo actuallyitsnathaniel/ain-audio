@@ -1,7 +1,6 @@
 # 02 — Refactor plan: WASM DSP, audio-thread safety, explicit state
 
-Status: **APPROVED for Phases 0–2** (D1–D3 decided 2026-12-10). D4/D5 are still open; they're
-needed before Phase 3.5.
+Status: **APPROVED** — all decisions D1–D5 made 2026-12-10.
 
 Read first: [01-AUDIT.md](01-AUDIT.md) (what's wrong, with line numbers) ·
 [03-STATE-MACHINES.md](03-STATE-MACHINES.md) (every machine, as-is + target) ·
@@ -31,8 +30,8 @@ Read first: [01-AUDIT.md](01-AUDIT.md) (what's wrong, with line numbers) ·
 | **D1** | Engine topology | **T1** hardened hybrid (native graph + WASM devices, main-thread clock) · **T2** audio-thread transport (WASM worklet owns clock + instruments + clip playback; native mixer kept) · **T3** full monolith | ✅ **Decided: T1 now, T2 by measurement** at the Phase 3.7 gate. T3 rejected. ADR-0001 (Accepted). |
 | **D2** | DSP language | Rust (`wasm32-unknown-unknown`, no wasm-bindgen in the worklet) · C++ (Emscripten, has a Wasm Audio Worklets API) | ✅ **Decided: Rust.** Clean wasm32 target, `#![no_std]`-friendly core, `assert_no_alloc` in tests; no existing C++ to reuse. |
 | **D3** | Cross-origin isolation scope | Site-wide COOP/COEP · `/studio` only | ✅ **Decided: whole site.** Keeps the SPA as one document (no hard navigation into /studio). Cost: every cross-origin embed must be isolation-compatible, and Safari has no `credentialless`. See ADR-0002 and task 2.3. |
-| **D4** | Arrangement persistence | Keep localStorage · IndexedDB · OPFS | ⏳ Open. Recommendation: **IndexedDB now** (already used by `audio-store.ts`) with a loud failure path; OPFS later if we stream audio from disk. |
-| **D5** | Undo model | Keep full snapshots · command/patch-based | ⏳ Open. Recommendation: **patches** (structural diffs) in Phase 3. Snapshots × 60 don't scale. |
+| **D4** | Arrangement persistence | Keep localStorage · IndexedDB · OPFS | ✅ **Decided: IndexedDB** (already used by `audio-store.ts`) with a loud failure path; OPFS later if we stream audio from disk. |
+| **D5** | Undo model | Keep full snapshots · command/patch-based | ✅ **Decided: patch-based** (inverse changes) in Phase 3. Snapshots × 60 don't scale. |
 
 ## 2. Phases
 
