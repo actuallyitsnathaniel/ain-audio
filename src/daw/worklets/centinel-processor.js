@@ -912,8 +912,14 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this._vizTgt.fill(midiToNorm(60));
     this._vizOut.fill(midiToNorm(60));
 
+    this._disposed = false;
     this.port.onmessage = (ev) => {
       const d = ev.data || {};
+      if (d.type === "dispose") {
+        // FxChain retired this device: stop processing so the node can be collected
+        this._disposed = true;
+        return;
+      }
       if (d.type === "midi") {
         this._midiNotes = Array.isArray(d.notes) ? d.notes : [];
         return;
@@ -2470,6 +2476,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs, outputs, parameters) {
+    if (this._disposed) return false;
     const input = inputs[0];
     const output = outputs[0];
     if (!output || !output[0]) return true;

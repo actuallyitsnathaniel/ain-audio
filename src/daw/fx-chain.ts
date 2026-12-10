@@ -56,11 +56,43 @@ export class FxChain {
     else this.ducker.gain.setTargetAtTime(1, t + 0.02, 0.008);
   }
 
+  // Take a device out of the graph for good. `wire()` only disconnects devices that
+  // are still in `live`, so anything spliced out must come through here — otherwise
+  // its out stays wired downstream and worklet processors keep running (audit R6).
+  private retire(d: LiveDevice) {
+    try { d.nodes.in.disconnect(); } catch { /* not wired */ }
+    try { d.nodes.out.disconnect(); } catch { /* not wired */ }
+    try { d.nodes.dispose?.(); } catch { /* best effort */ }
+  }
+
   // set the whole chain from serialized state (rebuilds live devices; used on load)
   setDevices(states: FxDeviceState[]) {
+    const old = this.live;
     this.live = states.map((s) => ({ state: s, nodes: FX_DEVICES[s.type].build(this.ctx) }));
     this.wire(true);
+    for (const d of old) this.retire(d);
     this.applyAll(120);
+  }
+
+  /**
+   * Bring the chain in line with `states` with the least work. Same devices in the
+   * same order (ids + types match) → just re-apply params; anything structural →
+   * full `setDevices`. Undo/redo uses this so a knob tweak doesn't rebuild — and
+   * re-instantiate every worklet in — the whole chain.
+   */
+  syncStates(states: FxDeviceState[], bpm: number) {
+    const sameShape =
+      states.length === this.live.length &&
+      states.every((s, i) => s.id === this.live[i].state.id && s.type === this.live[i].state.type);
+    if (!sameShape) {
+      this.setDevices(states);
+      this.applyAll(bpm);
+      return;
+    }
+    states.forEach((s, i) => {
+      this.live[i].state.params = s.params;
+    });
+    this.applyAll(bpm);
   }
 
   addDevice(type: FxDeviceType): FxDeviceState {
@@ -97,8 +129,9 @@ export class FxChain {
   removeDevice(id: string) {
     const i = this.live.findIndex((d) => d.state.id === id);
     if (i < 0) return;
-    this.live.splice(i, 1);
+    const [d] = this.live.splice(i, 1);
     this.wire();
+    this.retire(d);
   }
 
   // move a device to a new index (drag reorder)
@@ -172,7 +205,7 @@ export class FxChain {
   // tear down (track removed): disconnect everything from the graph
   dispose() {
     try { this.input.disconnect(); } catch { /* fine */ }
-    for (const d of this.live) { try { d.nodes.out.disconnect(); } catch { /* fine */ } }
+    for (const d of this.live) this.retire(d);
     try { this.ducker.disconnect(); } catch { /* fine */ }
     this.live = [];
   }
