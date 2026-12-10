@@ -1,6 +1,6 @@
 import React, { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
-import { createBrowserRouter, RouterProvider } from "react-router-dom";
+import { createBrowserRouter, Navigate, RouterProvider } from "react-router-dom";
 import { createHead, UnheadProvider } from "@unhead/react/client";
 import Root from "../src/routes/root";
 import Secret from "../src/routes/secret";
@@ -21,6 +21,8 @@ const UsageAndAiPolicy = lazy(
 );
 // eslint-disable-next-line react-refresh/only-export-components
 const Disclaimer = lazy(() => import("../src/routes/disclaimer"));
+// eslint-disable-next-line react-refresh/only-export-components
+const StudioPage = lazy(() => import("../src/routes/studio"));
 
 // Mobile debugging - log device and browser info
 console.log("User Agent:", navigator.userAgent);
@@ -83,6 +85,15 @@ const router = createBrowserRouter([
     element: (
       <Suspense fallback={<Loader />}>
         <Disclaimer />
+      </Suspense>
+    ),
+    errorElement: <ErrorPage />,
+  },
+  {
+    path: "/studio",
+    element: (
+      <Suspense fallback={<Loader />}>
+        <StudioPage />
       </Suspense>
     ),
     errorElement: <ErrorPage />,

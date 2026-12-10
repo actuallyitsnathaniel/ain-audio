@@ -17,6 +17,7 @@ const NAV: NavItem[] = [
   { id: "press", label: "press", num: "03" },
   { path: "/events", label: "events", num: "04" },
   { path: "/worship", label: "worship", num: "05" },
+  { path: "/studio", label: "studio", num: "06" },
 ];
 
 // Top-bar play/pause + time readout, with a hover tooltip showing the current
@@ -237,13 +238,13 @@ export function TransportBar() {
     }
   };
 
-<<<<<<< HEAD
-  const goToItem = (n: NavItem) => {
+const goToItem = (n: NavItem) => {
     setMenuOpen(false);
     if (n.path) navigate(n.path);
     else goToSection(n.id!);
   };
 
+  const onStudio = location.pathname === "/studio";
   const showMenu = menuOpen && isMobile;
 
   return (
@@ -256,54 +257,15 @@ export function TransportBar() {
             if (location.pathname !== "/") navigate("/");
             window.scrollTo({ top: 0, behavior: "smooth" });
           }}
-=======
-  const onStudio = location.pathname === "/studio";
-
-  return (
-    <header className="tbar-bg fixed top-0 inset-x-0  z-50 flex h-13 items-center gap-5 border-b border-line px-4 max-[760px]:gap-2.5 max-[760px]:overflow-x-auto">
-      <button
-        className="flex items-center gap-2.25"
-        onClick={() => {
-          if (location.pathname !== "/") navigate("/");
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }}
-      >
-        <span className="size-3.5  rounded-xs bg-accent" />
-        <span className="font-mono text-[12px] font-semibold tracking-[0.14em]">
-          AIN·
-          {onStudio ? (
-            <span className="text-accent">STUDIO</span>
-          ) : (
-            "AUDIO"
-          )}
-        </span>
-      </button>
-      {/* Portfolio A/B player — hidden on /studio (has its own transport) */}
-      {!onStudio && <MiniTransport />}
-      <nav className="ml-auto flex gap-0.5 max-[760px]:gap-0">
-        {NAV.map((n) => (
-          <button
-            key={n.path ?? n.id}
-            className="rounded-[3px] px-2.5 py-1.5 font-mono text-[11px] tracking-[0.06em] whitespace-nowrap text-dim transition-[color,background] duration-150 hover:bg-panel2 hover:text-daw-text max-[760px]:px-1.75"
-            onClick={() => (n.path ? navigate(n.path) : goToSection(n.id!))}
-          >
-            <span className="mr-0.5 text-faint">{n.num}</span> {n.label}
-          </button>
-        ))}
-        <button
-          className={
-            "rounded-[3px] px-2.5 py-1.5 font-mono text-[11px] tracking-[0.06em] whitespace-nowrap transition-[color,background] duration-150 hover:bg-panel2 max-[760px]:px-1.75 " +
-            (onStudio ? "text-accent" : "text-dim hover:text-daw-text")
-          }
-          onClick={() => navigate("/studio")}
->>>>>>> 79ce2d2 (ui heavily re-worked with more standalone feel. it was bugging me significantly)
         >
           <span className="h-3.5 w-3.5 rounded-xs bg-accent" />
           <span className="font-mono text-[12px] font-semibold tracking-[0.14em]">
-            AIN·AUDIO
+            AIN·
+            {onStudio ? <span className="text-accent">STUDIO</span> : "AUDIO"}
           </span>
         </button>
-        <MiniTransport />
+        {/* Portfolio A/B player — hidden on /studio (has its own transport) */}
+        {!onStudio && <MiniTransport />}
         <nav className="ml-auto flex gap-0.5 max-[767px]:hidden" aria-label="site">
           {NAV.map((n) => {
             const active = Boolean(n.path && location.pathname === n.path);

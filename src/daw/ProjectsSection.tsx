@@ -36,8 +36,6 @@ function ClipCard({ p, active, onClick }: { p: Project; active: boolean; onClick
 
 const accentBtn =
   "inline-flex items-center gap-2.25 rounded-[3px] border border-accent bg-accent px-4.5 py-2.75 text-[13px] font-semibold whitespace-nowrap text-[#111] transition-colors duration-150 hover:bg-[color-mix(in_srgb,var(--accent)_85%,white)]";
-const ghostBtn =
-  "inline-flex items-center gap-2.25 rounded-[3px] border border-line2 bg-panel px-4.5 py-2.75 text-[13px] font-semibold whitespace-nowrap transition-[border-color,background] duration-150 hover:border-dim hover:bg-panel2";
 
 // Shared inner content for both the desktop inline panel and the mobile sheet.
 function DetailBody({ p, onAction }: { p: Project; onAction?: () => void }) {
