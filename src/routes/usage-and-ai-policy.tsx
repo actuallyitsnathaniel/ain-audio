@@ -82,10 +82,10 @@ const UsageAndAiPolicy = () => {
       .then((page) => {
         if (cancelled || !page?.body?.length) return
         setBody(page.body as PortableTextBlock[])
-        setSeo({
-          title: page.seo?.title || page.title || seo.title,
-          description: page.seo?.description || page.summary || seo.description,
-        })
+        setSeo((prev) => ({
+          title: page.seo?.title || page.title || prev.title,
+          description: page.seo?.description || page.summary || prev.description,
+        }))
       })
       .catch((error) => {
         console.warn('[sanity] policy page fallback', error)
@@ -102,7 +102,7 @@ const UsageAndAiPolicy = () => {
         description={seo.description}
         url="https://audio.actuallyitsnathaniel.com/usage-and-ai-policy"
       />
-      <main className="relative z-[1] flex justify-center px-6 pt-24 pb-16">
+      <main className="relative z-1 flex justify-center px-6 pt-24 pb-16">
         <article className="max-w-3xl w-full rounded-[4px] border border-line bg-panel p-8 md:p-10 text-left">
           <header className="text-center pb-6 mb-6 border-b border-line">
             <h1 className="text-4xl md:text-5xl font-extrabold tracking-[-0.02em]">

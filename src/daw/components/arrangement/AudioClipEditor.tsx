@@ -87,7 +87,7 @@ export function AudioClipEditor({
         }}
         className="flex h-30 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-sm border border-dashed border-line2 bg-[#0c0c10] text-center transition-colors hover:border-accent"
       >
-        <span className="font-mono text-[14px] tracking-[0.05em] text-dim">
+        <span className="font-mono text-[14px] tracking-wider text-dim">
           {busy ? "decoding…" : "⤓ drop an audio file, or click to pick"}
         </span>
         <span className="font-mono text-[11.5px] text-faint">

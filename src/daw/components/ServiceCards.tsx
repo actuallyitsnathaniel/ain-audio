@@ -25,7 +25,7 @@ export function ServiceCards({ services }: { services: ServiceCard[] }) {
             {s.icon}
           </span>
           <h3 className="text-2xl font-bold">{s.title}</h3>
-          <p className="text-dim text-sm leading-relaxed">{s.description}</p>
+          <p className="text-dim text-sm/relaxed">{s.description}</p>
           <ul className="mt-2 flex flex-col gap-2">
             {s.details.map((d) => (
               <li

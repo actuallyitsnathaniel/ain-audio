@@ -98,6 +98,7 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
   const [, bump] = useState(0); // re-render the vib knobs (clip lives in a ref)
   const laneRef = useRef(lane);
   const drawModeRef = useRef(drawMode);
+  const [vibUi, setVibUi] = useState<{ rate?: number; intensity?: number }>({});
   useEffect(() => {
     laneRef.current = lane;
   }, [lane]);
@@ -111,6 +112,8 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
     return () => engine.off("transport", fn);
   }, []);
   const laneH = () => (laneRef.current.open ? VEL_H : LANE_TAB_H);
+  // the pitch grid occupies the canvas above the docked velocity lane
+  const gridH = () => Math.max(0, (ref.current?.clientHeight ?? height) - laneH());
 
   const commit = () => {
     if (!clipRef.current) return;
@@ -138,8 +141,10 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
     clipRef.current = cloneClip(clip);
     sel.current = new Set();
     centerOn(clipRef.current);
+    syncVibUi();
     commit();
   };
+  const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
 
   useEffect(() => {
     loadClip(initialClip || engine.getClip() || engine.samplePresets[0].defaultPhrase);
@@ -147,7 +152,9 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
     if (!el) return;
     const onLoad = (e: Event) => loadClip((e as CustomEvent<NoteClip>).detail);
     el.addEventListener("pr-load", onLoad as EventListener);
-    el.addEventListener("wheel", handleWheel, { passive: false });
+    // handleWheel is declared further down; call the latest one through a ref
+    const onWheel = (e: WheelEvent) => wheelRef.current(e);
+    el.addEventListener("wheel", onWheel, { passive: false });
     const kd = (e: KeyboardEvent) => {
       if (e.code === "Space" && !isTypingTarget(e.target)) {
         spaceHeld.current = true;
@@ -161,7 +168,7 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
     window.addEventListener("keyup", ku);
     return () => {
       el.removeEventListener("pr-load", onLoad as EventListener);
-      el.removeEventListener("wheel", handleWheel);
+      el.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", kd);
       window.removeEventListener("keyup", ku);
     };
@@ -169,8 +176,6 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
   }, []);
 
   // ── coordinate system ──
-  // the pitch grid occupies the canvas above the docked velocity lane
-  const gridH = () => Math.max(0, (ref.current?.clientHeight ?? height) - laneH());
   const totalBeats = () => (clipRef.current ? clipBeats(clipRef.current) : 4);
   const maxScrollX = (w: number) => Math.max(0, totalBeats() * view.current.ppb - (w - KEY_W));
   const beatToX = (b: number) => KEY_W + b * view.current.ppb - view.current.scrollX;
@@ -789,10 +794,19 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
       v.scrollY = clamp(v.scrollY + e.deltaY, 0, Math.max(0, FULL_H - gridH()));
     }
   };
+  useEffect(() => {
+    wheelRef.current = handleWheel; // latest-ref: the mount-time listener calls this
+  });
 
   // ── bottom automation lane (VEL | VIB tab; collapsible) ──
   // the lane's vibrato curve points (clip-global). Reads/creates lazily.
   const vibLane = () => clipRef.current?.autos?.find((a) => a.target === "vibrato");
+  // render mirror of the clip-global vibrato fields (the clip itself lives in a ref);
+  // updated wherever those fields can change: loadClip and setVibField
+  function syncVibUi() {
+    const l = vibLane();
+    setVibUi({ rate: l?.rate, intensity: l?.intensity });
+  }
   const vibPoints = () => vibLane()?.points || [];
   const ensureVibLane = (): AutoPoint[] => {
     if (!clipRef.current) return [];
@@ -811,7 +825,7 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
     const l = clipRef.current.autos!.find((a) => a.target === "vibrato")!;
     l[field] = v;
     commit();
-    bump((n) => n + 1);
+    syncVibUi();
   };
   // map a lane y to a 0..1 value (top = 1) and back, within the lane band [top,bottom]
   const laneValFromY = (y: number, top: number, bottom: number) => clamp(1 - (y - top) / Math.max(1, bottom - top), 0, 1);
@@ -1160,8 +1174,8 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
           className="pointer-events-auto absolute flex flex-col items-center gap-1.5 rounded-[3px] border border-line bg-panel px-1.5 py-1.25"
           style={{ right: "calc(100% + 6px)", bottom: 0 }}
         >
-          <Knob size={38} label="speed" value={vibLane()?.rate ?? 5.5} min={0.5} max={12} defaultValue={5.5} onChange={(v) => setVibField("rate", v)} fmt={(v) => v.toFixed(1) + "Hz"} />
-          <Knob size={38} label="depth" value={vibLane()?.intensity ?? 1} min={0} max={2} defaultValue={1} onChange={(v) => setVibField("intensity", v)} fmt={(v) => Math.round(v * 100) + "%"} />
+          <Knob size={38} label="speed" value={vibUi.rate ?? 5.5} min={0.5} max={12} defaultValue={5.5} onChange={(v) => setVibField("rate", v)} fmt={(v) => v.toFixed(1) + "Hz"} />
+          <Knob size={38} label="depth" value={vibUi.intensity ?? 1} min={0} max={2} defaultValue={1} onChange={(v) => setVibField("intensity", v)} fmt={(v) => Math.round(v * 100) + "%"} />
         </div>
       )}
     </div>

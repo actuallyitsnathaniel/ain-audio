@@ -42,7 +42,7 @@ export function ClientLogoMarquee() {
         Selected work
       </p>
       <div
-        className="client-marquee relative overflow-hidden"
+        className="relative overflow-hidden"
         style={{
           maskImage:
             "linear-gradient(to right, transparent, #000 8%, #000 92%, transparent)",

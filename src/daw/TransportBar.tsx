@@ -40,7 +40,7 @@ function MiniTransport() {
   return (
     <div className="group relative flex h-8 items-center gap-2.5 rounded-[3px] border border-line bg-inset px-3">
       <button
-        className="flex h-5.5 w-5.5 items-center justify-center"
+        className="flex size-5.5 items-center justify-center"
         onClick={() => engine.toggle()}
         aria-label="play / pause"
       >
@@ -188,7 +188,7 @@ function MobileNavMenu({
               <li key={n.path ?? n.id}>
                 <button
                   className={
-                    "flex w-full items-center gap-3 rounded-[4px] px-3 py-3 text-left font-mono text-[13px] tracking-[0.06em] transition-[color,background] duration-150 " +
+                    "flex w-full items-center gap-3 rounded-[4px] p-3 text-left font-mono text-[13px] tracking-[0.06em] transition-[color,background] duration-150 " +
                     (active
                       ? "bg-panel2 text-accent"
                       : "text-daw-text hover:bg-panel2")
@@ -249,7 +249,7 @@ const goToItem = (n: NavItem) => {
 
   return (
     <>
-      <header className="tbar-bg fixed top-0 right-0 left-0 z-50 flex h-13 items-center gap-5 border-b border-line px-4 max-[767px]:gap-[10px]">
+      <header className="tbar-bg fixed top-0 inset-x-0 z-50 flex h-13 items-center gap-5 border-b border-line px-4 max-[767px]:gap-[10px]">
         <button
           className="flex items-center gap-2.25"
           onClick={() => {
@@ -258,7 +258,7 @@ const goToItem = (n: NavItem) => {
             window.scrollTo({ top: 0, behavior: "smooth" });
           }}
         >
-          <span className="h-3.5 w-3.5 rounded-xs bg-accent" />
+          <span className="size-3.5 rounded-xs bg-accent" />
           <span className="font-mono text-[12px] font-semibold tracking-[0.14em]">
             AIN·
             {onStudio ? <span className="text-accent">STUDIO</span> : "AUDIO"}
@@ -292,7 +292,7 @@ const goToItem = (n: NavItem) => {
         <button
           type="button"
           className={
-            "ml-auto hidden h-8 w-8 shrink-0 items-center justify-center rounded-[3px] border border-line transition-[color,background,border-color] duration-150 max-[767px]:inline-flex " +
+            "ml-auto hidden size-8 shrink-0 items-center justify-center rounded-[3px] border border-line transition-[color,background,border-color] duration-150 max-[767px]:inline-flex " +
             (showMenu
               ? "border-line2 bg-panel2 text-accent"
               : "text-dim hover:border-line2 hover:bg-panel2 hover:text-daw-text")

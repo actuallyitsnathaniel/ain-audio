@@ -139,7 +139,7 @@ export function DrumClipGrid({
                 type="button"
                 onClick={() => onSelectLane(lane.id)}
                 className={
-                  "w-11 shrink-0 text-right font-mono text-[12.5px] tracking-[0.05em] " +
+                  "w-11 shrink-0 text-right font-mono text-[12.5px] tracking-wider " +
                   (hasSample ? "text-accent" : "text-dim")
                 }
                 title={`Select ${lane.name} voice`}

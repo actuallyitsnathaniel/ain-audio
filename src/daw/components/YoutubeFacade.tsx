@@ -25,7 +25,7 @@ export function YoutubeFacade({
           <iframe
             title={recording.label}
             src={embed}
-            className="absolute inset-0 h-full w-full"
+            className="absolute inset-0 size-full"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
             loading="lazy"
@@ -41,12 +41,12 @@ export function YoutubeFacade({
             <img
               src={thumb}
               alt=""
-              className="absolute inset-0 h-full w-full object-cover"
+              className="absolute inset-0 size-full object-cover"
               loading="lazy"
             />
             <span className="absolute inset-0 bg-black/45 transition-colors group-hover:bg-black/35" />
             <span
-              className="relative z-1 flex h-14 w-14 items-center justify-center rounded-full
+              className="relative z-1 flex size-14 items-center justify-center rounded-full
                 border border-accent bg-accent/90 text-[#111]
                 transition-transform duration-150 group-hover:scale-105"
               aria-hidden

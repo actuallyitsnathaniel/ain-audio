@@ -25,7 +25,8 @@ import {
   fetchPress,
 } from './fetch'
 
-type Socials = typeof localSocials
+// widened from the `as const` literals: CMS-provided URLs replace the local defaults
+type Socials = Record<keyof typeof localSocials, string>
 
 type AudioContent = {
   ready: boolean
@@ -53,7 +54,7 @@ export function AudioContentProvider({children}: {children: ReactNode}) {
   const [press, setPress] = useState(localPress)
   const [aboutParagraphs, setAbout] = useState(localAbout)
   const [hireOffer, setHireOffer] = useState(localHire)
-  const [socials, setSocials] = useState(localSocials)
+  const [socials, setSocials] = useState<Socials>(localSocials)
   const [siteDescription, setSiteDescription] = useState(localSiteDescription)
 
   useEffect(() => {
@@ -125,6 +126,8 @@ export function AudioContentProvider({children}: {children: ReactNode}) {
   )
 }
 
+// context + its hook live together by convention; fast refresh still works for the provider
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAudioContent() {
   const ctx = useContext(AudioContentContext)
   if (!ctx) {

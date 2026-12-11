@@ -53,7 +53,7 @@ export function TrackSection({
         className
       }
     >
-      <div className="mr-6 self-stretch border-r border-line pt-2 font-mono text-[11px] tracking-[0.1em] text-faint max-[760px]:hidden">
+      <div className="mr-6 self-stretch border-r border-line pt-2 font-mono text-[11px] tracking-widest text-faint max-[760px]:hidden">
         {rail}
       </div>
       <div className="flex h-full min-h-0 min-w-0 flex-col">{children}</div>

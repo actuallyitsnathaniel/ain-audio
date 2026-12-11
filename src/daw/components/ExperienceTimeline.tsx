@@ -36,7 +36,7 @@ function TimelineGroup({
             variants={fadeUp}
           >
             <span
-              className="absolute top-7 -left-[1.35rem] h-2 w-2 rounded-[1px] bg-accent"
+              className="absolute top-7 left-[-1.35rem] size-2 rounded-[1px] bg-accent"
               aria-hidden
             />
             <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">

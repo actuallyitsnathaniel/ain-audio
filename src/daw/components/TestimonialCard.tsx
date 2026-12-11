@@ -25,7 +25,7 @@ export function TestimonialCard({ t }: { t: Testimonial }) {
       variants={fadeUp}
     >
       <Stars />
-      <p className="text-daw-text text-sm leading-relaxed italic">
+      <p className="text-daw-text text-sm/relaxed italic">
         &ldquo;{t.quote}&rdquo;
       </p>
       <div className="mt-auto pt-4 border-t border-line flex justify-between items-end">

@@ -39,7 +39,7 @@ export function PlatformLinks({ links }: { links: PlatformLinkSet }) {
           <img
             src={PLATFORM_ICONS[k]}
             alt={PLATFORM_NAMES[k]}
-            className="h-3.75 w-3.75"
+            className="size-3.75"
           />
         </a>
       ))}

@@ -5976,7 +5976,7 @@ class AudioEngine {
     };
 
     if (opts?.acrossTracks !== false && ids.length > 1) {
-      const indices = this.libraryStackTrackIndices(ids.length, opts.trackId);
+      const indices = this.libraryStackTrackIndices(ids.length, opts?.trackId);
       for (let i = 0; i < ids.length; i++) {
         const bufId = ids[i]!;
         const ti = indices[i]!;

@@ -120,7 +120,7 @@ export function SaveAinPanel({
         <input
           id={wavId}
           type="checkbox"
-          className="mt-0.5 accent-[var(--accent)]"
+          className="mt-0.5 accent-(--accent)"
           checked={wavMask}
           onChange={(e) => setWavMask(e.target.checked)}
           disabled={busy}

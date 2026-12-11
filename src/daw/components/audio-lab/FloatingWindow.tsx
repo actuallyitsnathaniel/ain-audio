@@ -52,7 +52,7 @@ export function FloatingWindow({ id, title, onDock, children }: { id: string; ti
     }
   };
 
-  const onDown = (mode: "move" | "resize") => (e: React.PointerEvent) => {
+  const startDrag = (mode: "move" | "resize", e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { mode, px: e.clientX, py: e.clientY, base: rect };
     e.preventDefault();
@@ -90,7 +90,7 @@ export function FloatingWindow({ id, title, onDock, children }: { id: string; ti
       className="fixed z-55 flex flex-col overflow-hidden rounded-md border border-line2 bg-panel shadow-[0_18px_56px_rgba(0,0,0,0.55)]"
     >
       <div
-        onPointerDown={onDown("move")}
+        onPointerDown={(e) => startDrag("move", e)}
         onPointerMove={onMove}
         onPointerUp={onUp}
         className="flex cursor-grab items-center gap-2 border-b border-line bg-panel2 px-2.75 py-1.75 active:cursor-grabbing"
@@ -111,7 +111,7 @@ export function FloatingWindow({ id, title, onDock, children }: { id: string; ti
       <div className="min-h-0 flex-1 overflow-auto p-3">{children}</div>
       {/* resize grip (bottom-right) */}
       <div
-        onPointerDown={onDown("resize")}
+        onPointerDown={(e) => startDrag("resize", e)}
         onPointerMove={onMove}
         onPointerUp={onUp}
         title="resize"
