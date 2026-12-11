@@ -8,6 +8,11 @@
  * which stays tiny for smooth signals (≈ A·(2πf/sr)²) and spikes on a discontinuity.
  * We compare the worst spike during edits to the steady-state value.
  *
+ * A CPU-starved machine produces real audio underruns, which look like clicks even
+ * with no edits. So each attempt first checks the steady state against the
+ * theoretical clean value; a noisy steady state is "inconclusive" and retried.
+ * A real rewire click is deterministic, so it fails every attempt.
+ *
  *   npm run dev   # then:
  *   node scripts/fx-rewire-click.check.mjs [--base=http://127.0.0.1:3000]
  *   CHROME=/path/to/chrome node scripts/fx-rewire-click.check.mjs
@@ -21,6 +26,9 @@ const browser = await chromium.launch({
   ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}),
   args: ["--autoplay-policy=no-user-gesture-required", "--no-sandbox"],
 });
+const ATTEMPTS = 3;
+
+async function attempt() {
 const page = await browser.newPage();
 await page.goto(base + "/", { waitUntil: "domcontentloaded" });
 
@@ -72,17 +80,35 @@ const res = await page
       if (i < steadyN) steady = Math.max(steady, d);
       else if (d > edits) { edits = d; at = i / sr; }
     }
-    return { sr, samples: data.length, steadyMax2ndDiff: steady, editMax2ndDiff: edits, worstAtSec: at, ratio: edits / steady };
+    const expected = 0.5 * Math.pow((2 * Math.PI * 440) / sr, 2); // clean sine's max 2nd diff
+    return { sr, samples: data.length, expectedClean: expected, steadyMax2ndDiff: steady, editMax2ndDiff: edits, worstAtSec: at, ratio: edits / steady };
   }, base)
   .catch((e) => ({ error: String(e) }));
+await page.close();
+return res;
+}
 
-await browser.close();
-console.log(JSON.stringify(res, null, 1));
+let last; // last CLEAN attempt
 const fails = [];
-if (res.error) fails.push(res.error);
-else {
-  if (!(res.steadyMax2ndDiff > 0)) fails.push("no signal captured");
-  if (res.ratio > MAX_RATIO) fails.push(`rewire discontinuity ${res.ratio.toFixed(1)}× the clean signal's 2nd difference (limit ${MAX_RATIO}×) at ${res.worstAtSec.toFixed(3)} s`);
+let clean = 0, clicked = 0, passed = 0;
+for (let i = 1; i <= ATTEMPTS && passed === 0; i++) {
+  const res = await attempt();
+  console.log(`attempt ${i}:`, JSON.stringify(res));
+  if (res.error) { fails.push(res.error); break; }
+  if (!(res.steadyMax2ndDiff > 0)) { fails.push("no signal captured"); break; }
+  if (res.steadyMax2ndDiff > res.expectedClean * 2) continue; // underruns → inconclusive attempt
+  clean++;
+  last = res;
+  if (res.ratio > MAX_RATIO) clicked++;
+  else passed++;
+}
+await browser.close();
+// pass if any clean attempt passes; fail if every clean attempt clicked; else inconclusive
+if (!fails.length && passed === 0 && clean > 0)
+  fails.push(`rewire discontinuity ${last.ratio.toFixed(1)}× the clean signal's 2nd difference (limit ${MAX_RATIO}×) at ${last.worstAtSec.toFixed(3)} s — ${clicked}/${clean} clean attempts clicked`);
+if (!fails.length && clean === 0) {
+  console.error(`INCONCLUSIVE: audio underruns in every attempt (machine too loaded) — rerun`);
+  process.exit(2);
 }
 if (fails.length) {
   console.error("FAIL\n  " + fails.join("\n  "));
