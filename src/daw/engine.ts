@@ -2460,6 +2460,7 @@ class AudioEngine {
     const ok = t && (t.kind === "midi" || t.kind === "drum" || t.kind === "audio");
     const prev = this.armedChannel;
     this.armedChannel = ok ? t!.id : null;
+    if (this.armedChannel) this.clearNudge("nothingArmed"); // resolved: there's a target now
     if (this.armedChannel && t) {
       // focus the track (header highlight) without selecting every clip
       this._selTrackId = t.id;
@@ -2669,6 +2670,13 @@ class AudioEngine {
   dismissNudge(id: AudioNudge["id"]) {
     this.audioNudges = this.audioNudges.filter((n) => n.id !== id);
     if (id === "monitorTip") saveMonitorTipSeen();
+    this.emit("transport");
+  }
+
+  // quiet removal (no-op if absent) — for nudges that resolve themselves
+  private clearNudge(id: AudioNudge["id"]) {
+    if (!this.audioNudges.some((n) => n.id === id)) return;
+    this.audioNudges = this.audioNudges.filter((n) => n.id !== id);
     this.emit("transport");
   }
 
@@ -3535,6 +3543,7 @@ class AudioEngine {
         this.emit("transport");
         return;
       }
+      this.clearNudge("nothingArmed");
       this.pushUndo("arrange");
       this._recMode = "audio";
       this._recTrackId = audioTrackId;
@@ -3555,9 +3564,18 @@ class AudioEngine {
     void this.enableMidi();
     const target = this.ensureRecTarget();
     if (!target) {
+      // no MIDI/drum track exists and no audio track is armed or selected: ● used to
+      // do nothing at all, which reads as a dead button
+      this.pushNudge({
+        id: "nothingArmed",
+        dismissible: true,
+        message:
+          "Nothing to record into — arm a track (or select an audio track), then press ● again.",
+      });
       this.emit("transport");
       return;
     }
+    this.clearNudge("nothingArmed");
     this.pushUndo("content:" + target.clipId);
     this._recMode = "midi";
     this._recTrackId = null;
