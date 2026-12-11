@@ -2520,8 +2520,9 @@ class AudioEngine {
   /**
    * Record FSM `arming` state (docs/refactor/03-STATE-MACHINES.md §7): a take
    * has been requested but `beginRecord` is still awaiting input permission /
-   * the capture graph. RECORD while arming is rejected (audit R1: a second press
-   * during the permission prompt used to start a second take). Read-only for UI.
+   * the capture graph. RECORD or STOP while arming cancels it. The permission
+   * request can hang indefinitely (dismissed or "quiet" prompt), so there must
+   * always be a way out — never disable the record button on this. Read-only for UI.
    */
   recordArming = false;
   // bumped to cancel an in-flight arming (stop / bounce / session wipe during the await)
@@ -3484,7 +3485,12 @@ class AudioEngine {
   // current take without stopping playback.
   toggleRecord() {
     if (this.bouncing) return; // a bounce owns the transport — see `cancelBounce`
-    if (this.recordArming) return; // arming → RECORD is rejected (R1)
+    if (this.recordArming) {
+      // arming → RECORD cancels (the prompt may never resolve; this is the way out)
+      this.cancelRecordArming();
+      this.emit("transport");
+      return;
+    }
     if (this.recording) {
       this.finishRecording();
       return;
@@ -6715,6 +6721,9 @@ class AudioEngine {
   // stop: halt and return the cursor to the start (loop-brace start if looping, else 0)
   stopArrangementToStart() {
     if (this.bouncing) return;
+    // ■ during arming: the transport hasn't started yet, so stopArrangement()
+    // below won't run — cancel the pending take explicitly
+    this.cancelRecordArming();
     this.stopLibraryPreview();
     const home =
       this.loopOn && this.arrangement.loop?.on
@@ -8771,6 +8780,12 @@ class AudioEngine {
 }
 
 export const engine = new AudioEngine();
+
+// Dev-only hook: the browser checks (scripts/*.check.mjs) must drive THE app's
+// instance. Importing "/src/daw/engine.ts" from a test can yield a second
+// instance once Vite has rewritten import URLs with ?t= cache-busters.
+if (import.meta.env.DEV && typeof window !== "undefined")
+  (window as unknown as { __ainEngine?: AudioEngine }).__ainEngine = engine;
 
 // Dev-only console handle: `engine.debug()` in the browser. Statically false in
 // production builds, so it tree-shakes out. ponytail: drop if it ever ships.

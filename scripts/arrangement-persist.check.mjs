@@ -25,13 +25,15 @@ const page = await context.newPage();
 
 const boot = async () => {
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
-  return page.evaluate(async (base) => {
-    const { engine } = await import(base + "/src/daw/engine.ts");
+  await page.waitForFunction(() => window.__ainEngine, null, { timeout: 15000 });
+  return page.evaluate(async () => {
+    // the app's own instance (dev hook in engine.ts) — never import a second copy
+    const engine = window.__ainEngine;
     for (let i = 0; i < 100 && engine.saveStatus === "hydrating"; i++)
       await new Promise((r) => setTimeout(r, 20));
     window.__engine = engine;
     return engine.saveStatus ?? "n/a";
-  }, base);
+  });
 };
 const settle = (ms = 1200) => page.waitForTimeout(ms);
 const results = {};

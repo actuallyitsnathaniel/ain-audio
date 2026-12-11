@@ -1,10 +1,18 @@
 #!/usr/bin/env node
 /**
- * Record arming check (audit R1) — drives the real engine in Chromium.
+ * Record arming check (audit R1) — drives the REAL studio UI in Chromium.
  *
- * getUserMedia is delayed 600 ms to stand in for the permission prompt, then:
- *   A) RECORD, RECORD again while arming → exactly one take (one undo step)
- *   B) RECORD, STOP while arming        → no take starts once input resolves
+ * Clicks the actual ● / ■ buttons on /studio (not engine methods directly: an
+ * earlier engine-only version passed while the real button was dead, because
+ * ■ goes through stopArrangementToStart, not stopSequence).
+ *
+ *   A) mic request that NEVER resolves: ● arms; ● again cancels; ● then ■ cancels;
+ *      the record button is never disabled
+ *   B) 600 ms prompt: ● then ■ during the prompt → nothing starts after it resolves
+ *   C) 600 ms prompt: ● → take + transport start once it resolves; ■ stops
+ *   D) 600 ms prompt: ● ● (second press during the prompt) → cancelled, nothing starts
+ *
+ * Needs the app to render: copy .env.example → .env.local (public Sanity ids).
  *
  *   npm run dev   # then:
  *   node scripts/record-arming.check.mjs [--base=http://127.0.0.1:3000]
@@ -23,63 +31,124 @@ const browser = await chromium.launch({
     "--no-sandbox",
   ],
 });
-const page = await browser.newPage();
-await page.goto(base + "/", { waitUntil: "domcontentloaded" });
 
-const res = await page
-  .evaluate(async (base) => {
-    const { engine } = await import(base + "/src/daw/engine.ts");
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = async (c) => {
-      await sleep(600); // the "permission prompt"
-      return gum(c);
-    };
-    const track = engine.addTrack("audio");
-    engine.armChannel(track.id);
+const REC = 'button[title^="record into"], button[title^="waiting for microphone"]';
+const STOP = 'button[title^="stop → return"]';
 
-    // A) double press while arming
-    const undo0 = engine._undo.length;
-    engine.toggleRecord();
-    const armingAfterFirst = !!engine.recordArming;
-    engine.toggleRecord(); // second press during the prompt
-    await sleep(1500);
-    const A = {
-      armingAfterFirst,
-      recording: engine.recording,
-      undoSteps: engine._undo.length - undo0,
-    };
-    engine.stopSequence();
-    await sleep(300);
+// gum: "hang" (never resolves) | number (delay ms before the real fake device)
+async function studio(gum) {
+  const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
+  await page.addInitScript((gum) => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) =>
+      gum === "hang"
+        ? new Promise(() => {})
+        : new Promise((r) => setTimeout(r, gum)).then(() => real(c));
+  }, gum);
+  await page.goto(base + "/studio", { waitUntil: "domcontentloaded" });
+  await page.locator(REC).first().waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => window.__ainEngine, null, { timeout: 15000 });
+  await page.evaluate(() => {
+    // the app's own instance (dev hook in engine.ts) — never import a second copy
+    const engine = (window.__engine = window.__ainEngine);
+    const t = engine.addTrack("audio");
+    engine.armChannel(t.id);
+  });
+  await page.waitForTimeout(200);
+  const st = () =>
+    page.evaluate((REC) => {
+      const e = window.__engine;
+      const b = document.querySelector(REC);
+      return {
+        arming: e.recordArming,
+        recording: e.recording,
+        playing: e.sequencePlaying,
+        btnDisabled: b ? b.disabled : null,
+      };
+    }, REC);
+  const click = async (sel) => {
+    if (process.env.DEBUG) console.log("  click", sel.slice(0, 40), await st());
+    await page.locator(sel).first().click({ timeout: 3000 });
+  };
+  const wait = (ms) => page.waitForTimeout(ms);
+  return { page, st, click, wait };
+}
 
-    // B) stop while arming
-    const undo1 = engine._undo.length;
-    engine.toggleRecord();
-    engine.stopSequence();
-    await sleep(1500);
-    const B = {
-      recording: engine.recording,
-      playing: engine.sequencePlaying,
-      arming: !!engine.recordArming,
-      undoSteps: engine._undo.length - undo1,
-    };
-    engine.stopSequence();
-    return { A, B };
-  }, base)
-  .catch((e) => ({ error: String(e) }));
+const results = {};
+const fails = [];
+const expect = (cond, msg) => {
+  if (!cond) fails.push(msg);
+};
+
+try {
+  // A) never-resolving request
+  {
+    const { page, st, click, wait } = await studio("hang");
+    await click(REC);
+    await wait(200);
+    const armed = await st();
+    if (armed.btnDisabled !== false) {
+      results.A = { armed };
+      throw new Error("A: record button is disabled while arming — no way to cancel a hung mic request (the dead-button bug)");
+    }
+    await click(REC); // must be clickable, and cancels
+    await wait(200);
+    const cancelledByRec = await st();
+    await click(REC);
+    await wait(200);
+    await click(STOP);
+    await wait(200);
+    const cancelledByStop = await st();
+    results.A = { armed, cancelledByRec, cancelledByStop };
+    expect(armed.arming, "A: ● did not enter arming");
+    expect(armed.btnDisabled === false, "A: record button disabled while arming (no way out)");
+    expect(!cancelledByRec.arming, "A: second ● did not cancel arming");
+    expect(!cancelledByStop.arming && !cancelledByStop.playing, "A: ■ did not cancel arming");
+    await page.close();
+  }
+  // B) ■ during a 600 ms prompt
+  {
+    const { page, st, click, wait } = await studio(600);
+    await click(REC);
+    await wait(100);
+    await click(STOP);
+    await wait(1200);
+    results.B = await st();
+    expect(!results.B.recording && !results.B.playing, "B: take/transport started after ■ during the prompt");
+    expect(!results.B.arming, "B: still arming after ■");
+    await page.close();
+  }
+  // C) normal take
+  {
+    const { page, st, click, wait } = await studio(600);
+    await click(REC);
+    await wait(1400);
+    const rec = await st();
+    await click(STOP);
+    await wait(300);
+    const stopped = await st();
+    results.C = { rec, stopped };
+    expect(rec.recording && rec.playing, "C: take did not start after the prompt resolved");
+    expect(!stopped.recording && !stopped.playing, "C: ■ did not stop the take");
+    await page.close();
+  }
+  // D) second ● during the prompt cancels
+  {
+    const { page, st, click, wait } = await studio(600);
+    await click(REC);
+    await wait(100);
+    await click(REC);
+    await wait(1200);
+    results.D = await st();
+    expect(!results.D.recording && !results.D.playing && !results.D.arming, "D: second ● during the prompt did not cancel");
+    await page.close();
+  }
+} catch (e) {
+  fails.push(String(e).split("\n").slice(0, 12).join("\n    "));
+}
 
 await browser.close();
-console.log(JSON.stringify(res, null, 1));
-const fails = [];
-if (res.error) fails.push(res.error);
-else {
-  if (!res.A.armingAfterFirst) fails.push("A: recordArming not set while awaiting input");
-  if (!res.A.recording) fails.push("A: take never started");
-  if (res.A.undoSteps !== 1) fails.push(`A: expected 1 take, got ${res.A.undoSteps} undo steps`);
-  if (res.B.recording || res.B.playing) fails.push("B: take/transport started after STOP during arming");
-  if (res.B.arming) fails.push("B: still arming after STOP");
-  if (res.B.undoSteps !== 0) fails.push(`B: expected no take, got ${res.B.undoSteps} undo steps`);
-}
+console.log(JSON.stringify(results, null, 1));
 if (fails.length) {
   console.error("FAIL\n  " + fails.join("\n  "));
   process.exit(1);
