@@ -154,10 +154,18 @@ export function PlaybackPane() {
               iconBtn +
               (eng.recording
                 ? "border-red-500 bg-red-500 text-[#111]"
-                : idle)
+                : eng.recordArming
+                  ? "animate-pulse border-red-500 text-red-500"
+                  : idle)
             }
             onClick={() => engine.toggleRecord()}
-            title="record into the armed track (Shift+R)"
+            disabled={eng.recordArming}
+            aria-busy={eng.recordArming}
+            title={
+              eng.recordArming
+                ? "waiting for audio input…"
+                : "record into the armed track (Shift+R)"
+            }
           >
             <span
               className={

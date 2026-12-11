@@ -248,9 +248,10 @@ forces brace-off for its duration and **restores it** (fixes B3).
 `recordStamp` (`engine.ts:2465-2505`, `3422-3530`). Count-in → capture start happens in
 `schedTick` via `maybeStartAudioCapture()` (good: clock-accurate).
 
-**Bug R1:** `beginRecord()` is async and only sets `recording = true` after `await enableInput()`
-and `await ensureAudioCaptureGraph()`; a second press during the permission prompt starts a
-second take.
+**Bug R1 (fixed):** `beginRecord()` awaited `enableInput()` and `ensureAudioCaptureGraph()` with no
+`arming` state, so STOP / bounce during the permission prompt couldn't cancel it — the take and
+transport started once input resolved. Now: `recordArming` + `_recArmGen`; `stopSequence`,
+bounce start and session wipe call `cancelRecordArming()`; RECORD while arming is rejected.
 
 **Target**
 
@@ -266,9 +267,9 @@ stateDiagram-v2
   capturing --> finishing: RECORD / STOP / transport stopped
   finishing --> idle: take baked (audio) / notes committed (midi)
   finishing --> idle: bake failed / keep chunks, surface error
+  arming --> idle: STOP / BOUNCE / WIPE (gen bump)
   note right of arming
-    RECORD while arming is Rejected —
-    this is the R1 fix
+    RECORD while arming is Rejected (R1)
   end note
 ```
 

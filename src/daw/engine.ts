@@ -2463,6 +2463,15 @@ class AudioEngine {
   // into a new audio clip on the armed audio track. Prefs: device / buffer /
   // latency compensation / input monitor (ain-audio-prefs). No punch/takes yet.
   recording = false;
+  /**
+   * Record FSM `arming` state (docs/refactor/03-STATE-MACHINES.md §7): a take
+   * has been requested but `beginRecord` is still awaiting input permission /
+   * the capture graph. RECORD while arming is rejected (audit R1: a second press
+   * during the permission prompt used to start a second take). Read-only for UI.
+   */
+  recordArming = false;
+  // bumped to cancel an in-flight arming (stop / bounce / session wipe during the await)
+  private _recArmGen = 0;
   recordStamp = 0; // bumped when a take finishes → ClipEditor remounts
   inputStatus: "idle" | "pending" | "live" | "denied" | "unsupported" = "idle";
   audioPrefs: AudioPrefs = loadAudioPrefs();
@@ -3421,6 +3430,7 @@ class AudioEngine {
   // current take without stopping playback.
   toggleRecord() {
     if (this.bouncing) return; // a bounce owns the transport — see `cancelBounce`
+    if (this.recordArming) return; // arming → RECORD is rejected (R1)
     if (this.recording) {
       this.finishRecording();
       return;
@@ -3428,6 +3438,9 @@ class AudioEngine {
     void this.beginRecord();
   }
 
+  // idle → arming → (countIn | capturing). Sync on the MIDI path; the audio path
+  // awaits permission + the capture graph, so it holds `recordArming` across the
+  // awaits and re-checks it wasn't cancelled before committing the take.
   private async beginRecord() {
     this.arrangeMode = true;
     const armed = this.armedChannel
@@ -3442,12 +3455,26 @@ class AudioEngine {
       armed?.kind === "audio" ? armed.id : !armed ? selAudio : null;
 
     if (audioTrackId) {
-      const ok = await this.enableInput();
-      if (!ok || !this._inputStream) {
+      const gen = ++this._recArmGen;
+      this.recordArming = true;
+      this.emit("transport");
+      let ready = false;
+      try {
+        const ok = await this.enableInput();
+        if (ok && this._inputStream) {
+          await this.ensureAudioCaptureGraph();
+          ready = true;
+        }
+      } catch (e) {
+        console.warn("[engine] record arming failed", e);
+      } finally {
+        if (gen === this._recArmGen) this.recordArming = false;
+      }
+      // cancelled while awaiting (stop / bounce / wipe), or input unavailable → idle
+      if (!ready || gen !== this._recArmGen || this.bouncing || this.recording) {
         this.emit("transport");
         return;
       }
-      await this.ensureAudioCaptureGraph();
       this.pushUndo("arrange");
       this._recMode = "audio";
       this._recTrackId = audioTrackId;
@@ -3480,6 +3507,13 @@ class AudioEngine {
     if (!(this.sequencePlaying && this.arrangeMode))
       this.playArrangement(this.insertBeat);
     else this.emit("transport");
+  }
+
+  /** arming → idle: abandon an in-flight `beginRecord` (its awaits resolve into a no-op). */
+  private cancelRecordArming() {
+    if (!this.recordArming) return;
+    this._recArmGen++;
+    this.recordArming = false;
   }
 
   private beginAudioCapture() {
@@ -5285,6 +5319,7 @@ class AudioEngine {
   /** Stop playback, clear session caches/strips/undo — shared by new + .ain open.
    * Does NOT wipe the user audio library (IDB + `_importBufs`). */
   private async wipeStudioSession(): Promise<void> {
+    this.cancelRecordArming();
     this.stopLibraryPreview();
     if (this.sequencePlaying) this.stopArrangement();
     this.panicMidiNotes();
@@ -5489,6 +5524,7 @@ class AudioEngine {
     const durationMs = this.bounceLengthSec(range) * 1000;
 
     if (this.sequencePlaying) this.stopArrangement();
+    this.cancelRecordArming(); // a bounce owns the transport; abandon a pending take
     this.bouncing = true;
     this.bounceId++;
     this._bounceCancelled = false;
@@ -6501,6 +6537,7 @@ class AudioEngine {
     this._seqVoices.forEach((h) => this.releaseVoice(h, now, true));
     this._seqVoices = [];
     this.stopAudioClips();
+    this.cancelRecordArming(); // STOP during the permission prompt abandons the take
     if (this.recording) this.finishRecording(endBeat); // transport stop ends the take
     this.emit("transport");
     this.emit("state");
