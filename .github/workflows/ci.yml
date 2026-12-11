@@ -42,7 +42,9 @@ jobs:
       - run: cp .env.example .env.local
       - name: Start dev server
         run: |
-          nohup npx vite --port 3000 --strictPort > vite.log 2>&1 &
+          # bind IPv4 explicitly: on the runner "localhost" resolves to ::1, while the
+          # wait loop and the checks call 127.0.0.1
+          nohup npx vite --host 127.0.0.1 --port 3000 --strictPort > vite.log 2>&1 &
           for i in $(seq 1 60); do
             curl -sf http://127.0.0.1:3000/ > /dev/null && exit 0
             sleep 1
