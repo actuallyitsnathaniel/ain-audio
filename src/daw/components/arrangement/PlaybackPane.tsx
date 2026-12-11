@@ -159,11 +159,10 @@ export function PlaybackPane() {
                   : idle)
             }
             onClick={() => engine.toggleRecord()}
-            disabled={eng.recordArming}
             aria-busy={eng.recordArming}
             title={
               eng.recordArming
-                ? "waiting for audio input…"
+                ? "waiting for microphone access — allow it in the browser prompt (check the address bar). Click to cancel."
                 : "record into the armed track (Shift+R)"
             }
           >

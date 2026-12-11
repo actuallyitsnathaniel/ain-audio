@@ -248,10 +248,13 @@ forces brace-off for its duration and **restores it** (fixes B3).
 `recordStamp` (`engine.ts:2465-2505`, `3422-3530`). Count-in → capture start happens in
 `schedTick` via `maybeStartAudioCapture()` (good: clock-accurate).
 
-**Bug R1 (fixed):** `beginRecord()` awaited `enableInput()` and `ensureAudioCaptureGraph()` with no
-`arming` state, so STOP / bounce during the permission prompt couldn't cancel it — the take and
-transport started once input resolved. Now: `recordArming` + `_recArmGen`; `stopSequence`,
-bounce start and session wipe call `cancelRecordArming()`; RECORD while arming is rejected.
+**Bug R1 (fixed, then corrected):** `beginRecord()` awaited `enableInput()` and
+`ensureAudioCaptureGraph()` with no `arming` state, so STOP / bounce during the permission prompt
+couldn't cancel it. The first fix (#32) added `recordArming` but *rejected* RECORD while arming and
+disabled the button — and ■ (`stopArrangementToStart`) only cancelled via `stopSequence` when the
+transport was already playing. A permission request that never resolves (dismissed or "quiet"
+prompt) left the button dead. Now RECORD **and** ■ while arming cancel it, and the button is never
+disabled. `scripts/record-arming.check.mjs` drives the real UI.
 
 **Target**
 
@@ -267,9 +270,10 @@ stateDiagram-v2
   capturing --> finishing: RECORD / STOP / transport stopped
   finishing --> idle: take baked (audio) / notes committed (midi)
   finishing --> idle: bake failed / keep chunks, surface error
-  arming --> idle: STOP / BOUNCE / WIPE (gen bump)
+  arming --> idle: RECORD / STOP / BOUNCE / WIPE (gen bump)
   note right of arming
-    RECORD while arming is Rejected (R1)
+    the request may never resolve —
+    RECORD and STOP must always cancel (R1)
   end note
 ```
 
