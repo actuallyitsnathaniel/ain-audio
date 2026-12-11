@@ -39,6 +39,9 @@ Each phase ends with an exit gate. Nothing merges to `design-overhaul` with a re
 
 ### Phase 0 — Foundations (no behavior change) · ~1 week
 
+**Progress (2026-12-11):** 0.1–0.3 done in `chore/ci-gates` (typecheck 0, lint 0 errors / 0 warnings,
+CI workflow). 0.8 done: R6 #31, R1 #32 + #35, R2 #33, R4 + R3 #34. Remaining: 0.4–0.7.
+
 | # | Task | Done when |
 | --- | --- | --- |
 | 0.1 | Fix the 10 `tsc` errors; add `"typecheck": "tsc --noEmit"` | `npm run typecheck` exits 0 |

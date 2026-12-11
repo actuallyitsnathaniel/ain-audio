@@ -43,7 +43,7 @@ const SEO = ({
     ],
     link: [{ rel: "canonical", href: url }],
     script: jsonLd
-      ? [{ type: "application/ld+json", children: JSON.stringify(jsonLd) }]
+      ? [{ type: "application/ld+json", textContent: JSON.stringify(jsonLd) }]
       : [],
   });
 

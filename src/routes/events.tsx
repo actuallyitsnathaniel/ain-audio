@@ -177,7 +177,7 @@ const HowItWorks = () => (
           <img
             src={actionPhoto}
             alt="Nathaniel Bowman mixing audio at a live event"
-            className="aspect-[4/5] h-full max-h-[min(72vh,640px)] w-full object-cover grayscale-20 rounded-xs md:aspect-auto md:min-h-[420px]"
+            className="aspect-4/5 size-full max-h-[min(72vh,640px)] object-cover grayscale-20 rounded-xs md:aspect-auto md:min-h-[420px]"
             style={{ objectPosition: "center 75%" }}
           />
         </motion.div>

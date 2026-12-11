@@ -67,7 +67,7 @@ function FxChip({
     <button
       type="button"
       className={
-        "flex items-center justify-center gap-1 rounded-[3px] border px-1.5 py-0.75 font-mono text-[10.5px] leading-none tracking-[0.05em] transition-colors " +
+        "flex items-center justify-center gap-1 rounded-[3px] border px-1.5 py-0.75 font-mono text-[10.5px] leading-none tracking-wider transition-colors " +
         (on
           ? "border-[color-mix(in_srgb,var(--accent)_55%,transparent)] text-accent"
           : "border-line text-faint") +
@@ -79,7 +79,7 @@ function FxChip({
     >
       <span
         className={
-          "h-1.25 w-1.25 rounded-full " +
+          "size-1.25 rounded-full " +
           (on ? "bg-accent shadow-[0_0_5px_var(--accent)]" : "bg-faint")
         }
       />
@@ -2207,6 +2207,7 @@ export function FxChainRack({
       el.style.transform = "translateX(0)";
     }
     // dragUi.x/y intentionally omitted — only re-FLIP when the gap slot moves
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dragUi?.id, dragUi?.drop]);
 
   const stopDragTracking = useCallback(() => {
@@ -2457,7 +2458,7 @@ export function FxChainRack({
           type="button"
           aria-label="add device"
           aria-haspopup="menu"
-          className="cursor-pointer rounded-[3px] border border-line2 bg-panel2 px-2 py-1.25 font-mono text-[12px] tracking-[0.05em] text-dim transition-colors hover:border-accent hover:text-accent focus:border-accent focus:outline-none"
+          className="cursor-pointer rounded-[3px] border border-line2 bg-panel2 px-2 py-1.25 font-mono text-[12px] tracking-wider text-dim transition-colors hover:border-accent hover:text-accent focus:border-accent focus:outline-none"
           onClick={(e) => {
             const btn = e.currentTarget;
             const r = btn.getBoundingClientRect();

@@ -21,7 +21,12 @@ import { chromium } from "playwright";
 
 const arg = process.argv.find((a) => a.startsWith("--base="));
 const base = arg ? arg.slice(7) : "http://127.0.0.1:3000";
-const MAX_RATIO = 4; // edits may not spike > 4× the clean signal's 2nd difference
+// Edits may not spike > 10× the clean signal's 2nd difference. Measured: a real
+// rewire click is 121–131×, the fixed rewire 1.2–3×, and audio underruns on a shared
+// CI runner up to ~16× (with a clean steady state they can land in the edit window).
+// 10× keeps a >10× margin below a real click while not tripping on most underruns;
+// retries cover the rest.
+const MAX_RATIO = 10;
 const browser = await chromium.launch({
   ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}),
   args: ["--autoplay-policy=no-user-gesture-required", "--no-sandbox"],

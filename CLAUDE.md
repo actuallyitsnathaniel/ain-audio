@@ -7,10 +7,22 @@ Router 7 + Tailwind 4 + TypeScript.** Deploys to Vercel.
 ## Commands
 
 ```bash
-npm run dev      # Vite dev server, port 3000
-npm run build    # Vite/esbuild → build/
-npm run lint     # eslint (must stay clean)
+npm run dev        # Vite dev server, port 3000
+npm run build      # Vite/esbuild → build/
+npm run lint       # eslint — zero errors AND zero warnings (CI runs --max-warnings 0)
+npm run typecheck  # tsc --noEmit — zero errors (CI gate)
+
+# browser checks: real engine in Chromium, against a running `npm run dev`
+# (needs .env.local — copy .env.example; the app throws without Sanity ids)
+npm run check:fx-dispose && npm run check:record-arming \
+  && npm run check:arrangement-persist && npm run check:fx-rewire-click
 ```
+
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and the four browser checks on
+every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
+has audio underruns; CI treats that as a warning, any other non-zero as a failure.
+Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
+never `import("/src/daw/engine.ts")` from a test (Vite can hand back a second instance).
 
 ## Architecture
 
@@ -50,8 +62,8 @@ removed. Don't go looking for them or recreate those patterns; build new UI in `
   is legacy and ignored — don't add theme values there.
 - **Mobile breakpoint is `max-[767px]`** (matches `useMediaQuery("(max-width: 767px)")`). Secondary
   layout breakpoint at 980px.
-- **Build (esbuild) does not typecheck.** Run `npx tsc --noEmit` to surface type errors — but note a
-  few *pre-existing* ones live in the surviving old files; the build and lint are the real gates.
+- **Build (esbuild) does not typecheck.** `npm run typecheck` does, and it must stay at zero errors —
+  typecheck, lint and build are all CI gates.
 - **Lint enforces React purity** (`react-hooks` v7): no `ref.current = x` or `performance.now()`
   *during render*. See `hooks/useRafLoop.ts` and `TransportBar.tsx`'s `CpuMeter` for the accepted
   patterns (assign refs in an effect; lazy-init refs).

@@ -151,7 +151,7 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
         </select>
         <span className="pointer-events-none absolute right-2.25 text-[10px] text-faint">▼</span>
       </span>
-      {builtin && <span className="font-mono text-[11.5px] tracking-[0.05em] text-faint">factory</span>}
+      {builtin && <span className="font-mono text-[11.5px] tracking-wider text-faint">factory</span>}
 
       {saving ? (
         <input
@@ -190,16 +190,16 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
       )}
 
       <span className="ml-auto flex items-center gap-1.5">
-        <span className="rounded-[3px] border border-line px-2 py-1 font-mono text-[13px] tracking-[0.05em] whitespace-nowrap text-faint" title="Z / X shift the typing-keyboard octave">
+        <span className="rounded-[3px] border border-line px-2 py-1 font-mono text-[13px] tracking-wider whitespace-nowrap text-faint" title="Z / X shift the typing-keyboard octave">
           oct <span className={"text-accent " + (octave !== 0 ? "" : "opacity-60")}>{octave >= 0 ? "+" + octave : octave}</span>
         </span>
-        <span className="rounded-[3px] border border-line px-2 py-1 font-mono text-[13px] tracking-[0.05em] whitespace-nowrap text-faint" title="C / V lower / raise the typing-keyboard velocity">
+        <span className="rounded-[3px] border border-line px-2 py-1 font-mono text-[13px] tracking-wider whitespace-nowrap text-faint" title="C / V lower / raise the typing-keyboard velocity">
           vel <span className="text-accent">{Math.round(vel * 127)}</span>
         </span>
         <button
           onClick={() => requestMidiEnable()}
           className={
-            "rounded-[3px] border px-2 py-1 font-mono text-[13px] tracking-[0.05em] whitespace-nowrap transition-colors " +
+            "rounded-[3px] border px-2 py-1 font-mono text-[13px] tracking-wider whitespace-nowrap transition-colors " +
             (eng.hasMidiInput
               ? "border-[color-mix(in_srgb,var(--accent)_50%,transparent)] text-accent"
               : midiStatus === "idle"

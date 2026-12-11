@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [design-overhaul, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: typecheck · lint · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint -- --max-warnings 0
+      - run: npm run build
+
+  browser-checks:
+    name: browser checks (real engine in Chromium)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # the app throws without Sanity ids; .env.example holds the public ones
+      - run: cp .env.example .env.local
+      - name: Start dev server
+        run: |
+          # bind IPv4 explicitly: on the runner "localhost" resolves to ::1, while the
+          # wait loop and the checks call 127.0.0.1
+          nohup npx vite --host 127.0.0.1 --port 3000 --strictPort > vite.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:3000/ > /dev/null && exit 0
+            sleep 1
+          done
+          cat vite.log
+          exit 1
+      - run: npm run check:fx-dispose
+      - run: npm run check:record-arming
+      - run: npm run check:arrangement-persist
+      # exit 2 = inconclusive: the runner itself had audio underruns in every attempt
+      # (shared CPU). A real click fails every clean attempt and exits 1.
+      - name: check:fx-rewire-click
+        run: |
+          set +e
+          npm run check:fx-rewire-click
+          code=$?
+          if [ "$code" -eq 2 ]; then
+            echo "::warning::fx-rewire-click inconclusive (runner audio underruns) — not a failure"
+            exit 0
+          fi
+          exit "$code"
+      - name: Dev server log
+        if: failure()
+        run: cat vite.log

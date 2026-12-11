@@ -32,7 +32,7 @@ function FaqRow({ q, a }: FaqItem) {
       </button>
       {open && (
         <motion.p
-          className="pb-5 text-sm text-dim leading-relaxed"
+          className="pb-5 text-sm/relaxed text-dim"
           initial={reduceMotion ? false : { opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: reduceMotion ? 0 : 0.2 }}

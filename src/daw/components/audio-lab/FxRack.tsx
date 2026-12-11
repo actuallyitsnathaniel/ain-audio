@@ -55,7 +55,7 @@ export function FxRack({ hint }: { hint?: string }) {
             <div className="shrink-0">
               <DeviceShell name="LIMIT" on={limiter.on} onToggle={(v) => engine.setLimiter({ on: v })}>
                 <Knob value={limiter.ceiling} min={-12} max={0} defaultValue={-1.5} onChange={(v) => engine.setLimiter({ ceiling: v })} label="ceiling" disabled={!limiter.on} fmt={(v) => v.toFixed(1) + "dB"} />
-                  <span className="flex flex-col items-center justify-center gap-1 font-mono text-[13px] tracking-[0.05em] text-faint">
+                  <span className="flex flex-col items-center justify-center gap-1 font-mono text-[13px] tracking-wider text-faint">
                   <LimitLed />
                   peak
                 </span>

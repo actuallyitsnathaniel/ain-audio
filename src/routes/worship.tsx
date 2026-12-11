@@ -48,7 +48,7 @@ const Hero = ({ content }: { content: WorshipPageContent }) => {
   const imgY = useTransform(
     scrollYProgress,
     [0, 1],
-    reduceMotion ? [0, 0] : ["-6%", "6%"],
+    reduceMotion ? ["0%", "0%"] : ["-6%", "6%"],
   );
 
   return (
@@ -88,7 +88,7 @@ const Hero = ({ content }: { content: WorshipPageContent }) => {
             })}
           </motion.h1>
           <motion.p
-            className="m-0 max-w-xl text-base leading-relaxed text-dim md:text-lg"
+            className="m-0 max-w-xl text-base/relaxed text-dim md:text-lg"
             variants={fadeUp}
           >
             {hero.subhead}
@@ -116,7 +116,7 @@ const Hero = ({ content }: { content: WorshipPageContent }) => {
 
         <motion.div
           ref={bandRef}
-          className="relative aspect-[3/4] w-full max-h-[min(70vh,36rem)] overflow-hidden border border-line md:max-h-[32rem]"
+          className="relative aspect-3/4 w-full max-h-[min(70vh,36rem)] overflow-hidden border border-line md:max-h-128"
           variants={fadeUp}
         >
           <motion.img
@@ -193,7 +193,7 @@ function ImageBand({
         ) : null}
         {item.title}
       </h3>
-      <p className="m-0 text-sm leading-relaxed text-dim">{item.description}</p>
+      <p className="m-0 text-sm/relaxed text-dim">{item.description}</p>
       {item.details && item.details.length > 0 ? (
         <ul className="mt-auto m-0 flex flex-col gap-1.5 p-0 pt-2">
           {item.details.map((d) => (
@@ -387,7 +387,7 @@ const Rig = ({ content }: { content: WorshipPageContent }) => (
             <span className="font-mono text-[11px] tracking-[0.14em] text-accent">
               {item.label}
             </span>
-            <span className="text-sm leading-relaxed text-dim">
+            <span className="text-sm/relaxed text-dim">
               {item.value}
             </span>
           </motion.div>
@@ -537,7 +537,7 @@ const ContactCTA = ({
               {cta.heading}
             </motion.h2>
             <motion.p
-              className="m-0 max-w-md text-base leading-relaxed text-dim"
+              className="m-0 max-w-md text-base/relaxed text-dim"
               variants={fadeUp}
             >
               {cta.body}

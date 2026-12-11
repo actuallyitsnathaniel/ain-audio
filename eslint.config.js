@@ -38,12 +38,15 @@ export default tseslint.config(
         {
           ignore: [
             "^anchor-dot$",
+            "^client-marquee-set$",
+            "^client-marquee-track$",
             "^animate-appear$",
             "^animate-appear-slow$",
             "^cursor-blink$",
             "^fx-scroll$",
             "^icon-pause$",
             "^icon-play$",
+            "^keycap$",
             "^play-spinner$",
             "^scrollbar-hide$",
             "^small$",
@@ -51,6 +54,11 @@ export default tseslint.config(
             "^tbar-bg$",
           ],
         },
+      ],
+      // leading underscore = intentionally unused (e.g. mergeHire's ignored `_remote`)
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
       ],
       "better-tailwindcss/no-deprecated-classes": "error",
       "better-tailwindcss/enforce-canonical-classes": "error",

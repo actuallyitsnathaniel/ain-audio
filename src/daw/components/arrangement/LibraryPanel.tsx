@@ -69,7 +69,7 @@ export function LibraryPanel({
   const anchorRef = useRef<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const typeBuf = useRef({ s: "", tid: 0 as ReturnType<typeof setTimeout> | 0 });
+  const typeBuf = useRef({ s: "", tid: 0 }); // window.setTimeout id (number)
 
   const items = engine.listLibrary().filter((it) => {
     if (!q.trim()) return true;

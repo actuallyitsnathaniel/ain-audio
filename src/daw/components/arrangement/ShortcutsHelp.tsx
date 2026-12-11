@@ -112,7 +112,7 @@ export function ShortcutsHelp() {
               </div>
 
               {/* .keycap (index.css) inflates unicode key glyphs to match this mono size */}
-              <div className="grid gap-5 overflow-y-auto px-4 py-4 font-mono text-[14px] leading-[1.55] tracking-[0.03em] text-faint sm:grid-cols-2">
+              <div className="grid gap-5 overflow-y-auto p-4 font-mono text-[14px] leading-[1.55] tracking-[0.03em] text-faint sm:grid-cols-2">
                 <Sec title="file">
                   <Li label="open">
                     <span className="keycap">⌘</span>O
