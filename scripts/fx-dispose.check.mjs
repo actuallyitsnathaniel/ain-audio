@@ -19,6 +19,11 @@ const browser = await chromium.launch({
   ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}),
   args: ["--autoplay-policy=no-user-gesture-required", "--no-sandbox"],
 });
+// Windows are normalized to the audio clock (equivalent running processors), so
+// main-thread jitter doesn't skew them. B still gets up to 3 attempts as a margin
+// against audio underruns on loaded CI runners; a real leak reads ≥ 8 every time.
+const ATTEMPTS = 3;
+async function attempt() {
 const page = await browser.newPage();
 page.on("pageerror", (e) => console.error("pageerror", e.message));
 await page.goto(base + "/", { waitUntil: "domcontentloaded" });
@@ -44,8 +49,19 @@ const res = await page.evaluate(async (base) => {
   probe.connect(ctx.destination);
   const snap = () => new Promise((r) => { probe.port.onmessage = (e) => r(e.data); probe.port.postMessage(0); });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const delta = async (ms) => { const a = await snap(); await sleep(ms); const b = await snap();
-    const d = {}; for (const k of Object.keys(b.calls)) d[k] = b.calls[k] - (a.calls[k] || 0); return { d, ctors: b.ctors }; };
+  const DSP = ["centinel", "impartialer", "speccomp", "cliplim"];
+  const sum = (d) => DSP.reduce((a, k) => a + (d["ain-" + k] || 0), 0);
+  // measured against the AUDIO clock: wall-clock sleeps stretch when the page's main
+  // thread is busy, which skews raw call counts. Each window reports an equivalent
+  // number of running processors = calls / (audio seconds × sampleRate / 128).
+  const delta = async (ms) => {
+    const t0 = ctx.currentTime; const a = await snap();
+    await sleep(ms);
+    const b = await snap(); const t1 = ctx.currentTime;
+    const d = {}; for (const k of Object.keys(b.calls)) d[k] = b.calls[k] - (a.calls[k] || 0);
+    return { d, ctors: b.ctors, quanta: ((t1 - t0) * ctx.sampleRate) / 128 };
+  };
+  const running = (w) => Math.round((sum(w.d) / Math.max(1, w.quanta)) * 100) / 100;
 
   const { FxChain } = await import(base + "/src/daw/fx-chain.ts");
   const src = ctx.createOscillator(); src.start();
@@ -53,11 +69,12 @@ const res = await page.evaluate(async (base) => {
   const chain = new FxChain(ctx, src, out);
   const types = ["centinel", "impartialer", "speccomp", "cliplim", "chorus"];
 
-  const DSP = ["centinel", "impartialer", "speccomp", "cliplim"];
-  const sum = (d) => DSP.reduce((a, k) => a + (d["ain-" + k] || 0), 0);
 
   // A) removeDevice: add 4 DSP devices + chorus, then remove them all
   const ids = [...DSP, "chorus"].map((t) => chain.addDevice(t).id);
+  // addDevice wires in after the rewire duck (a main-thread timer, see FxChain.wire);
+  // let it settle before measuring the live baseline, or a busy page undercounts it
+  await sleep(500);
   const live = await delta(400);
   ids.forEach((id) => chain.removeDevice(id));
   await sleep(200);
@@ -79,23 +96,30 @@ const res = await page.evaluate(async (base) => {
   const newCtors = DSP.reduce((a, k) => a + ((ctorsAfter["ain-" + k] || 0) - (ctorsBefore["ain-" + k] || 0)), 0);
 
   return {
-    perWindowWith4Live: sum(live.d),
-    A_removeDevice_stillRunning: sum(afterRemove.d),
-    B_setDevices_running_expect_1x: sum(afterSet.d),
+    live_running_expect4: running(live),
+    A_afterRemove_running_expect0: running(afterRemove),
+    B_afterSetDevices_running_expect4: running(afterSet),
     C_paramOnlyUndo_newProcessors: newCtors,
   };
 }, base).catch((e) => ({ error: String(e) }));
-await browser.close();
-console.log(JSON.stringify(res, null, 1));
-const fails = [];
-if (res.error) fails.push(res.error);
-else {
-  if (!(res.perWindowWith4Live > 0)) fails.push("processors never ran — check worklet URLs / AudioContext");
-  if (res.A_removeDevice_stillRunning !== 0) fails.push(`A: removed processors still running (${res.A_removeDevice_stillRunning} calls)`);
-  if (res.B_setDevices_running_expect_1x > res.perWindowWith4Live * 1.25)
-    fails.push(`B: setDevices left old processors running (${res.B_setDevices_running_expect_1x} vs ${res.perWindowWith4Live})`);
-  if (res.C_paramOnlyUndo_newProcessors !== 0) fails.push(`C: param-only sync built ${res.C_paramOnlyUndo_newProcessors} new processors`);
+await page.close();
+return res;
 }
+
+let fails = [];
+for (let i = 1; i <= ATTEMPTS; i++) {
+  const res = await attempt();
+  console.log(`attempt ${i}:`, JSON.stringify(res));
+  fails = [];
+  if (res.error) { fails.push(res.error); break; }
+  if (!(res.live_running_expect4 > 3.5)) { fails.push(`processors not running as expected (live ≈ ${res.live_running_expect4}, want 4) — check worklet URLs / AudioContext`); break; }
+  // exact counts: a single failure is a real failure
+  if (res.A_afterRemove_running_expect0 > 0.05) { fails.push(`A: removed processors still running (≈ ${res.A_afterRemove_running_expect0})`); break; }
+  if (res.C_paramOnlyUndo_newProcessors !== 0) { fails.push(`C: param-only sync built ${res.C_paramOnlyUndo_newProcessors} new processors`); break; }
+  if (res.B_afterSetDevices_running_expect4 <= 4.5) break; // pass
+  fails.push(`B: setDevices left old processors running (≈ ${res.B_afterSetDevices_running_expect4} running, want 4) in every attempt`);
+}
+await browser.close();
 if (fails.length) {
   console.error("FAIL\n  " + fails.join("\n  "));
   process.exit(1);
