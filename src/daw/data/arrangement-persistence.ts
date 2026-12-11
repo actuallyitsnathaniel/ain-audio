@@ -11,8 +11,9 @@
 // · `failed` is never silent: status + error go to the UI (AutosaveBanner).
 //
 // Legacy: the boot copy still comes from localStorage (sync, so first paint is
-// unchanged). If IndexedDB holds a doc it wins; the first successful IDB save
-// removes the localStorage key (migration).
+// unchanged). If IndexedDB holds a doc it wins. The legacy key is removed only
+// after the doc that CAME FROM it has been saved to IndexedDB — never just because
+// some save succeeded (another tab running the old build may still write it).
 
 import type { Arrangement } from "./arrangement";
 
@@ -85,7 +86,9 @@ export class ArrangementPersistence {
   private timer: ReturnType<typeof setTimeout> | 0 = 0;
   private dirtyDuringHydrate = false;
   private resaveAfter = false;
-  private migrated = false;
+  // the boot copy came from legacy localStorage and still needs moving to IndexedDB.
+  // Captured synchronously at construction, i.e. at the same moment as the boot read.
+  private legacyPending = hasLegacy();
 
   constructor(
     private getDoc: () => Arrangement,
@@ -112,9 +115,11 @@ export class ArrangementPersistence {
     }
     if (stored && !this.dirtyDuringHydrate) {
       apply(stored);
-      this.migrated = true; // IDB is already the source of truth
+      // IndexedDB already holds the source of truth; the legacy boot copy is stale
+      // and is NOT deleted here (another tab on the old build may still need it)
+      this.legacyPending = false;
     }
-    if (this.dirtyDuringHydrate || (!stored && this.hasLegacy())) {
+    if (this.dirtyDuringHydrate || (!stored && this.legacyPending)) {
       // edited during hydration, or a legacy localStorage doc to migrate
       this.set("dirty", null);
       this.schedule(0);
@@ -166,8 +171,9 @@ export class ArrangementPersistence {
     this.set("saving");
     try {
       await idbPut(this.getDoc());
-      if (!this.migrated) {
-        this.migrated = true;
+      if (this.legacyPending) {
+        // the doc just committed descends from the legacy boot copy → migration done
+        this.legacyPending = false;
         try {
           localStorage.removeItem(LEGACY_LS);
         } catch {
@@ -187,12 +193,12 @@ export class ArrangementPersistence {
       this.set("failed", describe(e));
     }
   }
+}
 
-  private hasLegacy(): boolean {
-    try {
-      return localStorage.getItem(LEGACY_LS) != null;
-    } catch {
-      return false;
-    }
+function hasLegacy(): boolean {
+  try {
+    return localStorage.getItem(LEGACY_LS) != null;
+  } catch {
+    return false;
   }
 }

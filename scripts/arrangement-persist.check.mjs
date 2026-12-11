@@ -6,6 +6,7 @@
  *   2) reload: the doc comes back from IndexedDB
  *   3) big session (~8 MB, past the localStorage quota) survives a reload
  *   4) a failing write surfaces as saveStatus "failed" (never silent); retry recovers
+ *   5) a legacy key written AFTER boot (old build in another tab) is left alone
  *
  *   npm run dev   # then:
  *   node scripts/arrangement-persist.check.mjs [--base=http://127.0.0.1:3000]
@@ -37,8 +38,9 @@ const results = {};
 const fails = [];
 
 try {
-  // 1) legacy migration
-  await page.goto(base + "/", { waitUntil: "domcontentloaded" });
+  // 1) legacy migration — seed localStorage from a static file on the same origin,
+  // so no engine instance is alive (and saving) when the legacy doc appears
+  await page.goto(base + "/robots.txt", { waitUntil: "domcontentloaded" });
   await page.evaluate(() => {
     localStorage.setItem(
       "ain-arrangement",
@@ -98,6 +100,15 @@ try {
   });
   if (results.failure.failed.status !== "failed") fails.push("4: failing write did not surface as failed");
   if (results.failure.afterRetry !== "clean") fails.push("4: retry did not recover");
+
+  // 5) legacy key appearing after boot must survive later saves
+  results.lateLegacy = await page.evaluate(async () => {
+    localStorage.setItem("ain-arrangement", JSON.stringify({ bpm: 61, beatsPerBar: 4, tracks: [] }));
+    window.__engine.addTrack("midi", "after-late-legacy");
+    await new Promise((r) => setTimeout(r, 1200));
+    return { status: window.__engine.saveStatus, legacyKept: localStorage.getItem("ain-arrangement") != null };
+  });
+  if (!results.lateLegacy.legacyKept) fails.push("5: a save deleted a legacy key it didn't migrate");
 } catch (e) {
   fails.push(String(e));
 }
