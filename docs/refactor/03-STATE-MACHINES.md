@@ -39,7 +39,10 @@ Index:
 14. [Synth voice](#14-synth-voice)
 15. [FX chain rewire](#15-fx-chain-rewire)
 16. [Persistence / save](#16-persistence--save)
-17. [UI machines — to trace in Phase 0](#17-ui-machines--to-trace-in-phase-0)
+17. [Timeline pointer gestures](#17-timeline-pointer-gestures)
+18. [Piano roll pointer gestures + lane mode](#18-piano-roll-pointer-gestures--lane-mode)
+19. [FX rack device reorder drag](#19-fx-rack-device-reorder-drag)
+20. [Smaller UI machines](#20-smaller-ui-machines) (pane focus · floating window · context menu · audio-limits gate · drum editors)
 
 ---
 
@@ -448,7 +451,7 @@ released, and worklet processors run forever):
 stateDiagram-v2
   [*] --> live: build(ctx)
   live --> detaching: REMOVE / SET_DEVICES (dropped)
-  detaching --> disposed: after duck: out.disconnect(); in.disconnect(); port.postMessage({type:"dispose"}) → process() returns false
+  detaching --> disposed: after duck / disconnect in + out, post "dispose" → process() returns false
   disposed --> [*]
 ```
 
@@ -491,16 +494,133 @@ stateDiagram-v2
 **Invariants:** no write before hydration resolves · a failed save is never silent · the UI can always tell clean / dirty / failed ·
 `.ain` save-in-place uses the same machine with a file-handle writer.
 
-## 17. UI machines — to trace in Phase 0
+## 17. Timeline pointer gestures
 
-Not traced yet. Each gets a section here before Phase 3 touches its component:
+**As-is** — already an explicit machine: `type Drag` (discriminated union on `mode`) in
+`components/arrangement/Timeline.tsx:47-65`, held in `drag: useRef<Drag>(null)`. Traced at commit
+`9d5a259`. This is the pattern the engine machines are moving toward; keep it.
 
-| Component | Likely machine | File |
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> pan: middle button · or ⌘/Ctrl+⌥ + left
+  idle --> braceEdge: ruler · on a brace grip
+  idle --> braceMove: ruler · on the brace body (no ⇧/⌘)
+  idle --> braceDraw: ruler · ⇧
+  idle --> seek: ruler · otherwise
+  idle --> slip: clip body · ⇧+⌥
+  idle --> resize: clip right edge
+  idle --> move: clip body (⌥ = duplicate on first move)
+  idle --> marquee: empty lane · left button
+  pan --> idle: up / cancel
+  seek --> idle: up / cancel
+  braceDraw --> idle: up / cancel
+  braceEdge --> idle: up / cancel
+  braceMove --> idle: up / cancel
+  slip --> idle: up / cancel
+  resize --> idle: up / cancel
+  move --> idle: up / cancel
+  marquee --> idle: up / cancel
+```
+
+| Mode | Entered when (pointer-down) | On move | On up | Undo |
+| --- | --- | --- | --- | --- |
+| `pan` | middle button, or ⌘/Ctrl+⌥+left | scrolls view | — | — |
+| `brace-edge` | ruler, within `BRACE_GRIP` px of start/end | `setArrangementLoop` | — | not undoable (loop edits aren't in undo) |
+| `brace-move` | ruler, on brace body, no ⇧/⌘ | slides brace once `moved` | if never moved → `selectLoopContents()` | not undoable |
+| `brace-draw` | ruler + ⇧ | draws anchor→pointer, focuses brace | — | not undoable |
+| `seek` | ruler, otherwise (⌘ = unquantized) | `seekArrangement` (respects launch quantize) | — | — |
+| `slip` | clip body + ⇧⌥ (not an edge) | `setClipSlip` | — | `pushUndoCoalesced("slip:<clip>")` inside the engine |
+| `resize` | clip right edge (⌥ = stretch for audio) | resize/stretch | — | `pushUndo()` once on first move |
+| `move` | clip body; `multi` when part of a selection; `dup` if ⌥ | duplicates on first move if `dup`; moves clip or whole selection, across tracks | — | `pushUndo()` once on first move |
+| `marquee` | empty lane, left button | time selection + clip marquee | if never moved → set insert marker + clear selection | — |
+
+**Invariants:** at most one gesture (`drag` is a single slot) · right-click never starts a gesture
+(context menu owns it) · move/resize snapshot undo exactly once per gesture.
+**Note:** `onPointerCancel={onPointerUp}` — a cancelled gesture keeps what it already applied (edits
+are live during the drag) rather than reverting. Revisit if that ever bites (e.g. touch cancel).
+
+## 18. Piano roll pointer gestures + lane mode
+
+**As-is** — explicit union `type Drag` in `components/piano-roll/PianoRoll.tsx:62-73`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> pan: Space held · or middle button
+  idle --> play: key gutter · left (⇧ = select pitch row instead)
+  idle --> vel: velocity lane open
+  idle --> auto: vibrato lane · on/at a breakpoint (adds one if empty)
+  idle --> autoDraw: vibrato lane · ⌘/Ctrl
+  idle --> resize: note right edge (selected) · or draw-mode click (creates the note first)
+  idle --> move: note body (⌥ = duplicate)
+  idle --> marquee: empty grid · left (⇧ = add to selection)
+  autoDraw --> autoDraw: sweep paints breakpoints
+  auto --> auto: re-locate index after sort
+  pan --> idle: up
+  play --> idle: up / auditioned note stops
+  vel --> idle: up
+  auto --> idle: up
+  autoDraw --> idle: up
+  resize --> idle: up / commit
+  move --> idle: up / commit
+  marquee --> idle: up
+```
+
+| Mode | Commit path | Notes |
 | --- | --- | --- |
-| Timeline | pointer gesture modes: select / move / multi-move / resize / ⌥stretch / ⇧⌥slip / brace drag / ruler scrub / ⌘⌥ pan | `components/arrangement/Timeline.tsx` |
-| Piano roll | note draw / move / resize / velocity / marquee | `components/piano-roll/PianoRoll.tsx` |
-| Drum lane editor | step paint / erase / lane drag | `components/arrangement/DrumLaneEditor.tsx` |
-| Pane focus | timeline vs editor focus (drives pane-aware undo + ⌘1/⌘2) | `components/arrangement/ArrangementPage.tsx` |
-| Floating windows | open / dragging / docked | `components/audio-lab/FloatingWindow.tsx` |
-| Context menu | closed / open(at, items) | `components/ContextMenu.tsx`, `context-menu-bus.ts` |
-| Audio accept / nudges | first-run audio limits acceptance, nudge queue | `AudioAcceptSheet.tsx`, `AudioSessionNudges.tsx` |
+| `move` / `resize` | `commit()` → `onCommit(clip)` → `engine.setClipContent()` → `pushUndoCoalesced("content:<clip>")` | a press that never moved (`!moved`) is a click: selection only |
+| `vel` | `commit()` | sweeping paints a velocity ramp |
+| `auto` / `autoDraw` | `commit()` | right-click or ⌥ on a breakpoint deletes it |
+| `play` | — | audition while held (gutter keyboard) |
+| `pan` / `marquee` | — | — |
+
+**Lane mode** (separate small machine): `lane: { mode: "vel" | "vib"; open: boolean }`, switched by
+the VEL / VIB / collapse tab buttons. The vibrato knobs render from `vibUi` state, synced in
+`loadClip` and `setVibField` (see the lint fix in #36).
+
+**Finding:** the union declares `{ mode: "create"; id }` but nothing ever assigns it — draw-mode
+creation goes straight to `resize` with `moved: true`. Dead variant; delete when this file is next
+touched.
+
+## 19. FX rack device reorder drag
+
+**As-is** — `DragState` + `dragRef` / `dragUi` in `components/FxChainRack.tsx:2090-2300`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> dragging: pointerdown on a device's drag handle (left button) / snapshot FLIP positions
+  dragging --> dragging: pointermove / ghost follows, drop slot recomputed, FLIP siblings on slot change, edge auto-scroll
+  dragging --> idle: pointerup / moveDevice(id, drop) only if drop ≠ from
+  dragging --> idle: pointercancel / Escape / abort (no move)
+```
+
+**Invariants:** a new pointerdown tears down any orphaned session first (lost `pointerup`) · `from`
+and `drop` share one coordinate system (index among the other devices), so `drop === from` is the
+no-op slot · body `user-select` is restored on every exit. The actual graph change goes through
+`FxChain.moveDevice` → the rewire machine in §15.
+
+## 20. Smaller UI machines
+
+**Pane focus** — `ArrangementPage.tsx:375-380`: `"timeline" | "editor"`, mirrored in `paneRef` for
+key handlers. `onPointerDownCapture` on each pane sets it; opening an editor (double-click, fx chip)
+focuses `"editor"`. It drives ⌘Z scope: in the editor pane, undo prefers that clip's
+`content:` / slip / swing steps (§13).
+
+**Floating window** — `audio-lab/FloatingWindow.tsx`: `idle → move | resize → idle` on the title bar
+/ corner grip; rect persisted per window `id`. (Plain handlers since #36.)
+
+**Context menu** — `components/ContextMenu.tsx` + `context-menu-bus.ts`, one host in `DawShell`:
+`closed ⇄ open(request, activeIndex)`. Opens via `openContextMenu`; re-opening with the same
+`anchor` toggles closed; closes on outside pointerdown, Escape, scroll or resize; arrows / typeahead
+/ Enter move `activeIndex`. ⇧+right-click bypasses it (native menu).
+
+**Audio-limits gate** — `ArrangementPage.tsx:309-345`: arming an **audio** track before
+`engine.hasAudioAccepted()` stores the arm as a continuation (`acceptContinue`) and opens
+`AudioAcceptSheet`; "done" saves acceptance (`acceptAudioLimits`) and runs the continuation. The
+same sheet opens from the file menu in "reread" mode, which doesn't touch acceptance.
+
+**Drum editors** — `DrumClipGrid.tsx` has no gesture state: click toggles a step, ⇧-click its accent,
+each a commit. `DrumLaneEditor.tsx` has one small machine: the sample-trim handles,
+`drag: null | "a" | "b"` (nearest handle on pointerdown → `onTrim` on move → null on up).
