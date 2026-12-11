@@ -455,8 +455,13 @@ reaches `disposed` (no orphans still connected downstream) · a disposed worklet
 
 ## 16. Persistence / save
 
-**As-is** — the arrangement is one JSON blob in `localStorage` (`data/arrangement.ts:193-199`),
-written on every `saveArr()`; quota errors are swallowed (R4). Audio lives in IndexedDB
+**Implemented (R4 fix)** — `data/arrangement-persistence.ts` (`ArrangementPersistence`), owned by
+the engine as `_persist`; `saveArr()` → `markDirty()` (400 ms debounce) → IndexedDB `ain-studio/docs`.
+Boot copy still loads synchronously from legacy `localStorage`; `hydrate()` (kicked off in the
+engine constructor) swaps in the IndexedDB doc unless an edit already happened, and the first
+successful save deletes the legacy key. Writes are held while `hydrating`. `pagehide` /
+`visibilitychange:hidden` flush. UI: `AutosaveBanner` (retry · save .ain). *Previously:* one
+JSON blob in `localStorage`, quota errors swallowed. Audio lives in IndexedDB
 (`data/audio-store.ts`). `.ain` files can be bound to a `FileSystemFileHandle` for save-in-place
 (`_projectFile`).
 
@@ -464,7 +469,9 @@ written on every `saveArr()`; quota errors are swallowed (R4). Audio lives in In
 
 ```mermaid
 stateDiagram-v2
-  [*] --> clean
+  [*] --> hydrating
+  hydrating --> clean: IDB read done [no edits, nothing to migrate]
+  hydrating --> dirty: edited meanwhile / legacy LS doc to migrate
   clean --> dirty: EDIT
   dirty --> saving: debounce elapsed / write IndexedDB
   saving --> clean: ok
@@ -477,7 +484,7 @@ stateDiagram-v2
   end note
 ```
 
-**Invariants:** a failed save is never silent · the UI can always tell clean / dirty / failed ·
+**Invariants:** no write before hydration resolves · a failed save is never silent · the UI can always tell clean / dirty / failed ·
 `.ain` save-in-place uses the same machine with a file-handle writer.
 
 ## 17. UI machines — to trace in Phase 0

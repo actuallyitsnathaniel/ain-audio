@@ -26,7 +26,6 @@ import {
   loadArrangement,
   newClipId,
   newTrackId,
-  saveArrangement,
   slippedLocals,
   swingDelay,
   warpModeOf,
@@ -36,6 +35,10 @@ import {
   type TrackKind,
   type WarpMode,
 } from "./data/arrangement";
+import {
+  ArrangementPersistence,
+  type SaveStatus,
+} from "./data/arrangement-persistence";
 import { splitContent } from "./data/clip-split";
 import {
   putAudio,
@@ -214,7 +217,7 @@ function mapInputBlock(
 
 const STEP_BEATS = 0.25; // one drum step = a 1/16 note
 
-type EngineEvent =
+export type EngineEvent =
   | "state"
   | "wet"
   | "fx"
@@ -227,7 +230,8 @@ type EngineEvent =
   | "midi"
   | "patch"
   | "arrange"
-  | "select";
+  | "select"
+  | "save";
 
 export type LibraryEntry = {
   bufId: string;
@@ -573,7 +577,21 @@ class AudioEngine {
   private _fxClipboard: { type: FxDeviceType; params: unknown } | null = null;
   private static UNDO_MAX = 60;
   private _metroThrough = -1; // last beat we've scheduled a click for (arrangement clock)
-  arrangement: Arrangement = loadArrangement();
+  arrangement: Arrangement = loadArrangement(); // sync boot copy; IndexedDB hydrates over it
+  // autosave FSM (data/arrangement-persistence.ts, audit R4). Emits "save".
+  private _persist = new ArrangementPersistence(
+    () => this.arrangement,
+    () => this.emit("save"),
+  );
+  get saveStatus(): SaveStatus {
+    return this._persist.status;
+  }
+  get saveError(): string | null {
+    return this._persist.error;
+  }
+  retrySave() {
+    this._persist.retry();
+  }
   private _arrStrips: Record<
     string,
     {
@@ -681,6 +699,41 @@ class AudioEngine {
         if (pr && pr.name in this.patches) t.presetId = pr.name;
       }
     }
+    void this._persist.hydrate((doc) => this.applyStoredArrangement(doc));
+    if (typeof window !== "undefined") {
+      // tab hiding / closing: write any debounced edit now (best effort)
+      window.addEventListener("pagehide", () => this._persist.flush());
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") this._persist.flush();
+      });
+    }
+  }
+
+  // Hydration found a stored doc (IndexedDB) and nothing was edited since boot:
+  // swap it in for the localStorage boot copy, the same way a .ain import does.
+  private applyStoredArrangement(doc: Arrangement) {
+    for (const t of doc.tracks) {
+      if (t.devices)
+        t.devices = migrateFxDeviceStates(t.devices) as typeof t.devices;
+      if (t.presetId && !(t.presetId in this.patches)) {
+        const pr = this.samplePresets.find((p) => p.id === t.presetId);
+        if (pr && pr.name in this.patches) t.presetId = pr.name;
+      }
+    }
+    if (this.sequencePlaying) this.stopSequence();
+    for (const id of Object.keys(this._arrStrips)) this.dropStrip(id);
+    this.arrangement = doc;
+    this.bpm = doc.bpm;
+    this._undo = [];
+    this._redo = [];
+    if (this.ctx)
+      for (const t of doc.tracks)
+        for (const cl of t.clips)
+          if (cl.content.kind === "audio" && warpModeOf(cl.content) === "complex")
+            this.ensureStretchNode(cl);
+    this.emit("arrange");
+    this.emit("select");
+    this.emit("transport");
   }
 
   // ── Section index ───────────────────────────────────────────────────────
@@ -1047,6 +1100,7 @@ class AudioEngine {
       return;
     }
     this.setTrackMeta(track);
+    this.error = null; // a retry of the same track keeps its meta (early return) — clear here (R3)
     this.loading = true;
     this.emit("state");
     try {
@@ -3809,7 +3863,7 @@ class AudioEngine {
   }
   // ── arrangement (linear timeline): tracks + placed clips ──────────────────
   private saveArr() {
-    saveArrangement(this.arrangement);
+    this._persist.markDirty(); // debounced IndexedDB write (audit R4)
     this.emit("arrange");
   }
   // lazily build a track's FX→ADC→vol→pan→sum strip; returns the unity input junction.
@@ -5309,7 +5363,7 @@ class AudioEngine {
     this._projectFile = null;
     await clearProjectFileRef();
     this.arrangement = emptyArrangement();
-    saveArrangement(this.arrangement);
+    this.saveArr();
     this.bpm = this.arrangement.bpm;
     this.emit("arrange");
     this.emit("select");
@@ -5693,7 +5747,7 @@ class AudioEngine {
         t.devices = migrateFxDeviceStates(t.devices) as typeof t.devices;
     }
     this.arrangement = arr;
-    saveArrangement(this.arrangement);
+    this.saveArr();
     this.bpm = this.arrangement.bpm;
 
     if (pack.masterFx) {
@@ -7111,7 +7165,7 @@ class AudioEngine {
       this._selTrackId = null;
     this.timeSel = null; // a time range rarely survives a restore meaningfully
     this.undoStamp++;
-    saveArrangement(this.arrangement);
+    this.saveArr();
     this.emit("arrange");
     this.emit("fx");
     this.emit("select");
