@@ -417,8 +417,13 @@ note-off for a `oneShot` is ignored · hard stops still use the declick ramp.
 
 ## 15. FX chain rewire
 
-**As-is** — `FxChain.wire()` (`fx-chain.ts:41-57`): duck ramp scheduled, then **synchronous**
-disconnect/reconnect, then un-duck scheduled. Bug R2: the disconnect doesn't wait for the duck.
+**Implemented (R2 fix)** — `FxChain.wire()` schedules a 12 ms raised-cosine fade-out on the
+ducker, then `scheduleRewire()` waits until `ctx.currentTime` has passed the fade's end (re-arming
+the timer if the main-thread timer beat the audio clock), runs `connectAll()` from the current
+`live` order, retires removed devices (`_retiring`), and fades in over 20 ms. Edits during a
+pending rewire only mutate `live` / `_retiring` and join that rewire. `instant` (load, dispose)
+or a non-running context rewires synchronously. Previously the disconnect ran in the same call
+that scheduled the duck.
 
 **Target**
 

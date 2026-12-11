@@ -15,6 +15,16 @@ export interface FxDeviceState {
   params: unknown;
 }
 
+// half-cosine from a → b with zero slope at both ends (for setValueCurveAtTime)
+function cosineCurve(a: number, b: number, n = 64): Float32Array {
+  const c = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const w = 0.5 - 0.5 * Math.cos((Math.PI * i) / (n - 1));
+    c[i] = a + (b - a) * w;
+  }
+  return c;
+}
+
 let _fxid = 0;
 export const newFxId = () => "fx" + (_fxid++).toString(36) + Date.now().toString(36);
 
@@ -26,6 +36,19 @@ interface LiveDevice {
 export class FxChain {
   private live: LiveDevice[] = [];
   private ducker: GainNode; // a gain right before `output` we ramp for click-safe rewires
+  // Rewire FSM (docs/refactor/03-STATE-MACHINES.md §15): stable → ducking → rewire →
+  // restoring. While a deferred rewire is pending, further edits coalesce into it.
+  private _rewireTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  private _duckEnd = 0; // ctx time at which the duck reaches 0
+  private _retiring: LiveDevice[] = []; // removed devices, retired after the rewire
+  // Fade lengths (s). Raised-cosine curves, not setTargetAtTime: an exponential never
+  // reaches 0 (at one time constant it's still ~37% — the old duck was audible at
+  // disconnect), and a linear ramp's corners leave a small kink. The cosine starts and
+  // ends with zero slope.
+  static readonly DUCK = 0.012;
+  static readonly UNDUCK = 0.02;
+  private static readonly FADE_OUT = cosineCurve(1, 0);
+  private static readonly FADE_IN = cosineCurve(0, 1);
   constructor(
     private ctx: AudioContext,
     private input: AudioNode,
@@ -36,12 +59,60 @@ export class FxChain {
     this.wire(true); // input → ducker → output (empty chain = passthrough)
   }
 
-  // rebuild internal connections in device order. Click-safe: duck → disconnect all →
-  // reconnect input → dev0.in, devN.out → ducker → output → unduck.
+  // Rebuild internal connections in device order. Click-safe (audit R2): ramp the
+  // ducker to exactly 0, and only disconnect/reconnect once the AUDIO clock has
+  // passed the end of that ramp; then ramp back up. `instant` (load / dispose /
+  // a context that isn't running) rewires synchronously with no ramps.
   private wire(instant = false) {
+    if (instant || this.ctx.state !== "running") {
+      this.cancelPendingRewire();
+      this.ducker.gain.cancelScheduledValues(0);
+      this.ducker.gain.value = 0;
+      this.connectAll();
+      this.flushRetiring();
+      this.ducker.gain.value = 1;
+      return;
+    }
+    if (this._rewireTimer) return; // ducking already — this edit joins that rewire
+    const g = this.ducker.gain;
     const t = this.ctx.currentTime;
-    if (instant) this.ducker.gain.value = 0;
-    else this.ducker.gain.setTargetAtTime(0, t, 0.008);
+    const from = g.value; // may be mid-fade-in if edits come in quick succession
+    g.cancelScheduledValues(t);
+    g.setValueCurveAtTime(
+      from === 1 ? FxChain.FADE_OUT : FxChain.FADE_OUT.map((v) => v * from),
+      t,
+      FxChain.DUCK,
+    );
+    this._duckEnd = t + FxChain.DUCK;
+    this.scheduleRewire();
+  }
+
+  // wait (main-thread timer) until the audio clock has passed the duck's end.
+  // Re-checks ctx time rather than trusting the timer, since the two clocks drift.
+  private scheduleRewire() {
+    const remainingMs = Math.max(0, (this._duckEnd - this.ctx.currentTime) * 1000);
+    this._rewireTimer = setTimeout(() => {
+      this._rewireTimer = 0;
+      if (this.ctx.state === "running" && this.ctx.currentTime < this._duckEnd) {
+        this.scheduleRewire(); // timer beat the audio clock — wait a little longer
+        return;
+      }
+      this.connectAll();
+      this.flushRetiring();
+      const g = this.ducker.gain;
+      const t = this.ctx.currentTime;
+      g.cancelScheduledValues(t);
+      g.setValueCurveAtTime(FxChain.FADE_IN, t, FxChain.UNDUCK);
+    }, remainingMs + 4);
+  }
+
+  private cancelPendingRewire() {
+    if (this._rewireTimer) clearTimeout(this._rewireTimer);
+    this._rewireTimer = 0;
+  }
+
+  // input → dev0 → … → devN → ducker, from the CURRENT `live` order
+  private connectAll() {
     try { this.input.disconnect(); } catch { /* nothing wired */ }
     for (const d of this.live) {
       try { d.nodes.out.disconnect(); } catch { /* not wired */ }
@@ -52,13 +123,17 @@ export class FxChain {
       prev = d.nodes.out;
     }
     prev.connect(this.ducker);
-    if (instant) this.ducker.gain.value = 1;
-    else this.ducker.gain.setTargetAtTime(1, t + 0.02, 0.008);
   }
 
-  // Take a device out of the graph for good. `wire()` only disconnects devices that
-  // are still in `live`, so anything spliced out must come through here — otherwise
-  // its out stays wired downstream and worklet processors keep running (audit R6).
+  private flushRetiring() {
+    const r = this._retiring;
+    this._retiring = [];
+    for (const d of r) this.retire(d);
+  }
+
+  // Take a device out of the graph for good. `connectAll()` only disconnects devices
+  // still in `live`, so anything spliced out must come through here — otherwise its
+  // out stays wired downstream and worklet processors keep running (audit R6).
   private retire(d: LiveDevice) {
     try { d.nodes.in.disconnect(); } catch { /* not wired */ }
     try { d.nodes.out.disconnect(); } catch { /* not wired */ }
@@ -67,10 +142,9 @@ export class FxChain {
 
   // set the whole chain from serialized state (rebuilds live devices; used on load)
   setDevices(states: FxDeviceState[]) {
-    const old = this.live;
+    this._retiring.push(...this.live); // retired by the instant rewire below
     this.live = states.map((s) => ({ state: s, nodes: FX_DEVICES[s.type].build(this.ctx) }));
     this.wire(true);
-    for (const d of old) this.retire(d);
     this.applyAll(120);
   }
 
@@ -130,8 +204,9 @@ export class FxChain {
     const i = this.live.findIndex((d) => d.state.id === id);
     if (i < 0) return;
     const [d] = this.live.splice(i, 1);
+    // stays connected (under the duck) until the deferred rewire, then retires
+    this._retiring.push(d);
     this.wire();
-    this.retire(d);
   }
 
   // move a device to a new index (drag reorder)
@@ -204,7 +279,9 @@ export class FxChain {
 
   // tear down (track removed): disconnect everything from the graph
   dispose() {
+    this.cancelPendingRewire();
     try { this.input.disconnect(); } catch { /* fine */ }
+    this.flushRetiring();
     for (const d of this.live) this.retire(d);
     try { this.ducker.disconnect(); } catch { /* fine */ }
     this.live = [];
