@@ -168,7 +168,7 @@ export function arrangementBeats(a: Arrangement): number {
   return end;
 }
 
-// ── persistence (one working song, auto-saved) ──
+// ── persistence (one working song, auto-saved — see arrangement-persistence.ts) ──
 const LS = "ain-arrangement";
 export function emptyArrangement(): Arrangement {
   return { bpm: 120, beatsPerBar: 4, tracks: [] };
@@ -190,10 +190,6 @@ export function loadArrangement(): Arrangement {
   }
   return emptyArrangement();
 }
-export function saveArrangement(a: Arrangement) {
-  try {
-    localStorage.setItem(LS, JSON.stringify(a));
-  } catch {
-    /* storage full/unavailable — session-only is acceptable */
-  }
-}
+// Saving moved to IndexedDB (data/arrangement-persistence.ts, audit R4): the old
+// localStorage write swallowed quota errors and silently stopped saving big sessions.
+// `loadArrangement` stays as the sync boot copy + legacy migration source.
