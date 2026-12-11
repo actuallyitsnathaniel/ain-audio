@@ -498,9 +498,9 @@ shift path on the same analyze/synthesize spine.
 ## 11. Pinned: spectral-time / smear (ex-Centinel YIN+PV)
 
 **Status:** architecture pinned, not shipped as a rack device yet.
-**Code seed:** [`worklets/spectral-smear-processor.js`](worklets/spectral-smear-processor.js)
-(archived former Centinel — **not** registered; do not confuse with live
-[`worklets/centinel-processor.js`](worklets/centinel-processor.js)).
+**Code seed:** [`docs/archive/spectral-smear-processor.js`](../../docs/archive/spectral-smear-processor.js)
+(archived former Centinel — **not** registered, kept out of `worklets/` so nothing treats it as
+live; do not confuse with [`worklets/centinel-processor.js`](worklets/centinel-processor.js)).
 
 Live **centinel** is US5973252A: recursive E/H detect/track → cycle splice
 (rate + ±1 `Cycle_period`) + Decay. LPC formant preserve is a post after splice.

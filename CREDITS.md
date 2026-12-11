@@ -47,7 +47,7 @@ Implemented from scratch, following these published techniques:
 - **[YIN](http://auditory.org/postings/2002/26.html)** — Alain de Cheveigné & Hideki Kawahara.
   Fundamental-frequency estimator used by the centinel worklet
   (`src/daw/worklets/centinel-processor.js`) and the pinned spectral-smear archive
-  (`src/daw/worklets/spectral-smear-processor.js`).
+  (`docs/archive/spectral-smear-processor.js`).
 - **[Autotalent](http://tombaran.info/autotalent.html)** — Thomas A. Baran.
   Pitch-synchronous Fairbanks overlap-add hard-tune technique (circular buffer,
   phase-in/phase-out, Hann fragment, cubic interp). Centinel reimplements the
