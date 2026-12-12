@@ -1,7 +1,7 @@
 //! Precision specs (ADR-0003): speccomp measured against the math, not against the old JS.
 //! Each test prints what it measured (`cargo test -p ain-speccomp --test precision -- --nocapture`).
 
-use ain_speccomp::{Curve, Params, Quality, Speccomp};
+use ain_speccomp::{Curve, Params, Quality, Speccomp, tilt_position};
 
 const SR: f64 = 44100.0;
 const BLOCK: usize = 128;
@@ -46,17 +46,21 @@ fn rms(x: &[f32]) -> f64 {
     (x.iter().map(|&v| v as f64 * v as f64).sum::<f64>() / x.len() as f64).sqrt()
 }
 
-/// RMS of the component of `x` at `hz` (single-bin DFT over a whole number of cycles).
+/// RMS of the component of `x` at `hz`: single-bin DFT under a 4-term Blackman-Harris window
+/// (sidelobes −92 dB), so a much louder tone elsewhere can't leak into the reading.
 fn tone_rms(x: &[f32], hz: f64) -> f64 {
-    let cycles = (x.len() as f64 * hz / SR).floor();
-    let n = (cycles * SR / hz).round() as usize;
-    let (mut re, mut im) = (0.0, 0.0);
-    for (i, &v) in x[..n].iter().enumerate() {
+    let n = x.len();
+    let (a0, a1, a2, a3) = (0.35875, 0.48829, 0.14128, 0.01168);
+    let (mut re, mut im, mut wsum) = (0.0, 0.0, 0.0);
+    for (i, &v) in x.iter().enumerate() {
+        let p = 2.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64;
+        let w = a0 - a1 * p.cos() + a2 * (2.0 * p).cos() - a3 * (3.0 * p).cos();
         let a = 2.0 * std::f64::consts::PI * hz * i as f64 / SR;
-        re += v as f64 * a.cos();
-        im += v as f64 * a.sin();
+        re += w * v as f64 * a.cos();
+        im += w * v as f64 * a.sin();
+        wsum += w;
     }
-    (re * re + im * im).sqrt() * 2.0 / n as f64 / 2f64.sqrt()
+    (re * re + im * im).sqrt() * 2.0 / wsum / 2f64.sqrt()
 }
 
 /// The device's static curve (soft knee), as specified.
@@ -159,13 +163,9 @@ fn static_curve_matches_spec_within_0_25_db() {
     assert!(worst < 0.25, "worst static-curve error {worst:.3} dB");
 }
 
-/// KNOWN FLAW (the JS has it too): bands are hard partitions of the spectrum, so a tone on a
-/// band boundary splits its energy between two bands, each reads ~3 dB low, and the tone is
-/// under-compressed by up to ~2.25 dB at 4:1 (measured: 1 kHz at −12 dBFS gets −6.75 dB vs
-/// −9.00). Fixed by overlapping detection bands + per-bin gain interpolation — an audible change,
-/// so its own PR (ADR-0003 §5). Remove `#[ignore]` there; this is the spec it must meet.
+/// Audit A9 (fixed by smooth bands): a tone on a band edge used to split between two bands and
+/// miss the curve by up to 3.1 dB. Now ≈ 0.1 dB.
 #[test]
-#[ignore = "band-boundary flaw; spec for the smooth-bands change"]
 fn static_curve_holds_on_band_boundaries() {
     let p = Params {
         threshold: -24.0,
@@ -187,11 +187,89 @@ fn static_curve_holds_on_band_boundaries() {
             }
         }
     }
-    println!("worst boundary error {worst:.3} dB");
+    println!("worst boundary error {worst:.3} dB (was 3.099 with hard bands)");
     assert!(
-        worst < 0.5,
+        worst < 0.25,
         "worst static-curve error on band boundaries {worst:.3} dB"
     );
+}
+
+/// Settled band layout for `p.focus`.
+fn settled(p: &Params) -> Speccomp {
+    let mut dev = Speccomp::new(SR, Quality::Low);
+    let z = vec![0.0f32; BLOCK];
+    dev.process(&z, &z, &mut vec![0.0f32; BLOCK], None, p);
+    dev
+}
+
+#[test]
+fn static_curve_holds_everywhere_between_band_centres() {
+    // Sweep positions between adjacent centres (log-frequency), across low/mid/high bands, at a
+    // hard ratio where any detection shortfall shows up the most.
+    let p = Params {
+        threshold: -30.0,
+        ratio: 20.0,
+        knee: 0.0,
+        attack: 0.005,
+        release: 0.05,
+        ..Params::default()
+    };
+    let dev = settled(&p);
+    let mut worst = (0.0f64, 0.0, 0.0);
+    for b in [3usize, 8, 12, 16, 20] {
+        let (c0, c1) = (
+            dev.band_center_hz(b).log2(),
+            dev.band_center_hz(b + 1).log2(),
+        );
+        for i in 0..=10 {
+            let s = i as f64 / 10.0;
+            let hz = 2f64.powf(c0 + s * (c1 - c0));
+            let amp = 10f64.powf(-12.0 / 20.0) * 2f64.sqrt();
+            let x = sine(SR as usize * 2, hz, amp);
+            let mut d = Speccomp::new(SR, Quality::Low);
+            let y = run(&mut d, &x, &p);
+            let got = db(tone_rms(&y[SR as usize..], hz)) - db(tone_rms(&x[SR as usize..], hz));
+            let want = static_gain_db(-12.0, -30.0, 20.0, 0.0);
+            if (got - want).abs() > worst.0.abs() {
+                worst = (got - want, hz, s);
+            }
+        }
+    }
+    println!(
+        "worst static-curve error {:.3} dB at {:.1} Hz (s = {:.1})",
+        worst.0, worst.1, worst.2
+    );
+    assert!(worst.0.abs() < 0.25, "worst error {:.3} dB", worst.0);
+}
+
+#[test]
+fn a_loud_tone_does_not_compress_the_next_band_centre() {
+    // Loud tone on band b−1's centre, quiet tone (under threshold) on band b's centre: the quiet
+    // tone must keep its level — the detection windows reach a neighbour's centre at zero weight.
+    let p = Params {
+        threshold: -30.0,
+        ratio: 8.0,
+        knee: 0.0,
+        attack: 0.005,
+        release: 0.05,
+        ..Params::default()
+    };
+    let dev = settled(&p);
+    let mut worst = 0.0f64;
+    for b in [6usize, 12, 18] {
+        let (loud_hz, quiet_hz) = (dev.band_center_hz(b - 1), dev.band_center_hz(b));
+        let n = SR as usize * 2;
+        let x = add(&sine(n, loud_hz, 0.7), &sine(n, quiet_hz, 0.01)); // −6 / −43 dBFS RMS
+        let mut d = Speccomp::new(SR, Quality::Low);
+        let y = run(&mut d, &x, &p);
+        let moved =
+            db(tone_rms(&y[SR as usize..], quiet_hz)) - db(tone_rms(&x[SR as usize..], quiet_hz));
+        println!(
+            "band {b}: quiet {quiet_hz:.0} Hz moved {moved:.3} dB next to loud {loud_hz:.0} Hz"
+        );
+        worst = worst.max(moved.abs());
+    }
+    assert!(worst < 0.1, "neighbour coupling {worst:.3} dB");
 }
 
 #[test]
@@ -284,4 +362,38 @@ fn compressed_output_level_is_stable_and_clean() {
         hi - lo
     );
     assert!(hi - lo < 1.0, "ripple {:.2} dB", hi - lo);
+}
+
+#[test]
+fn tilt_applies_the_threshold_the_editor_draws() {
+    // The editor draws threshold(f) = global + 12·tilt·pos(f), pos log-spaced −1 (20 Hz) … +1
+    // (20 kHz). The compressor must apply exactly that at each band centre.
+    for (tilt, near) in [(1.0f32, 200.0), (1.0, 6000.0), (-0.6, 3000.0)] {
+        let p = Params {
+            threshold: -24.0,
+            ratio: 4.0,
+            knee: 0.0,
+            tilt,
+            attack: 0.005,
+            release: 0.05,
+            ..Params::default()
+        };
+        let hz = band_centre_near(near, &p);
+        let thr = -24.0 + 12.0 * tilt as f64 * tilt_position(hz);
+        let level = thr + 9.0; // 9 dB over the tilted threshold
+        let amp = 10f64.powf(level / 20.0) * 2f64.sqrt();
+        let x = sine(SR as usize * 2, hz, amp);
+        let mut dev = Speccomp::new(SR, Quality::Low);
+        let y = run(&mut dev, &x, &p);
+        let got = db(tone_rms(&y[SR as usize..], hz)) - db(tone_rms(&x[SR as usize..], hz));
+        let want = static_gain_db(level, thr, 4.0, 0.0);
+        println!(
+            "tilt {tilt:+.1} at {hz:.0} Hz: threshold {thr:.2} dB, gain {got:.3} (spec {want:.3})"
+        );
+        assert!(
+            (got - want).abs() < 0.1,
+            "tilted threshold off by {:.3} dB",
+            got - want
+        );
+    }
 }

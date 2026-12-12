@@ -352,11 +352,16 @@ class AinSpeccompProcessor extends AudioWorkletProcessor {
       this._vizEnv[b] = t < 0 ? 0 : t > 1 ? 1 : t;
       this._vizGr[b] = Math.min(1, (ch.grDb[b] || 0) / 24);
     }
+    // band edges in Hz, so the editor draws each band over its true span
+    if (!this._vizEdges) this._vizEdges = new Float32Array(49);
+    const binHz = sampleRate / this.fftSize;
+    for (let b = 0; b <= n; b++) this._vizEdges[b] = this.edges[b] * binHz;
     this.port.postMessage({
       type: "viz",
       n,
       a: this._vizEnv.subarray(0, n),
       b: this._vizGr.subarray(0, n),
+      e: this._vizEdges.subarray(0, n + 1),
     });
   }
 

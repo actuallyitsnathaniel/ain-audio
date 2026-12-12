@@ -85,7 +85,7 @@ async function run(path, { blockWasm = false, visitFirst = null, foreign = false
     const peak = buf.reduce((a, x) => Math.max(a, Math.abs(x)), 0);
     osc.stop();
     nodes.dispose();
-    return { ok, peak, vizN: nodes.viz?.n ?? 0, testOnWasm, stats: dw.dspWasmStats() };
+    return { ok, peak, vizN: nodes.viz?.n ?? 0, vizE: nodes.viz?.nE ?? 0, testOnWasm, stats: dw.dspWasmStats() };
   }, { base, foreign, device });
   await context.close();
   return { ...res, errors, wasmFetches };
@@ -152,6 +152,7 @@ if (!(g.stats.impl.speccomp === "wasm" && g.stats.loaded && g.testOnWasm === 1))
 // 0.95 sine ≈ −3.5 dBFS RMS, ~36 dB over the −40/−50 dB thresholds → heavy GR, not silence
 if (!(g.peak > 0.02 && g.peak < 0.5)) fails.push(`G: speccomp output peak ${g.peak.toFixed(4)} — expected heavy compression, not silence or passthrough`);
 if (g.vizN !== 48) fails.push(`G: viz should report 48 bands at focus 1, got ${g.vizN}`);
+if (g.vizE !== g.vizN + 1) fails.push(`G: viz should carry ${g.vizN + 1} band edges (Hz) for the editor, got ${g.vizE}`);
 
 await browser.close();
 // WASM selected, nothing failed, yet "not loaded": the test imported a different instance of

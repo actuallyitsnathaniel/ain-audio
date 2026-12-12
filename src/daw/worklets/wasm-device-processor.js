@@ -14,7 +14,7 @@
 // are copied to build/ unbundled, so they can't import shared code. `npm run dsp:null`
 // fails if a descriptor list drifts from the JS processor's.
 
-const ABI_VERSION = 2;
+const ABI_VERSION = 3;
 const QUANTUM = 128; // max frames per ain_process call; longer render quanta are chunked
 const VIZ_POST_EVERY = 4; // quanta (≈ 86 Hz at 44.1 kHz: above display rate)
 const FLAG_ON = 0;
@@ -114,6 +114,10 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
       this._vizB = cap ? new Float32Array(buf, ex.ain_viz_ptr(1), cap) : null;
       this._vizOutA = new Float32Array(cap);
       this._vizOutB = new Float32Array(cap);
+      // optional x-axis (speccomp: cap + 1 band edges in Hz), posted as `e`
+      const axis = ex.ain_viz_axis_ptr();
+      this._vizAxis = axis ? new Float32Array(buf, axis, cap + 1) : null;
+      this._vizOutE = axis ? new Float32Array(cap + 1) : null;
       this._zeros = new Float32Array(QUANTUM);
       this._ok = true;
     } catch (e) {
@@ -194,12 +198,17 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
         this._vizOutB.set(this._vizB);
         // the views are part of the rate-limited fallback message (see header); posting
         // copies them, so the preallocated buffers are reused next time
-        this.port.postMessage({
+        const msg = {
           type: "viz",
           n,
           a: n === this._vizN ? this._vizOutA : this._vizOutA.subarray(0, n),
           b: n === this._vizN ? this._vizOutB : this._vizOutB.subarray(0, n),
-        });
+        };
+        if (this._vizAxis) {
+          this._vizOutE.set(this._vizAxis);
+          msg.e = this._vizOutE.subarray(0, n + 1);
+        }
+        this.port.postMessage(msg);
       }
     }
     return true;

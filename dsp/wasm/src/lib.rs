@@ -32,7 +32,8 @@ use core::cell::UnsafeCell;
 
 /// Bump when any export's meaning changes. The shim checks it.
 /// v2: `ain_init` takes `option`; `ain_viz_cap`; curves exports (speccomp).
-pub const ABI_VERSION: u32 = 2;
+/// v3: `ain_viz_axis_ptr` (speccomp band edges in Hz, posted as `e`).
+pub const ABI_VERSION: u32 = 3;
 
 pub const DEVICE_CLIPLIM: u32 = 1;
 /// option: 0 = low quality (2048/512), 1 = high (4096/1024)
@@ -240,6 +241,15 @@ pub extern "C" fn ain_viz_ptr(which: u32) -> *const f32 {
             }
         }
         Device::None => core::ptr::null(),
+    }
+}
+
+/// Optional viz x-axis: `ain_viz_len() + 1` band edges in Hz (speccomp), else null.
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_viz_axis_ptr() -> *const f32 {
+    match &st().device {
+        Device::Speccomp(d) => d.viz_edges().as_ptr(),
+        _ => core::ptr::null(),
     }
 }
 

@@ -105,8 +105,10 @@ fallbacks. 2.1 ✅ shared core: `ain-spectral` (`f64` real FFT, realfft/rustfft 
 faster than the JS-exact radix-2, error ~1e-15) + `f64` Hann/OLA in `ain-dsp-core`. 2.2 speccomp ✅
 on it, **default WASM**: 166.5× vs 40.4× realtime in the browser (4.1×; natively 495×),
 transparency bit-perfect, static curve exact at band centre. Precision specs found a design flaw
-the JS shares (audit A9: up to 3.1 dB under-compression on band boundaries) → the smooth-bands
-change, next, with an ear check. Then impartialer, centinel.
+the JS shares (audit A9: up to 3.1 dB under-compression on band boundaries) → **smooth bands ✅**
+(boundary error 0.06 dB, ≤ 0.12 dB anywhere, neighbour coupling ≤ 0.002 dB; tilt on the editor's
+log axis; editor draws true band spans). Next: cliplim rebuild (oversampling, true peak), then
+impartialer, centinel.
 
 | # | Task | Done when |
 | --- | --- | --- |

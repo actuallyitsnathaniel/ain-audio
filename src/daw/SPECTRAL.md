@@ -342,9 +342,25 @@ was `2·hop/N` (−2.5 dB), so the threshold acted ~54 dB lower and most materia
 cap. `npm run dsp:golden` pins the calibrated behaviour.
 
 **Rust implementation (the reference since ADR-0003).** `dsp/crates/ain-speccomp`: `f64` pipeline on
-an `f64` real FFT, default in the app; this JS processor is only the fallback. Precision specs in
-`dsp/crates/ain-speccomp/tests/precision.rs`. Known flaw shared with the JS: tones on band boundaries
-are under-compressed by up to 3.1 dB (audit A9) — fix pending.
+an `f64` real FFT, default in the app; this JS processor is only the fallback (it keeps the old hard
+bands and index-based tilt). Precision specs: `dsp/crates/ain-speccomp/tests/precision.rs`.
+
+**Smooth bands (Rust, 2026-12-12; fixes audit A9).** The hard partitions split a tone on a band edge
+between two bands (each read ~3 dB low → up to 3.1 dB under-compression). Now:
+- *Detection overlaps.* Between adjacent band centres, each band detects at full weight until a
+  guard of 2.5 bins (≈ the Hann main lobe) before the neighbour's centre, after a 2-bin raised-cosine
+  taper — shapes derived per pair from the spacing in bins.
+- *Gains are interpolated per bin* in dB (smoothstep) only where both bands still detect fully, so
+  no gain steps at band edges.
+- *No band narrower than 10 bins.* Bands the FFT can't resolve (the main lobe is ~4 bins wide)
+  merge at the low end instead of pretending: lowest centre ≈ 71 Hz at low quality, ≈ 36 Hz at high.
+- *Tilt is log-frequency* (−1 at 20 Hz … +1 at 20 kHz), the axis the editor draws, so the drawn
+  threshold line is the one applied. The editor also draws each band over its real span (the
+  worklet sends band edges in Hz).
+- Measured: static-curve error ≤ 0.12 dB at any frequency (was 3.1 dB on edges), adjacent-band
+  coupling ≤ 0.002 dB, transparency bit-perfect. Calibration note: tones read exactly; broadband
+  material reads ~2.5–2.8 dB hotter than with hard partitions (each band integrates part of its
+  neighbours), i.e. behaves like a ~2.7 dB lower threshold on noise-like material.
 
 ### 5.5. Phases
 

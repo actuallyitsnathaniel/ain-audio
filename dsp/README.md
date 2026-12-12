@@ -9,7 +9,7 @@ device is ported.
 | Device | Rust | JS (fallback) | Status |
 | --- | --- | --- | --- |
 | cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | ported, bit-exact — **default WASM** since 2026-12-12 |
-| speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` pipeline on an `f64` real FFT — bit-perfect transparency, 4.1× faster than JS; default WASM |
+| speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` real FFT, smooth bands (static curve ≤ 0.12 dB anywhere), bit-perfect transparency, 3.5–4.4× faster than JS; default WASM |
 | impartialer, centinel | — | `*-processor.js` | Phase 2 |
 
 ## Layout
@@ -23,6 +23,7 @@ dsp/
     ain-spectral/         # f64 real-input FFT (realfft/rustfft, WASM SIMD), planned at init
     ain-cliplim/          # one crate per device: no_std + alloc, `new()` allocates, `process()` never does
     ain-speccomp/         #   tests/precision.rs: specs vs the math · examples/bench.rs: native ×realtime
+                          #   examples/tune.rs: sweeps the smooth-band constants against the specs
   wasm/                   # cdylib `ain_dsp`: flat C ABI over all devices, init-only allocator
 ```
 
@@ -76,10 +77,11 @@ sequenceDiagram
 
 - **One module, many instances.** Compiling happens once on the main thread (the worklet
   scope has no `fetch`); each node instantiates its own copy, so devices share no state.
-- **ABI** (`wasm/src/lib.rs`, `ABI_VERSION = 2`): `ain_init(device, sr, max_block, option)`
+- **ABI** (`wasm/src/lib.rs`, `ABI_VERSION = 3`): `ain_init(device, sr, max_block, option)`
   (option = speccomp quality), `ain_in_ptr/ain_out_ptr(ch)`, `ain_params_ptr`,
   `ain_process(n, flags)`, `ain_set_flag(key, v)`, `ain_viz_ptr/cap/len/seq` (viz length can
-  change, e.g. speccomp's band count), `ain_curves_ptr` + `ain_set_curves(n)` (speccomp's
+  change, e.g. speccomp's band count), `ain_viz_axis_ptr` (speccomp's band edges in Hz, posted
+  as `e`, so the editor draws true spans), `ain_curves_ptr` + `ain_set_curves(n)` (speccomp's
   dynamic nodes as `f64`, JS values with NaN for `undefined`). Plain numbers and pointers; no
   wasm-bindgen, no imports, no strings.
 - **Device-specific config** goes through the shim's `DEVICES[name].config(data, proc)`, which
