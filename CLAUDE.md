@@ -1,8 +1,9 @@
 # CLAUDE.md
 
 DAW "session view" audio portfolio for `audio.actuallyitsnathaniel.com` — a dark, near-black,
-Ableton-flavored UI with a working Web Audio engine at its center. **React 19 + Vite 7 + React
-Router 7 + Tailwind 4 + TypeScript.** Deploys to Vercel.
+Ableton-flavored UI with a working Web Audio engine at its center. **React 19 + Vite 8 + React
+Router 7 + Tailwind 4 + TypeScript.** Deploys to Vercel. Import routing from `react-router-dom` (v7) —
+the stray top-level `react-router@8` dependency is unused; don't mix the two.
 
 ## Commands
 
@@ -11,6 +12,12 @@ npm run dev        # Vite dev server, port 3000
 npm run build      # Vite/esbuild → build/
 npm run lint       # eslint — zero errors AND zero warnings (CI runs --max-warnings 0)
 npm run typecheck  # tsc --noEmit — zero errors (CI gate)
+npm run check:docs # every ```mermaid block in docs/ + src/daw/*.md must parse (CI gate)
+
+# DSP regression: render every custom worklet × preset offline in Chromium, compare to
+# scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
+# the new golden in the same PR, saying why. :perf → ×realtime per device (docs/refactor/PERF.md)
+npm run dsp:golden    # / dsp:golden:update / dsp:perf
 
 # browser checks: real engine in Chromium, against a running `npm run dev`
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
@@ -18,8 +25,8 @@ npm run check:fx-dispose && npm run check:record-arming \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and the four browser checks on
-every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, the four browser checks
+and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
 never `import("/src/daw/engine.ts")` from a test (Vite can hand back a second instance).
@@ -32,7 +39,10 @@ The live site is **`src/daw/`**. Almost everything is there.
   equal-power dry/wet crossfade, level-match, a modular FX device system (`fx-devices.ts` registry +
   `fx-chain.ts` chains, per-track + master — see `src/daw/AUDIO.md`), RMS/peak metering,
   decoded-peak waveform cache, `localStorage` position persistence, and a preset synth. Pub/sub via
-  `engine.on(event, fn)` / `engine.off(...)`; events: `state | wet | fx | track | ready | synth`.
+  `engine.on(event, fn)` / `engine.off(...)`; events (`EngineEvent`): `state | wet | fx | track |
+  ready | synth | preset | transport | clip | midi | patch | arrange | select | save`.
+  The arrangement itself persists to IndexedDB via `data/arrangement-persistence.ts` (save FSM,
+  `AutosaveBanner` on failure).
 - **Hooks** (`src/daw/hooks/`): `useEngine(events?)` (subscribe + re-render), `useRafLoop(fn)`
   (rAF loop with a stall fallback), `useMediaQuery(q)`.
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)
@@ -47,12 +57,16 @@ The live site is **`src/daw/`**. Almost everything is there.
 - **Shared utils**: `src/daw/lab-utils.ts` (`loadLabEntry`, `scrollToId`, reusable class strings),
   `src/daw/lab-time.ts` (`fmtTime`, `labDuration`).
 
-**Routing** ([src/main.tsx](src/main.tsx)): `/` → [src/routes/root.tsx](src/routes/root.tsx) (DAW
-home); `/projects/:projectId` → [src/routes/music/project-page.tsx](src/routes/music/project-page.tsx)
-(lazy → `daw/DawProjectPage`); `/events`; `/secret`.
+**Routing** ([src/main.tsx](src/main.tsx), all lazy except `/` and `/secret`): `/` →
+[src/routes/root.tsx](src/routes/root.tsx) (DAW home); `/projects/:projectId` →
+[src/routes/music/project-page.tsx](src/routes/music/project-page.tsx) (→ `daw/DawProjectPage`);
+`/studio` → `routes/studio.tsx` (the arrangement / session DAW, `ArrangementPage`; `/beatmaker`
+redirects here); `/events`; `/worship`; `/usage-and-ai-policy`; `/disclaimer`; `/secret`. Every
+route except `/secret` renders inside `DawShell`.
 
-**Old code is deleted.** The only surviving pieces under `src/components/` are
-`{seo, navbar, footer, video-background}` — and they're used **only** by `/events` and `/secret`.
+**Old code is deleted.** Under `src/components/` only `seo` (every route) and `loader.tsx`
+(`main.tsx` Suspense fallback) are live. `navbar`, `footer` and `video-background` have **no
+importers** — dead, pending deletion.
 The previous home/about/projects-strip and the per-artist `routes/music/projects/*.tsx` pages were
 removed. Don't go looking for them or recreate those patterns; build new UI in `src/daw/`.
 
@@ -69,6 +83,11 @@ removed. Don't go looking for them or recreate those patterns; build new UI in `
   patterns (assign refs in an effect; lazy-init refs).
 - **Canvas/SVG read `--accent` at runtime** via `getComputedStyle`, so theme changes are live.
   Meters/waveform/spectrum are **imperative ref-driven**, not React-state-driven — don't convert them.
+- **Live MIDI in the studio only plays MIDI/drum tracks.** `ArrangementPage` calls
+  `engine.setStudioOpen(true)` on mount (`false` on unmount); while open, `noteOn` returns early
+  unless the destination (explicit channel → armed → selected) is a midi/drum track, and opening
+  panics leftover Audio Lab voices. Outside `/studio` the Lab's global patch is the demo voice.
+  Don't add a fallthrough to the Lab synth — that was the "ghost synth" bug.
 - **Engine invariant — don't break phase lock.** The JLM mix↔master A/B starts both buffer sources on
   the *same* `AudioContext` sample (`engine` → `startSources`). Re-ordering or re-timing the source
   start will comb-filter the audio. Leave it alone.
@@ -82,6 +101,12 @@ removed. Don't go looking for them or recreate those patterns; build new UI in `
 - **Stem isolation player** — not built; needs stem files.
 
 ## More detail
+
+**Refactor (in progress):** [docs/refactor/](docs/refactor/README.md) — `01-AUDIT` (findings +
+status), `02-PLAN` (phases; Phase 0 done), `03-STATE-MACHINES` (every FSM, as-is and target),
+`PERF` (worklet ×realtime baseline). Decisions are ADRs in [docs/adr/](docs/adr/). Audio-thread
+rules for agents: `.cursor/rules/audio-thread.mdc`. **Update the matching FSM section in
+03-STATE-MACHINES.md in the same PR as any change to that machine.**
 
 Design tokens, the accent-color derivation, layout/breakpoint conventions, and the plain-CSS escape
 hatches → **[src/daw/DESIGN.md](src/daw/DESIGN.md)**.
