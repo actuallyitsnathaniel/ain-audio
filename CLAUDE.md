@@ -54,8 +54,9 @@ The live site is **`src/daw/`**. Almost everything is there.
   `worklets/*-processor.js` to Rust, one `ain_dsp.wasm`. `dsp-wasm.ts` holds each port's default
   (`DEFAULT_IMPL`; **cliplim → wasm**), the `?dsp=js|wasm|auto` override (persisted; `auto`
   clears it), compiles the module once and falls back to the JS processor on any failure;
-  `worklets/wasm-device-processor.js` is the generic shim. The JS processor stays the reference:
-  a port's default flips only after `dsp:null` passes and an ear A/B.
+  `worklets/wasm-device-processor.js` is the generic shim. Ported: cliplim (default WASM),
+  speccomp (default JS, pending A/B). The JS processor stays the reference: a port's default
+  flips only after `dsp:null` passes and an ear A/B.
 - **Hooks** (`src/daw/hooks/`): `useEngine(events?)` (subscribe + re-render), `useRafLoop(fn)`
   (rAF loop with a stall fallback), `useMediaQuery(q)`.
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)

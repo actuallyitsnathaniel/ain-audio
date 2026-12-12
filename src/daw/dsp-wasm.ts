@@ -19,14 +19,15 @@
 export type DspImpl = "js" | "wasm";
 
 /** Devices that have a Rust port in ain_dsp.wasm, and their worklet processor names. */
-export const WASM_PROCESSORS = { cliplim: "ain-cliplim-wasm" } as const;
+export const WASM_PROCESSORS = { cliplim: "ain-cliplim-wasm", speccomp: "ain-speccomp-wasm" } as const;
 export type WasmDevice = keyof typeof WASM_PROCESSORS;
 
 /**
  * Implementation each ported device uses when nothing overrides it.
  * cliplim: WASM since 2026-12-12 (null test bit-exact, ear A/B signed off).
+ * speccomp: ported (Phase 2), JS until its ear A/B.
  */
-export const DEFAULT_IMPL: Record<WasmDevice, DspImpl> = { cliplim: "wasm" };
+export const DEFAULT_IMPL: Record<WasmDevice, DspImpl> = { cliplim: "wasm", speccomp: "js" };
 
 const LS_KEY = "ain-dsp";
 /** undefined = not read yet; null = no override (per-device defaults). */
@@ -173,5 +174,8 @@ export function wasmProcessorFor(
 }
 
 export function dspWasmStats() {
-  return { override: dspOverride(), cliplim: implFor("cliplim"), loaded: !!compiled, failed, wasmNodesBuilt };
+  const impl = Object.fromEntries(
+    (Object.keys(WASM_PROCESSORS) as WasmDevice[]).map((d) => [d, implFor(d)]),
+  ) as Record<WasmDevice, DspImpl>;
+  return { override: dspOverride(), impl, loaded: !!compiled, failed, wasmNodesBuilt };
 }
