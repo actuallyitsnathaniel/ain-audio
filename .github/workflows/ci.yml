@@ -51,6 +51,8 @@ jobs:
           done
           cat vite.log
           exit 1
+      # every mermaid diagram in the docs must render (state machines are documented as diagrams)
+      - run: npm run check:docs
       - run: npm run check:fx-dispose
       - run: npm run check:record-arming
       - run: npm run check:arrangement-persist
