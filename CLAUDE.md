@@ -10,6 +10,7 @@ package alongside it.
 ```bash
 npm run dev        # Vite dev server, port 3000
 npm run build      # Vite/esbuild → build/
+npm run check:build-assets  # every worklet + .wasm emitted and referenced (CI, after build)
 npm run lint       # eslint — zero errors AND zero warnings (CI runs --max-warnings 0)
 npm run typecheck  # tsc --noEmit — zero errors (CI gate)
 npm run check:docs # every ```mermaid block in docs/ + src/daw/*.md must parse (CI gate)
@@ -75,6 +76,10 @@ removed. Don't go looking for them or recreate those patterns; build new UI in `
   is legacy and ignored — don't add theme values there.
 - **Mobile breakpoint is `max-[767px]`** (matches `useMediaQuery("(max-width: 767px)")`). Secondary
   layout breakpoint at 980px.
+- **Worklet / WASM URLs: write `new URL("./worklets/x.js", import.meta.url)` literally at the
+  call site** (then pass it to `workletModuleUrl`). Vite only emits an asset for that exact
+  pattern; a URL built from a variable works in dev and ships a production build without the
+  file. `npm run check:build-assets` (CI) fails if any worklet or `.wasm` isn't emitted.
 - **Build (esbuild) does not typecheck.** `npm run typecheck` does, and it must stay at zero errors —
   typecheck, lint and build are all CI gates.
 - **Lint enforces React purity** (`react-hooks` v7): no `ref.current = x` or `performance.now()`

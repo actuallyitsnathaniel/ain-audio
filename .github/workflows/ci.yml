@@ -24,6 +24,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint -- --max-warnings 0
       - run: npm run build
+      - run: npm run check:build-assets
 
   browser-checks:
     name: browser checks (real engine in Chromium)

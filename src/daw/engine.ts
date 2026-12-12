@@ -350,10 +350,16 @@ const WORKLET_PAGE_BUST = import.meta.env.DEV ? String(Date.now()) : "";
 
 /**
  * AudioWorklet addModule URL. Dev: query-bust every page load. Prod: Vite
- * already content-hashes the asset via `new URL(..., import.meta.url)`.
+ * content-hashes the asset.
+ *
+ * Callers MUST pass `new URL("./worklets/….js", import.meta.url)` written out literally at
+ * the call site: Vite only emits an asset for that exact static pattern. Building the URL
+ * in here from a string parameter (as this did Aug–Dec 2026) compiles fine, works in dev,
+ * and ships a production build with **no worklet files** — every addModule 404s.
+ * `npm run check:build-assets` guards it.
  */
-function workletModuleUrl(relFromEngine: string): string {
-  const u = new URL(relFromEngine, import.meta.url);
+function workletModuleUrl(asset: URL): string {
+  const u = new URL(asset);
   if (WORKLET_PAGE_BUST) u.searchParams.set("v", WORKLET_PAGE_BUST);
   return u.href;
 }
@@ -3354,7 +3360,7 @@ class AudioEngine {
     this._captureWorkletReady = (async () => {
       try {
         const c = this.ensureCtx();
-        await c.audioWorklet.addModule(workletModuleUrl("./worklets/input-capture-processor.js"));
+        await c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/input-capture-processor.js", import.meta.url)));
         return true;
       } catch {
         this._captureWorkletReady = null; // allow retry
@@ -3374,10 +3380,10 @@ class AudioEngine {
         // AudioWorklet modules stick to the AudioContext — HMR never replaces them.
         // Dev URLs are cache-busted (see workletModuleUrl); prod Vite hashes the asset.
         await Promise.all([
-          c.audioWorklet.addModule(workletModuleUrl("./worklets/impartialer-processor.js")),
-          c.audioWorklet.addModule(workletModuleUrl("./worklets/speccomp-processor.js")),
-          c.audioWorklet.addModule(workletModuleUrl("./worklets/centinel-processor.js")),
-          c.audioWorklet.addModule(workletModuleUrl("./worklets/cliplim-processor.js")),
+          c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/impartialer-processor.js", import.meta.url))),
+          c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/speccomp-processor.js", import.meta.url))),
+          c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/centinel-processor.js", import.meta.url))),
+          c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/cliplim-processor.js", import.meta.url))),
         ]);
         return true;
       } catch {
