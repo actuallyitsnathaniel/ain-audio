@@ -1183,7 +1183,7 @@ function buildCliplim(ctx: AudioContext): FxDeviceNodes {
       node.port.postMessage({ type: "config", on: fx.on, viz: !!fx.viz });
     },
     () => "low",
-    () => wasmProcessorFor("cliplim"),
+    () => wasmProcessorFor("cliplim", ctx),
   );
 }
 
