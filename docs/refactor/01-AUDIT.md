@@ -4,6 +4,27 @@ Snapshot audit taken 2026-12-10 against commit `9ab1c82` ("ui scale re-work. now
 Every finding cites a file and line so it can be re-checked. Severity: **S1** = breaks audio or
 loses user data · **S2** = scaling ceiling / latent bug · **S3** = hygiene.
 
+## 0. Status (updated 2026-12-11)
+
+The findings below are the snapshot as audited; this table is where their status lives.
+
+| ID | Status |
+| --- | --- |
+| Baseline gates | ✅ typecheck 0, lint 0 / 0, CI on every push/PR (#36); `check:docs` (#40); `dsp:golden` (#39) |
+| R6 | ✅ #31: device `dispose()`, chains diff instead of rebuild; `check:fx-dispose` |
+| R1 | ✅ #32 + #35: record arming cancellable, ●/■ always cancel; `check:record-arming` (#38 added the nothing-armed nudge, case E) |
+| R2 | ✅ #33: raised-cosine duck, disconnect after the audio clock passes it; `check:fx-rewire-click` |
+| R4 · R3 | ✅ #34: IndexedDB save FSM + `AutosaveBanner`; `loadTrack` clears `error`; `check:arrangement-persist` |
+| A5 | ✅ #37: moved to `docs/archive/` (never shipped — see the correction on A5) |
+| A7 | 🔧 #41: speccomp calibrated (band level + OLA gain); golden updated deliberately |
+| A8 | ⏳ open: impartialer OLA gain — owner decision (it changes the device's sound) |
+| H1 | ⏳ open: dead files / unused dependency |
+| A1–A4, A6 | ⏳ Phases 1–2 (Rust/WASM port) |
+| T1–T3, R5, U1, U2 | ⏳ Phases 3–4 |
+| B1–B3 | ⏳ Phase 5 (offline bounce) |
+| P1 | ⏳ ADR-0002 (cross-origin isolation), lands with the first SAB consumer |
+| P2 | ⏳ label/measure with Phase 2's capture rework |
+
 ## 1. Baseline health
 
 | Gate | Result | Notes |
@@ -45,7 +66,9 @@ access, audio input devices, recording, realtime bounce, and **UI preferences**
 | A2 | S2 | `centinel` allocates a closure (IIFE) every quantum for `wetXfadeMs`, and recomputes several `Math.exp` coefficients per quantum. Smaller than A1 but the same class of bug. 23 `Math.pow/exp/log` call sites. | `worklets/centinel-processor.js:2516` |
 | A3 | S2 | Input capture allocates **two new `Float32Array`s per `bufferSize`** and creates two `subarray` views **every quantum**, then posts them via `port.postMessage` (transfer). Allocation + message per buffer during the take. | `worklets/input-capture-processor.js:59,66` |
 | A4 | S2 | Custom DSP is plain JS: no SIMD, JIT-tier-dependent speed, GC-exposed. The largest DSP modules (centinel 2,972 lines, impartialer 1,283, speccomp 484, cliplim 168) are the ones that matter most for CPU. | `src/daw/worklets/` |
-| A5 | S3 | `spectral-smear-processor.js` (630 lines) is referenced nowhere. Dead code that still ships in the repo. | `grep` finds no importer |
+| A5 | S3 | `spectral-smear-processor.js` (630 lines) is referenced nowhere. Dead code that still ships in the repo. *(Corrected 2026-12-11: it sat in the repo but never shipped — nothing imports it, so Vite never emitted it into the build. Moved to `docs/archive/` in #37.)* | `grep` finds no importer |
+| A7 | S1 | **speccomp band levels ~54 dB hot** (found by #39's golden renders, 2026-12-11). `processFrame` took each band's level as the mean of raw FFT magnitudes — no window/FFT-size normalization, so ~54 dB hot at fftSize 2048 and ~60 dB at 4096 (low and high quality disagreed by 6 dB). The default −24 dB threshold acted like ≈ −78 dBFS and most material hit the 48 dB range cap: a −13.5 dB sine came out at −62 dB. Separately, the OLA gain `2·hop/N` reconstructs Hann×Hann at 0.75, so even `ratio: 1` lost 2.5 dB. | `speccomp-processor.js` `processFrame` / `measureEnvOnly` band loop; constructor `olaGain`. Fixed in #41: Parseval level `2/(N·Σw²)` summed over the band's bins, `olaGain = hop/Σw²` (SPECTRAL.md §5.4) |
+| A8 | S2 | **impartialer loses up to 2.5 dB on its wet path** — same `olaGain = (2*hop)/fftSize` that speccomp copied. Measured: transparent at strength 0 (spectral path bypassed); at defaults (strength 0.7) a sine needing no correction drops 1.6 dB (= 0.3 + 0.7 × 0.75). Output gets quieter the harder it corrects. | `impartialer-processor.js` ~line 994. Same one-line fix as A7; changes the device's sound, so not applied yet |
 | A6 | S2 | Each spectral worklet module is loaded with its own `addModule` and carries its own copy of the STFT/FFT core — SPECTRAL.md already calls for a shared core; the code doesn't have one yet. | `engine.ts` `ensureSpectralWorklets` |
 
 Where the code is already doing the right thing: buffers in the four DSP processors are
@@ -65,10 +88,10 @@ audio timing, and meters/waveforms are imperative rather than React state.
 | ID | Sev | Finding | Evidence |
 | --- | --- | --- | --- |
 | R1 | S2 | **Record can't be cancelled while waiting for input.** `beginRecord()` awaits `enableInput()` (the permission prompt) and `ensureAudioCaptureGraph()` with no cancellation: pressing STOP — or starting a bounce — during the prompt does nothing, and the take **and the transport start anyway** once input resolves. No UI feedback while waiting. *(Corrected 2026-12-10: the original entry claimed a double-press starts two takes. It doesn't — `openInput`'s generation counter supersedes the first open, so only one take starts — but each press re-requests the input. Verified by `scripts/record-arming.check.mjs`. Fixed in #32; #32 itself left the button dead when the request never resolves (RECORD rejected + button disabled while arming, ■ not cancelling) — corrected in `fix/r1-record-cancel`.)* | `engine.ts` `beginRecord` / `stopSequence` |
-| R2 | S2 | **FX rewire still clicks.** `FxChain.wire()` schedules the duck with `setTargetAtTime(0, t, 0.008)` and then **disconnects synchronously in the same call** — the ramp hasn't run yet, so the graph is cut at full gain. The un-duck is scheduled correctly; the duck is not effective. Also, `setTargetAtTime` never reaches 0 (~37% at one time constant). Measured: 121× the clean signal's 2nd difference at an add. *Fixed in `fix/r2-fx-rewire-duck` (raised-cosine duck → rewire after the audio clock passes it → fade in; ≤3× measured).* | `fx-chain.ts:41-57` |
+| R2 | S2 | **FX rewire still clicks.** `FxChain.wire()` schedules the duck with `setTargetAtTime(0, t, 0.008)` and then **disconnects synchronously in the same call** — the ramp hasn't run yet, so the graph is cut at full gain. The un-duck is scheduled correctly; the duck is not effective. Also, `setTargetAtTime` never reaches 0 (~37% at one time constant). Measured: 121× the clean signal's 2nd difference at an add. *Fixed in #33 (raised-cosine duck → rewire after the audio clock passes it → fade in; ≤3× measured).* | `fx-chain.ts:41-57` |
 | R6 | S1 | **Replaced/removed FX devices are never disposed — audio-thread CPU leak.** `FxDeviceNodes` has no `dispose` hook and `FxChain` never disconnects devices it drops. (a) `removeDevice()` splices the device out *before* `wire()`, so `wire()` never disconnects its `out`. (b) `setDevices()` replaces `this.live` wholesale, so the **entire previous chain** stays wired, its last device still connected to the ducker. `setDevices` runs on project load and in `_restoreArrangement` (**undo/redo**) whenever a track's serialized device states differ, which includes any param change. The custom processors' `process()` always `return true`, so orphaned `centinel`/`impartialer`/`speccomp`/`cliplim` instances keep running full DSP on silence, and native tails (reverb/delay) keep ringing into the chain. CPU load ratchets up with every remove, undo and project load. | `fx-chain.ts:60-64` (`setDevices`), `fx-chain.ts:97-102` (`removeDevice`), `fx-devices.ts:312` (`FxDeviceNodes`), `engine.ts:7055-7057` (undo path), `engine.ts:793,3809,5678` |
-| R3 | S3 | **Stale error on retry.** After a failed `loadTrack`, retrying the same track: `setTrackMeta` early-returns on same id (so `error` is never cleared), then `loading = true` → state is `loading && error` simultaneously. | `engine.ts:1023`, `1039-1083` *Fixed in `fix/r4-arrangement-idb-save` (`loadTrack` clears `error`).* |
-| R4 | S1 | **Silent data loss.** `saveArrangement` swallows `localStorage` quota errors ("session-only is acceptable"). The whole arrangement is JSON in one key, and grows with every clip/note. When it crosses the quota the user keeps working and loses everything on reload with no warning. | `data/arrangement.ts:193-199` *Fixed in `fix/r4-arrangement-idb-save`: IndexedDB autosave FSM + failure banner; verified by `scripts/arrangement-persist.check.mjs` (baseline loses every edit after the quota is hit).* |
+| R3 | S3 | **Stale error on retry.** After a failed `loadTrack`, retrying the same track: `setTrackMeta` early-returns on same id (so `error` is never cleared), then `loading = true` → state is `loading && error` simultaneously. | `engine.ts:1023`, `1039-1083` *Fixed in #34 (`loadTrack` clears `error`).* |
+| R4 | S1 | **Silent data loss.** `saveArrangement` swallows `localStorage` quota errors ("session-only is acceptable"). The whole arrangement is JSON in one key, and grows with every clip/note. When it crosses the quota the user keeps working and loses everything on reload with no warning. | `data/arrangement.ts:193-199` *Fixed in #34: IndexedDB autosave FSM + failure banner; verified by `scripts/arrangement-persist.check.mjs` (baseline loses every edit after the quota is hit).* |
 | B1 | S2 | **"WAV" mix export is transcoded from lossy audio.** `recordMixBounce` captures the master bus with `MediaRecorder` (Opus/WebM or AAC/MP4); `bounceMix(format: "wav")` decodes that lossy blob and writes PCM16. The WAV is never better than the Opus it came from. | `engine.ts:5474-5566`, `bounceMix` |
 | B2 | S2 | Bounce length is a main-thread `setTimeout(durationMs)`, not the audio clock. Main-thread stalls stretch or clip the tail; the 250 ms "flush" sleep is a guess. | `engine.ts:5536-5546` |
 | B3 | S3 | Bounce sets `this.loopOn = false` and its `finally` restores count-in and metronome but **not** `loopOn`. Self-heals because `playArrangement` re-reads it from the arrangement, but any reader in between sees the wrong value. | `engine.ts:5530`, `5555-5565` |
@@ -86,6 +109,7 @@ audio timing, and meters/waveforms are imperative rather than React state.
 | ID | Sev | Finding | Evidence |
 | --- | --- | --- | --- |
 | P1 | — | No COOP/COEP headers → no `SharedArrayBuffer`. Required for every SAB-based item in the plan. Turning it on site-wide affects YouTube embeds (`YoutubeFacade`), Sanity CDN images and any third-party script. | `vercel.json` |
+| H1 | S3 | Dead code / dependency: `src/components/{navbar,footer,video-background}` have no importers; `react-router@8` is a top-level dependency nothing imports (routing uses `react-router-dom@7`, which pins its own `react-router@7`). | `grep` finds no importer; `npm ls react-router` |
 | P2 | S3 | `ScriptProcessorNode` capture fallback is still live (main thread). Fine as a fallback; it should be measured and labelled, not silently taken. | `engine.ts:3324` |
 
 ## 4. Implicit state machines found
@@ -98,5 +122,6 @@ in [03-STATE-MACHINES.md](03-STATE-MACHINES.md):
 `Worklet module loading` · `Realtime bounce` · `Library preview` · `Undo/redo + coalescing` ·
 `Synth voice` · `FX chain rewire` · `Web MIDI access` · `.ain project file binding`.
 
-UI-side machines not yet traced (pointer-gesture modes in `Timeline.tsx`, `PianoRoll.tsx`,
-`DrumLaneEditor.tsx`; pane focus; `FloatingWindow`) are listed as Phase 0 work in the plan.
+UI-side machines (pointer-gesture modes in `Timeline.tsx`, `PianoRoll.tsx`, `DrumLaneEditor.tsx`;
+FX rack reorder; pane focus; `FloatingWindow`; …) were traced in #40 as §17–20. Studio live-MIDI
+routing (`studioOpen`, added 2026-12-11) is documented under §14.

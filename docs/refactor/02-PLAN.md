@@ -39,8 +39,14 @@ Each phase ends with an exit gate. Nothing merges to `design-overhaul` with a re
 
 ### Phase 0 — Foundations (no behavior change) · ~1 week
 
-**Progress (2026-12-11):** 0.1–0.3 done in `chore/ci-gates` (typecheck 0, lint 0 errors / 0 warnings,
-CI workflow). 0.8 done: R6 #31, R1 #32 + #35, R2 #33, R4 + R3 #34. Remaining: 0.4–0.7.
+**Status (2026-12-11): ✅ complete — exit gate met.** 0.1–0.3 #36 (typecheck 0, lint 0 / 0, CI) ·
+0.4 #37 (archived to `docs/archive/`, not deleted — it never shipped) · 0.5 + 0.6 #39
+(`dsp:golden`, `PERF.md`) · 0.7 #40 (§17–20, plus the `check:docs` Mermaid gate) · 0.8 R6 #31,
+R1 #32 + #35 (+ #38 nothing-armed nudge), R2 #33, R4 + R3 #34.
+
+What the gates have already paid for: the first golden run caught speccomp's level calibration
+(~54 dB hot, audit A7, fixed in #41) and the same OLA-gain bug in impartialer (A8, open — it
+changes the device's sound). Follow-ups before Phase 1: decide A8; delete H1's dead files.
 
 | # | Task | Done when |
 | --- | --- | --- |

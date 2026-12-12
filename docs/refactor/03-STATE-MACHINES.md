@@ -422,6 +422,39 @@ stateDiagram-v2
 **Invariants:** every started voice is in exactly one registry (live or sequenced) until stopped ·
 note-off for a `oneShot` is ignored · hard stops still use the declick ramp.
 
+### 14a. Live-MIDI destination (studio gate)
+
+Added 2026-12-11 (`7fd41a5`). Before a live `noteOn` reaches §14, the engine resolves a
+destination channel and decides whether anything sounds at all. `studioOpen` is a two-state flag
+owned by `ArrangementPage` (`engine.setStudioOpen(true)` on mount, `false` on unmount); it's in
+the debug snapshot.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> lab
+  lab --> studio: setStudioOpen(true) / panicGlobalLabVoices() (instant-release every "_:" voice)
+  studio --> lab: setStudioOpen(false)
+  state lab {
+    [*] --> labNote
+    labNote: noteOn → liveCid() → track voice if any, else Audio Lab global patch
+  }
+  state studio {
+    [*] --> resolve
+    resolve: cid = explicit channel ?? armed midi/drum ?? selected midi/drum
+    resolve --> plays: studioMidiDest(cid) — track exists and kind is midi | drum
+    resolve --> silent: no cid, or not midi/drum — noteOn returns before ensureCtx()
+  }
+```
+
+**Invariants:** in the studio a live note never falls through to the Lab patch (that fallthrough
+was the empty-session "ghost synth") · an armed **audio** track never takes keys — `liveCid` skips
+it, so selection or nothing decides · selected-but-unarmed midi/drum still plays (Live behaviour) ·
+entering the studio leaves no Lab voice sounding.
+
+**Target:** folds into the Phase 3 input-routing module as an explicit `LiveMidiRoute`
+(`lab | studio`) owned by the router, not a flag set from a component effect.
+
 ## 15. FX chain rewire
 
 **Implemented (R2 fix)** — `FxChain.wire()` schedules a 12 ms raised-cosine fade-out on the
