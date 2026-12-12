@@ -2,8 +2,8 @@
 
 DAW "session view" audio portfolio for `audio.actuallyitsnathaniel.com` — a dark, near-black,
 Ableton-flavored UI with a working Web Audio engine at its center. **React 19 + Vite 8 + React
-Router 7 + Tailwind 4 + TypeScript.** Deploys to Vercel. Import routing from `react-router-dom` (v7) —
-the stray top-level `react-router@8` dependency is unused; don't mix the two.
+Router 7 + Tailwind 4 + TypeScript.** Deploys to Vercel. Routing comes from `react-router-dom` (v7); don't add the separate `react-router`
+package alongside it.
 
 ## Commands
 
@@ -65,8 +65,7 @@ redirects here); `/events`; `/worship`; `/usage-and-ai-policy`; `/disclaimer`; `
 route except `/secret` renders inside `DawShell`.
 
 **Old code is deleted.** Under `src/components/` only `seo` (every route) and `loader.tsx`
-(`main.tsx` Suspense fallback) are live. `navbar`, `footer` and `video-background` have **no
-importers** — dead, pending deletion.
+(`main.tsx` Suspense fallback) remain; the old navbar, footer and video background are gone.
 The previous home/about/projects-strip and the per-artist `routes/music/projects/*.tsx` pages were
 removed. Don't go looking for them or recreate those patterns; build new UI in `src/daw/`.
 
