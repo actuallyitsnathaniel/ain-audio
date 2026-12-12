@@ -67,6 +67,10 @@ export default defineConfig(({ mode }) => {
     ],
     build: {
       outDir: "./build",
+      // AudioWorklet processors (and, later, .wasm) always ship as real hashed files, never
+      // data: URLs — cacheable, CSP/COEP-friendly, and the same shape in dev and prod.
+      // undefined → Vite's default 4 KB rule for everything else.
+      assetsInlineLimit: (file) => (/[\\/]worklets[\\/]|\.wasm$/.test(file) ? false : undefined),
     },
     server: {
       open: true,

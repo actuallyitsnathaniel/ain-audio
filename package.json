@@ -23,7 +23,8 @@
     "check:fx-dispose": "node scripts/fx-dispose.check.mjs",
     "check:record-arming": "node scripts/record-arming.check.mjs",
     "check:fx-rewire-click": "node scripts/fx-rewire-click.check.mjs",
-    "check:arrangement-persist": "node scripts/arrangement-persist.check.mjs"
+    "check:arrangement-persist": "node scripts/arrangement-persist.check.mjs",
+    "check:build-assets": "node scripts/build-assets.check.mjs"
   },
   "dependencies": {
     "@portabletext/react": "^8.0.1",
