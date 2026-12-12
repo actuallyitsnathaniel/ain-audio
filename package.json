@@ -36,7 +36,6 @@
     "mediabunny": "^1.52.0",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
-    "react-router": "^8.3.0",
     "react-router-dom": "^7.18.1",
     "signalsmith-stretch": "^1.3.2",
     "vite-plugin-image-optimizer": "^1.1.7"
