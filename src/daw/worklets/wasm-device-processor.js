@@ -14,13 +14,16 @@
 // are copied to build/ unbundled, so they can't import shared code. `npm run dsp:null`
 // fails if a descriptor list drifts from the JS processor's.
 
-const ABI_VERSION = 1;
+const ABI_VERSION = 2;
 const QUANTUM = 128; // max frames per ain_process call; longer render quanta are chunked
 const VIZ_POST_EVERY = 4; // quanta (≈ 86 Hz at 44.1 kHz: above display rate)
 const FLAG_ON = 0;
 const FLAG_VIZ = 1;
 const PROC_STEREO_OUT = 1;
 
+// Per device: `id` (DEVICE_* in dsp/wasm), `params` (the JS processor's descriptors, same
+// order as the Rust Params), optional `option(processorOptions)` → ain_init's option, and
+// optional `config(data, processor)` for device-specific port messages (runs in onmessage).
 const DEVICES = {
   "ain-cliplim-wasm": {
     id: 1,
@@ -33,6 +36,47 @@ const DEVICES = {
       { name: "mix", defaultValue: 1, minValue: 0, maxValue: 1, automationRate: "k-rate" },
     ],
   },
+  "ain-speccomp-wasm": {
+    id: 2,
+    params: [
+      { name: "threshold", defaultValue: -24, minValue: -60, maxValue: 0, automationRate: "k-rate" },
+      { name: "ratio", defaultValue: 4, minValue: 1, maxValue: 20, automationRate: "k-rate" },
+      { name: "attack", defaultValue: 0.01, minValue: 0.001, maxValue: 0.5, automationRate: "k-rate" },
+      { name: "release", defaultValue: 0.12, minValue: 0.01, maxValue: 2, automationRate: "k-rate" },
+      { name: "knee", defaultValue: 6, minValue: 0, maxValue: 24, automationRate: "k-rate" },
+      { name: "makeup", defaultValue: 0, minValue: 0, maxValue: 24, automationRate: "k-rate" },
+      { name: "mix", defaultValue: 1, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "tilt", defaultValue: 0, minValue: -1, maxValue: 1, automationRate: "k-rate" },
+      { name: "focus", defaultValue: 0.35, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+    ],
+    // JS: PRESETS[quality] || PRESETS.low
+    option: (o) => (o && o.quality === "high" ? 1 : 0),
+    // Dynamic nodes → the f64 staging area, JS values as-is (Number(): undefined → NaN; the
+    // Rust side applies the same `||` fallbacks as the JS processor). `!c || c.on === false`
+    // → skipped, exactly like _curveAt.
+    config(d, proc) {
+      if (!Array.isArray(d.curves)) return;
+      const ex = proc._ex;
+      const max = ex.ain_max_curves();
+      if (d.curves.length > max && !proc._warnedCurves) {
+        proc._warnedCurves = true;
+        proc.port.postMessage({ type: "error", where: "config", message: `only ${max} dynamic nodes are used` });
+      }
+      const n = Math.min(d.curves.length, max);
+      const f = new Float64Array(ex.memory.buffer, ex.ain_curves_ptr(), max * 6);
+      for (let i = 0; i < n; i++) {
+        const c = d.curves[i];
+        const o = i * 6;
+        f[o] = !c || c.on === false ? 0 : 1;
+        f[o + 1] = c ? Number(c.freq) : NaN;
+        f[o + 2] = c ? Number(c.q) : NaN;
+        f[o + 3] = c ? Number(c.threshold) : NaN;
+        f[o + 4] = c ? Number(c.range) : NaN;
+        f[o + 5] = c ? Number(c.ratio) : NaN;
+      }
+      ex.ain_set_curves(n);
+    },
+  },
 };
 
 class WasmDeviceProcessor extends AudioWorkletProcessor {
@@ -41,6 +85,7 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
     this._ok = false;
     this._disposed = false;
     this._names = device.params.map((p) => p.name);
+    this._device = device;
     this._vizTick = 0;
     this._vizSeq = 0;
     this._viz = true;
@@ -50,7 +95,8 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
       if (!(mod instanceof WebAssembly.Module)) throw new Error("processorOptions.module missing");
       const ex = new WebAssembly.Instance(mod, {}).exports;
       if (ex.ain_abi_version() !== ABI_VERSION) throw new Error(`ABI ${ex.ain_abi_version()} ≠ ${ABI_VERSION}`);
-      const rc = ex.ain_init(device.id, sampleRate, QUANTUM);
+      const opts = options && options.processorOptions;
+      const rc = ex.ain_init(device.id, sampleRate, QUANTUM, device.option ? device.option(opts) : 0);
       if (rc !== 0) throw new Error(`ain_init failed (${rc})`);
       // ain_init sealed the allocator: memory never grows again, so these views stay valid.
       const buf = ex.memory.buffer;
@@ -60,13 +106,14 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
       this._outL = new Float32Array(buf, ex.ain_out_ptr(0), QUANTUM);
       this._outR = new Float32Array(buf, ex.ain_out_ptr(1), QUANTUM);
       this._params = new Float32Array(buf, ex.ain_params_ptr(), this._names.length);
-      const vn = ex.ain_viz_len();
-      this._vizN = vn;
-      this._vizA = vn ? new Float32Array(buf, ex.ain_viz_ptr(0), vn) : null;
-      this._vizB = vn ? new Float32Array(buf, ex.ain_viz_ptr(1), vn) : null;
-      this._vizOutA = new Float32Array(vn);
-      this._vizOutB = new Float32Array(vn);
-      this._vizMsg = { type: "viz", n: vn, a: this._vizOutA, b: this._vizOutB };
+      // viz buffers have a fixed address and capacity; the valid length (ain_viz_len) can
+      // change between updates (speccomp's band count follows `focus`)
+      const cap = ex.ain_viz_cap();
+      this._vizN = cap;
+      this._vizA = cap ? new Float32Array(buf, ex.ain_viz_ptr(0), cap) : null;
+      this._vizB = cap ? new Float32Array(buf, ex.ain_viz_ptr(1), cap) : null;
+      this._vizOutA = new Float32Array(cap);
+      this._vizOutB = new Float32Array(cap);
       this._zeros = new Float32Array(QUANTUM);
       this._ok = true;
     } catch (e) {
@@ -86,6 +133,7 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
         this._viz = d.viz;
         this._ex.ain_set_flag(FLAG_VIZ, d.viz ? 1 : 0);
       }
+      if (this._device.config) this._device.config(d, this);
     };
   }
 
@@ -141,9 +189,17 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
       const seq = ex.ain_viz_seq();
       if (seq !== this._vizSeq) {
         this._vizSeq = seq;
+        const n = ex.ain_viz_len();
         this._vizOutA.set(this._vizA);
         this._vizOutB.set(this._vizB);
-        this.port.postMessage(this._vizMsg);
+        // the views are part of the rate-limited fallback message (see header); posting
+        // copies them, so the preallocated buffers are reused next time
+        this.port.postMessage({
+          type: "viz",
+          n,
+          a: n === this._vizN ? this._vizOutA : this._vizOutA.subarray(0, n),
+          b: n === this._vizN ? this._vizOutB : this._vizOutB.subarray(0, n),
+        });
       }
     }
     return true;

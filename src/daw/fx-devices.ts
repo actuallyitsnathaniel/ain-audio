@@ -1049,6 +1049,7 @@ function buildSpeccomp(ctx: AudioContext): FxDeviceNodes {
       });
     },
     (p) => (p as FxParams["speccomp"]).quality,
+    () => wasmProcessorFor("speccomp", ctx),
   );
 }
 

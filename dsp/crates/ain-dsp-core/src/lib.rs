@@ -11,7 +11,7 @@
 /// Math functions used by device ports. Thin re-exports so device code reads like
 /// the JS it was ported from (`m::exp` ↔ `Math.exp`).
 pub mod m {
-    pub use libm::{ceil, exp, floor, pow, tanh};
+    pub use libm::{ceil, cos, exp, floor, log, log10, pow, sin, sqrt, tanh};
 
     /// `Math.round` for finite inputs: rounds half up (towards +∞), unlike
     /// `f64::round` which rounds half away from zero. Matters for exact ports.
@@ -21,18 +21,20 @@ pub mod m {
         if x - f >= 0.5 { f + 1.0 } else { f }
     }
 
-    /// `Math.max(a, b)` for non-NaN inputs.
+    /// `Math.max(a, b)` for non-NaN `a`. (A NaN `b` is returned, like JS; a NaN `a` is not.)
     #[inline]
     pub fn max(a: f64, b: f64) -> f64 {
         if a > b { a } else { b }
     }
 
-    /// `Math.min(a, b)` for non-NaN inputs.
+    /// `Math.min(a, b)` for non-NaN `a`. (A NaN `b` is returned, like JS; a NaN `a` is not.)
     #[inline]
     pub fn min(a: f64, b: f64) -> f64 {
         if a < b { a } else { b }
     }
 }
+
+pub mod stft;
 
 /// Values smaller than this in a recursive path are flushed to zero.
 ///
@@ -50,6 +52,12 @@ pub fn flush_denormal(x: f64) -> f64 {
     } else {
         x
     }
+}
+
+/// JS `x || d` on a number: NaN and ±0 are falsy and give `d`.
+#[inline]
+pub fn js_or(x: f64, d: f64) -> f64 {
+    if x.is_nan() || x == 0.0 { d } else { x }
 }
 
 /// JS `x || 0` on an audio sample: NaN and ±0 become +0, everything else passes.

@@ -23,6 +23,15 @@ version = "0.1.0"
 dependencies = [
  "ain-cliplim",
  "ain-dsp-core",
+ "ain-speccomp",
+]
+
+[[package]]
+name = "ain-speccomp"
+version = "0.1.0"
+dependencies = [
+ "ain-dsp-core",
+ "assert_no_alloc",
 ]
 
 [[package]]

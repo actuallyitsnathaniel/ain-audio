@@ -7,13 +7,16 @@
 //!
 //! **Call sequence (the shim contract, see `src/daw/worklets/wasm-device-processor.js`):**
 //! 1. `ain_abi_version()` — refuse to run on a mismatch.
-//! 2. `ain_init(device, sample_rate, max_block)` — allocates *everything*, then seals the
+//! 2. `ain_init(device, sample_rate, max_block, option)` — allocates *everything*, then seals the
 //!    allocator: any later allocation fails and traps instead of growing memory. So the
 //!    `memory.buffer` the shim views after init never detaches.
 //! 3. `ain_in_ptr(ch)` / `ain_out_ptr(ch)` / `ain_params_ptr()` — the shim builds its
 //!    `Float32Array` views once.
 //! 4. Per quantum: copy input in, write params, `ain_process(n, flags)`, copy output out.
-//! 5. `ain_set_flag` from `port.onmessage` (never from `process`).
+//! 5. From `port.onmessage` (never from `process`): `ain_set_flag`; for speccomp, write curves
+//!    into `ain_curves_ptr()` (`f64`, `CURVE_FIELDS` per curve) then `ain_set_curves(n)`.
+//! 6. Viz: when `ain_viz_seq()` changed, copy `ain_viz_len()` floats from each `ain_viz_ptr(i)`
+//!    (buffers are `ain_viz_cap()` long; the length can change, e.g. speccomp's band count).
 //!
 //! No wasm-bindgen, no imports, no strings across the boundary (decision D2).
 #![cfg_attr(target_arch = "wasm32", no_std)]
@@ -21,14 +24,18 @@
 extern crate alloc;
 
 use ain_cliplim::Cliplim;
+use ain_speccomp::{CURVE_FIELDS, Curve, MAX_CURVES, Quality, Speccomp};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
 /// Bump when any export's meaning changes. The shim checks it.
-pub const ABI_VERSION: u32 = 1;
+/// v2: `ain_init` takes `option`; `ain_viz_cap`; curves exports (speccomp).
+pub const ABI_VERSION: u32 = 2;
 
 pub const DEVICE_CLIPLIM: u32 = 1;
+/// option: 0 = low quality (2048/512), 1 = high (4096/1024)
+pub const DEVICE_SPECCOMP: u32 = 2;
 
 pub const MAX_PARAMS: usize = 32;
 /// Largest block `ain_init` accepts (Web Audio's render quantum is 128; `renderSizeHint`
@@ -55,6 +62,7 @@ pub const ERR_NOT_INIT: i32 = -4;
 enum Device {
     None,
     Cliplim(Cliplim),
+    Speccomp(Speccomp),
 }
 
 struct State {
@@ -65,6 +73,7 @@ struct State {
     out_l: Vec<f32>,
     out_r: Vec<f32>,
     params: [f32; MAX_PARAMS],
+    curves_stage: [f64; MAX_CURVES * CURVE_FIELDS],
 }
 
 struct Global(UnsafeCell<State>);
@@ -81,6 +90,7 @@ static STATE: Global = Global(UnsafeCell::new(State {
     out_l: Vec::new(),
     out_r: Vec::new(),
     params: [0.0; MAX_PARAMS],
+    curves_stage: [0.0; MAX_CURVES * CURVE_FIELDS],
 }));
 
 #[allow(clippy::mut_from_ref)]
@@ -96,7 +106,7 @@ pub extern "C" fn ain_abi_version() -> u32 {
 
 /// Allocate the device and the I/O buffers, then seal the allocator.
 #[unsafe(no_mangle)]
-pub extern "C" fn ain_init(device: u32, sample_rate: f64, max_block: u32) -> i32 {
+pub extern "C" fn ain_init(device: u32, sample_rate: f64, max_block: u32, option: u32) -> i32 {
     let s = st();
     if !matches!(s.device, Device::None) {
         return ERR_ALREADY_INIT;
@@ -107,6 +117,14 @@ pub extern "C" fn ain_init(device: u32, sample_rate: f64, max_block: u32) -> i32
     }
     s.device = match device {
         DEVICE_CLIPLIM => Device::Cliplim(Cliplim::new(sample_rate)),
+        DEVICE_SPECCOMP => {
+            let q = if option == 1 {
+                Quality::High
+            } else {
+                Quality::Low
+            };
+            Device::Speccomp(Speccomp::new(sample_rate, q))
+        }
         _ => return ERR_UNKNOWN_DEVICE,
     };
     let n = max_block as usize;
@@ -153,6 +171,11 @@ pub extern "C" fn ain_set_flag(key: u32, value: u32) {
             FLAG_VIZ => d.viz = on,
             _ => {}
         },
+        Device::Speccomp(d) => match key {
+            FLAG_ON => d.on = on,
+            FLAG_VIZ => d.viz = on,
+            _ => {}
+        },
         Device::None => {}
     }
 }
@@ -181,11 +204,23 @@ pub extern "C" fn ain_process(n: u32, flags: u32) -> i32 {
             d.process(&s.in_l[..n], &s.in_r[..n], &mut s.out_l[..n], out_r, &p);
             OK
         }
+        Device::Speccomp(d) => {
+            let p = ain_speccomp::Params::from_slice(&s.params[..ain_speccomp::Params::COUNT]);
+            let out_r = if stereo {
+                Some(&mut s.out_r[..n])
+            } else {
+                None
+            };
+            d.process(&s.in_l[..n], &s.in_r[..n], &mut s.out_l[..n], out_r, &p);
+            OK
+        }
         Device::None => ERR_NOT_INIT,
     }
 }
 
-/// Viz history `which` (0 = input, 1 = output), `ain_viz_len()` floats, oldest first.
+/// Viz buffer `which` (posted as `a` / `b`). cliplim: input / output peak history, oldest
+/// first. speccomp: band envelope (0..1 over −60..0 dBFS) / band GR (0..1 over 0..24 dB).
+/// Fixed address, `ain_viz_cap()` long; the first `ain_viz_len()` are current.
 #[unsafe(no_mangle)]
 pub extern "C" fn ain_viz_ptr(which: u32) -> *const f32 {
     match &st().device {
@@ -196,14 +231,33 @@ pub extern "C" fn ain_viz_ptr(which: u32) -> *const f32 {
                 d.viz_out().as_ptr()
             }
         }
+        Device::Speccomp(d) => {
+            if which == 0 {
+                d.viz_env().as_ptr()
+            } else {
+                d.viz_gr().as_ptr()
+            }
+        }
         Device::None => core::ptr::null(),
     }
 }
 
+/// Length of each viz buffer (the most `ain_viz_len()` can be).
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_viz_cap() -> u32 {
+    match &st().device {
+        Device::Cliplim(_) => ain_cliplim::VIZ_BINS as u32,
+        Device::Speccomp(_) => ain_speccomp::MAX_BANDS as u32,
+        Device::None => 0,
+    }
+}
+
+/// Valid values in each viz buffer as of the last update.
 #[unsafe(no_mangle)]
 pub extern "C" fn ain_viz_len() -> u32 {
     match &st().device {
         Device::Cliplim(_) => ain_cliplim::VIZ_BINS as u32,
+        Device::Speccomp(d) => d.viz_len() as u32,
         Device::None => 0,
     }
 }
@@ -213,8 +267,36 @@ pub extern "C" fn ain_viz_len() -> u32 {
 pub extern "C" fn ain_viz_seq() -> u32 {
     match &st().device {
         Device::Cliplim(d) => d.viz_seq(),
+        Device::Speccomp(d) => d.viz_seq(),
         Device::None => 0,
     }
+}
+
+/// Staging area for speccomp's dynamic nodes: `MAX_CURVES × CURVE_FIELDS` `f64`s,
+/// `[on, freq, q, threshold, range, ratio]` per curve (JS values; NaN = undefined).
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_curves_ptr() -> *mut f64 {
+    st().curves_stage.as_mut_ptr()
+}
+
+/// Apply the first `n` staged curves (clamped to `MAX_CURVES`). No-op for other devices.
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_set_curves(n: u32) {
+    let s = st();
+    if let Device::Speccomp(d) = &mut s.device {
+        let n = (n as usize).min(MAX_CURVES);
+        let mut tmp = [Curve::from_fields(&[0.0; CURVE_FIELDS]); MAX_CURVES];
+        for (i, c) in tmp.iter_mut().enumerate().take(n) {
+            *c = Curve::from_fields(&s.curves_stage[i * CURVE_FIELDS..(i + 1) * CURVE_FIELDS]);
+        }
+        d.set_curves(&tmp[..n]);
+    }
+}
+
+/// Most curves `ain_set_curves` keeps.
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_max_curves() -> u32 {
+    MAX_CURVES as u32
 }
 
 /// Runtime for the wasm build: an init-only bump allocator and a trapping panic handler.
@@ -286,10 +368,10 @@ mod tests {
     #[test]
     fn abi_roundtrip_matches_direct_device() {
         assert_eq!(ain_process(128, PROC_STEREO_OUT), ERR_NOT_INIT);
-        assert_eq!(ain_init(99, 44100.0, 128), ERR_UNKNOWN_DEVICE);
-        assert_eq!(ain_init(DEVICE_CLIPLIM, 44100.0, 0), ERR_BAD_ARGS);
-        assert_eq!(ain_init(DEVICE_CLIPLIM, 44100.0, 128), OK);
-        assert_eq!(ain_init(DEVICE_CLIPLIM, 44100.0, 128), ERR_ALREADY_INIT);
+        assert_eq!(ain_init(99, 44100.0, 128, 0), ERR_UNKNOWN_DEVICE);
+        assert_eq!(ain_init(DEVICE_CLIPLIM, 44100.0, 0, 0), ERR_BAD_ARGS);
+        assert_eq!(ain_init(DEVICE_CLIPLIM, 44100.0, 128, 0), OK);
+        assert_eq!(ain_init(DEVICE_SPECCOMP, 44100.0, 128, 0), ERR_ALREADY_INIT);
         assert_eq!(ain_viz_len(), 64);
 
         let p = ain_cliplim::Params::default();
