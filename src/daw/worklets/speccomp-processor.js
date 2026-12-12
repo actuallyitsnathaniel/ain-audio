@@ -63,6 +63,7 @@ function fft(re, im, inverse) {
 
 function createChannel(fftSize, hop, nBands) {
   return {
+    levelScale: 0, // set by the processor from its window (levelScaleFor)
     inFifo: new Float32Array(fftSize),
     outFifo: new Float32Array(fftSize),
     outQueue: new Float32Array(hop),
@@ -93,6 +94,20 @@ function buildBandMap(fftSize, sampleRate, nBands) {
   }
   edges[nBands] = half;
   return edges;
+}
+
+/**
+ * Scale from a band's raw FFT power (Σ|X_k|² over its one-sided bins) to the mean-square
+ * of the band-limited time signal: 2 / (N · Σw²). With it, a full-scale-referenced level
+ * comes out in dBFS RMS — a 0.3-amplitude sine reads −13.5 dB, the bands sum to the total
+ * power, and `threshold` (dB) means what it says. Before this the level was the mean of raw
+ * bin magnitudes, ~54 dB hot at fftSize 2048 (~60 dB at 4096), so the threshold acted ~54 dB
+ * lower and most material hit the 48 dB range cap.
+ */
+function levelScaleFor(window) {
+  let sumSq = 0;
+  for (let i = 0; i < window.length; i++) sumSq += window[i] * window[i];
+  return 2 / (window.length * sumSq);
 }
 
 function db2lin(db) {
@@ -147,14 +162,14 @@ function processFrame(ch, window, fftSize, hop, edges, params, curveAt) {
     const i0 = edges[b];
     const i1 = edges[b + 1];
     let sum = 0;
-    let n = 0;
     for (let k = i0; k < i1; k++) {
       const mr = re[k];
       const mi = im[k];
       sum += mr * mr + mi * mi;
-      n++;
     }
-    const rms = Math.sqrt(sum / Math.max(1, n));
+    // band level as the RMS of the band-limited signal, in absolute (dBFS-comparable)
+    // units: Parseval with the analysis window — see levelScaleFor()
+    const rms = Math.sqrt(sum * ch.levelScale);
     // envelope on linear magnitude
     const coef = rms > env[b] ? atkCoef : relCoef;
     env[b] = coef * env[b] + (1 - coef) * rms;
@@ -223,14 +238,14 @@ function measureEnvOnly(ch, window, fftSize, edges, attack, release, hopSec) {
     const i0 = edges[b];
     const i1 = edges[b + 1];
     let sum = 0;
-    let n = 0;
     for (let k = i0; k < i1; k++) {
       const mr = re[k];
       const mi = im[k];
       sum += mr * mr + mi * mi;
-      n++;
     }
-    const rms = Math.sqrt(sum / Math.max(1, n));
+    // band level as the RMS of the band-limited signal, in absolute (dBFS-comparable)
+    // units: Parseval with the analysis window — see levelScaleFor()
+    const rms = Math.sqrt(sum * ch.levelScale);
     const coef = rms > env[b] ? atkCoef : relCoef;
     env[b] = coef * env[b] + (1 - coef) * rms;
     grDb[b] = 0;
@@ -259,11 +274,17 @@ class AinSpeccompProcessor extends AudioWorkletProcessor {
     this.fftSize = preset.fftSize;
     this.hop = preset.hop;
     this.window = makeHann(this.fftSize);
-    this.olaGain = (2 * this.hop) / this.fftSize;
+    // overlap-add normalization for Hann analysis × Hann synthesis: the squared windows
+    // overlapping at any sample sum to Σw² / hop (= 1.5 at 4× overlap), so the gain is its
+    // inverse. The old 2·hop/N (= 0.5) reconstructed at 0.75 → −2.5 dB even at ratio 1.
+    let winSq = 0;
+    for (let i = 0; i < this.fftSize; i++) winSq += this.window[i] * this.window[i];
+    this.olaGain = this.hop / winSq;
     this.nBands = 24;
     this.edges = buildBandMap(this.fftSize, sampleRate, this.nBands);
     this.L = createChannel(this.fftSize, this.hop, 48);
     this.R = createChannel(this.fftSize, this.hop, 48);
+    this.L.levelScale = this.R.levelScale = levelScaleFor(this.window);
     this._on = true;
     this._viz = false;
     this._vizCountdown = 0;

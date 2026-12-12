@@ -328,6 +328,16 @@ decision; defer).
 6. \( Y(k) = g_k \cdot X(k) \) (phase unchanged).
 7. ISTFT / OLA; parallel dry via wrapper `mix`.
 
+**Level calibration (must hold for `threshold` to mean dBFS).** Step 3's band level is the RMS of
+the band-limited signal, from the raw FFT power with Parseval and the analysis window:
+\( \text{level}_b = \sqrt{ \tfrac{2}{N \sum w^2} \sum_{k \in b} |X_k|^2 } \) — summed over the
+band's bins, not averaged. A 0.3-amplitude sine reads −13.5 dB in either quality preset, and the
+band levels add up to the total power (`levelScaleFor()` in `speccomp-processor.js`). The OLA gain
+is `hop / Σw²` (Hann analysis × Hann synthesis), so `ratio: 1` is transparent. Until Dec 2026 the
+level was the mean of raw bin magnitudes (~54 dB hot at 2048, ~60 dB at 4096) and the OLA gain
+was `2·hop/N` (−2.5 dB), so the threshold acted ~54 dB lower and most material hit the 48 dB range
+cap. `npm run dsp:golden` pins the calibrated behaviour.
+
 ### 5.5. Phases
 
 1. Fixed ~24-band spectral compressor, quality `low` only.
