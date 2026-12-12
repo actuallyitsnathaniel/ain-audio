@@ -46,7 +46,8 @@ export type AudioNudgeId =
   | "scriptProcessor"
   | "hitch"
   | "monitorTip"
-  | "outputSink";
+  | "outputSink"
+  | "nothingArmed";
 
 export type AudioNudge = {
   id: AudioNudgeId;

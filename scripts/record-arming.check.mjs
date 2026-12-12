@@ -11,6 +11,8 @@
  *   B) 600 ms prompt: ● then ■ during the prompt → nothing starts after it resolves
  *   C) 600 ms prompt: ● → take + transport start once it resolves; ■ stops
  *   D) 600 ms prompt: ● ● (second press during the prompt) → cancelled, nothing starts
+ *   E) empty session (no tracks): ● shows the "nothing to record into" nudge;
+ *      adding + arming a track clears it
  *
  * Needs the app to render: copy .env.example → .env.local (public Sanity ids).
  *
@@ -141,6 +143,33 @@ try {
     await wait(1200);
     results.D = await st();
     expect(!results.D.recording && !results.D.playing && !results.D.arming, "D: second ● during the prompt did not cancel");
+    await page.close();
+  }
+  // E) nothing to record into
+  {
+    const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
+    await page.goto(base + "/studio", { waitUntil: "domcontentloaded" });
+    await page.locator(REC).first().waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => window.__ainEngine, null, { timeout: 15000 });
+    await page.evaluate(() => {
+      const e = window.__ainEngine;
+      for (const t of [...e.arrangement.tracks]) e.removeTrack(t.id);
+    });
+    const nudge = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[role="status"]')].some((n) => /Nothing to record/.test(n.textContent || "")),
+      );
+    await page.locator(REC).first().click({ timeout: 3000 });
+    await page.waitForTimeout(300);
+    const shown = await nudge();
+    await page.evaluate(() => {
+      const e = window.__ainEngine;
+      e.armChannel(e.addTrack("midi").id);
+    });
+    await page.waitForTimeout(300);
+    results.E = { nudgeShown: shown, clearedOnArm: !(await nudge()) };
+    expect(shown, "E: ● with nothing to record into gave no feedback");
+    expect(results.E.clearedOnArm, "E: nudge did not clear after arming a track");
     await page.close();
   }
 } catch (e) {
