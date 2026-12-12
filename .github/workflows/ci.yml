@@ -25,6 +25,35 @@ jobs:
       - run: npm run lint -- --max-warnings 0
       - run: npm run build
 
+  rust:
+    name: rust dsp · native tests · wasm reproducible
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # the version pinned in dsp/rust-toolchain.toml; install it (with the wasm target)
+      # before rust-cache, whose key includes the rustc version
+      - name: Rust toolchain
+        working-directory: dsp
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" \
+            --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dsp -> target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: cd dsp && cargo fmt --all --check
+      # native tests run every device under assert_no_alloc + the denormal-tail test; clippy -D warnings
+      - run: npm run dsp:test
+      - run: cd dsp && cargo clippy --target wasm32-unknown-unknown -p ain-dsp-wasm --locked -- -D warnings
+      # the committed src/daw/dsp/ain_dsp.wasm must be byte-identical to a fresh build of dsp/
+      - run: npm run dsp:build -- --check
+
   browser-checks:
     name: browser checks (real engine in Chromium)
     needs: verify
@@ -59,6 +88,10 @@ jobs:
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
       # (tolerance-based — CI's Chromium differs from the one the golden was made with)
       - run: npm run dsp:golden
+      # Rust/WASM ports vs their JS processors: peak |JS − WASM| ≤ −120 dBFS (plan §4)
+      - run: npm run dsp:null
+      # the ?dsp=wasm path in a running AudioContext, the 404 fallback, and the JS default
+      - run: npm run check:dsp-wasm-live
       # exit 2 = inconclusive: the runner itself had audio underruns in every attempt
       # (shared CPU). A real click fails every clean attempt and exits 1.
       - name: check:fx-rewire-click

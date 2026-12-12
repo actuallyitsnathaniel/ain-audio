@@ -1,0 +1,8 @@
+[target.wasm32-unknown-unknown]
+rustflags = [
+  # simd128: Chrome 91+, Firefox 89+, Safari 16.4+.
+  "-C", "target-feature=+simd128",
+  # One instance per device node. The default 1 MiB shadow stack would make every
+  # instance cost >1 MiB; the DSP path needs a few KiB.
+  "-C", "link-arg=-zstack-size=65536",
+]

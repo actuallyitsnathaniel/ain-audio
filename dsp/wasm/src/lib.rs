@@ -1,0 +1,323 @@
+//! `ain_dsp.wasm`: one module for every ain DSP device, behind a flat C ABI.
+//!
+//! **Instance model (plan 1.2).** The main thread compiles the module once and hands the
+//! `WebAssembly.Module` to each `AudioWorkletNode`; every processor instantiates its own
+//! instance, i.e. its own linear memory and its own single device. That's why the state
+//! below is one global: one instance = one device.
+//!
+//! **Call sequence (the shim contract, see `src/daw/worklets/wasm-device-processor.js`):**
+//! 1. `ain_abi_version()` — refuse to run on a mismatch.
+//! 2. `ain_init(device, sample_rate, max_block)` — allocates *everything*, then seals the
+//!    allocator: any later allocation fails and traps instead of growing memory. So the
+//!    `memory.buffer` the shim views after init never detaches.
+//! 3. `ain_in_ptr(ch)` / `ain_out_ptr(ch)` / `ain_params_ptr()` — the shim builds its
+//!    `Float32Array` views once.
+//! 4. Per quantum: copy input in, write params, `ain_process(n, flags)`, copy output out.
+//! 5. `ain_set_flag` from `port.onmessage` (never from `process`).
+//!
+//! No wasm-bindgen, no imports, no strings across the boundary (decision D2).
+#![cfg_attr(target_arch = "wasm32", no_std)]
+
+extern crate alloc;
+
+use ain_cliplim::Cliplim;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::UnsafeCell;
+
+/// Bump when any export's meaning changes. The shim checks it.
+pub const ABI_VERSION: u32 = 1;
+
+pub const DEVICE_CLIPLIM: u32 = 1;
+
+pub const MAX_PARAMS: usize = 32;
+/// Largest block `ain_init` accepts (Web Audio's render quantum is 128; `renderSizeHint`
+/// can raise it).
+pub const MAX_BLOCK_LIMIT: u32 = 4096;
+
+/// `ain_set_flag` keys.
+pub const FLAG_ON: u32 = 0;
+pub const FLAG_VIZ: u32 = 1;
+
+/// `ain_process` flags.
+pub const PROC_STEREO_OUT: u32 = 1;
+
+/// Status codes (`ain_init`, `ain_process`).
+pub const OK: i32 = 0;
+pub const ERR_UNKNOWN_DEVICE: i32 = -1;
+pub const ERR_ALREADY_INIT: i32 = -2;
+pub const ERR_BAD_ARGS: i32 = -3;
+pub const ERR_NOT_INIT: i32 = -4;
+
+// One device per instance, created once in `ain_init`: the size difference between
+// variants costs nothing, and boxing would add an indirection to every `process`.
+#[allow(clippy::large_enum_variant)]
+enum Device {
+    None,
+    Cliplim(Cliplim),
+}
+
+struct State {
+    device: Device,
+    max_block: usize,
+    in_l: Vec<f32>,
+    in_r: Vec<f32>,
+    out_l: Vec<f32>,
+    out_r: Vec<f32>,
+    params: [f32; MAX_PARAMS],
+}
+
+struct Global(UnsafeCell<State>);
+// SAFETY: a wasm instance is single-threaded and the exports below are never re-entered
+// (the shim calls them one at a time from one AudioWorkletProcessor). Native tests that
+// use the ABI run it from one test function.
+unsafe impl Sync for Global {}
+
+static STATE: Global = Global(UnsafeCell::new(State {
+    device: Device::None,
+    max_block: 0,
+    in_l: Vec::new(),
+    in_r: Vec::new(),
+    out_l: Vec::new(),
+    out_r: Vec::new(),
+    params: [0.0; MAX_PARAMS],
+}));
+
+#[allow(clippy::mut_from_ref)]
+fn st() -> &'static mut State {
+    // SAFETY: see `Global`; each export takes this borrow once and drops it on return.
+    unsafe { &mut *STATE.0.get() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_abi_version() -> u32 {
+    ABI_VERSION
+}
+
+/// Allocate the device and the I/O buffers, then seal the allocator.
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_init(device: u32, sample_rate: f64, max_block: u32) -> i32 {
+    let s = st();
+    if !matches!(s.device, Device::None) {
+        return ERR_ALREADY_INIT;
+    }
+    if !(8000.0..=768_000.0).contains(&sample_rate) || max_block == 0 || max_block > MAX_BLOCK_LIMIT
+    {
+        return ERR_BAD_ARGS;
+    }
+    s.device = match device {
+        DEVICE_CLIPLIM => Device::Cliplim(Cliplim::new(sample_rate)),
+        _ => return ERR_UNKNOWN_DEVICE,
+    };
+    let n = max_block as usize;
+    s.max_block = n;
+    s.in_l = vec![0.0; n];
+    s.in_r = vec![0.0; n];
+    s.out_l = vec![0.0; n];
+    s.out_r = vec![0.0; n];
+    rt::seal();
+    OK
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_in_ptr(ch: u32) -> *mut f32 {
+    let s = st();
+    if ch == 0 {
+        s.in_l.as_mut_ptr()
+    } else {
+        s.in_r.as_mut_ptr()
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_out_ptr(ch: u32) -> *mut f32 {
+    let s = st();
+    if ch == 0 {
+        s.out_l.as_mut_ptr()
+    } else {
+        s.out_r.as_mut_ptr()
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_params_ptr() -> *mut f32 {
+    st().params.as_mut_ptr()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_set_flag(key: u32, value: u32) {
+    let on = value != 0;
+    match &mut st().device {
+        Device::Cliplim(d) => match key {
+            FLAG_ON => d.on = on,
+            FLAG_VIZ => d.viz = on,
+            _ => {}
+        },
+        Device::None => {}
+    }
+}
+
+/// Process `n` frames from the input buffers into the output buffers.
+/// Without `PROC_STEREO_OUT` only the left output is written (mono output node).
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_process(n: u32, flags: u32) -> i32 {
+    let s = st();
+    if matches!(s.device, Device::None) {
+        return ERR_NOT_INIT;
+    }
+    let n = n as usize;
+    if n > s.max_block {
+        return ERR_BAD_ARGS;
+    }
+    let stereo = flags & PROC_STEREO_OUT != 0;
+    match &mut s.device {
+        Device::Cliplim(d) => {
+            let p = ain_cliplim::Params::from_slice(&s.params[..ain_cliplim::Params::COUNT]);
+            let out_r = if stereo {
+                Some(&mut s.out_r[..n])
+            } else {
+                None
+            };
+            d.process(&s.in_l[..n], &s.in_r[..n], &mut s.out_l[..n], out_r, &p);
+            OK
+        }
+        Device::None => ERR_NOT_INIT,
+    }
+}
+
+/// Viz history `which` (0 = input, 1 = output), `ain_viz_len()` floats, oldest first.
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_viz_ptr(which: u32) -> *const f32 {
+    match &st().device {
+        Device::Cliplim(d) => {
+            if which == 0 {
+                d.viz_in().as_ptr()
+            } else {
+                d.viz_out().as_ptr()
+            }
+        }
+        Device::None => core::ptr::null(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_viz_len() -> u32 {
+    match &st().device {
+        Device::Cliplim(_) => ain_cliplim::VIZ_BINS as u32,
+        Device::None => 0,
+    }
+}
+
+/// Changes whenever the viz histories changed; the shim posts only then.
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_viz_seq() -> u32 {
+    match &st().device {
+        Device::Cliplim(d) => d.viz_seq(),
+        Device::None => 0,
+    }
+}
+
+/// Runtime for the wasm build: an init-only bump allocator and a trapping panic handler.
+#[cfg(target_arch = "wasm32")]
+mod rt {
+    use core::alloc::{GlobalAlloc, Layout};
+    use core::arch::wasm32;
+    use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+
+    const PAGE: usize = 65536;
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    static SEALED: AtomicBool = AtomicBool::new(false);
+
+    /// Arena allocator for `ain_init`. Memory past the module's initial size is handed
+    /// out in order and never freed (an instance hosts one device for its whole life).
+    /// After `seal()` every allocation fails → the Rust alloc-error path panics → trap.
+    /// The per-block path therefore *cannot* allocate or grow memory in production;
+    /// native tests catch it earlier with `assert_no_alloc`.
+    struct InitArena;
+
+    unsafe impl GlobalAlloc for InitArena {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            if SEALED.load(Relaxed) {
+                return core::ptr::null_mut();
+            }
+            let mut next = NEXT.load(Relaxed);
+            if next == 0 {
+                next = wasm32::memory_size(0) * PAGE; // above stack, data and __heap_base
+            }
+            let start = (next + l.align() - 1) & !(l.align() - 1);
+            let Some(end) = start.checked_add(l.size()) else {
+                return core::ptr::null_mut();
+            };
+            let have = wasm32::memory_size(0) * PAGE;
+            if end > have && wasm32::memory_grow(0, (end - have).div_ceil(PAGE)) == usize::MAX {
+                return core::ptr::null_mut();
+            }
+            NEXT.store(end, Relaxed);
+            start as *mut u8
+        }
+        unsafe fn dealloc(&self, _: *mut u8, _: Layout) {}
+    }
+
+    #[global_allocator]
+    static ALLOC: InitArena = InitArena;
+
+    #[panic_handler]
+    fn panic(_: &core::panic::PanicInfo) -> ! {
+        wasm32::unreachable()
+    }
+
+    pub fn seal() {
+        SEALED.store(true, Relaxed);
+    }
+}
+
+/// Native builds (tests) use the system allocator; sealing is a no-op there because
+/// `assert_no_alloc` enforces the same rule more strictly.
+#[cfg(not(target_arch = "wasm32"))]
+mod rt {
+    pub fn seal() {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The whole ABI in one test: the state is a process-wide global.
+    #[test]
+    fn abi_roundtrip_matches_direct_device() {
+        assert_eq!(ain_process(128, PROC_STEREO_OUT), ERR_NOT_INIT);
+        assert_eq!(ain_init(99, 44100.0, 128), ERR_UNKNOWN_DEVICE);
+        assert_eq!(ain_init(DEVICE_CLIPLIM, 44100.0, 0), ERR_BAD_ARGS);
+        assert_eq!(ain_init(DEVICE_CLIPLIM, 44100.0, 128), OK);
+        assert_eq!(ain_init(DEVICE_CLIPLIM, 44100.0, 128), ERR_ALREADY_INIT);
+        assert_eq!(ain_viz_len(), 64);
+
+        let p = ain_cliplim::Params::default();
+        let block: Vec<f32> = (0..128).map(|i| ((i as f32) * 0.21).sin() * 1.3).collect();
+        let mut direct = Cliplim::new(44100.0);
+        let (mut dl, mut dr) = (vec![0.0; 128], vec![0.0; 128]);
+
+        // SAFETY: pointers come from the exports above, buffers are 128 long.
+        let (inl, inr, outl, outr, prm) = unsafe {
+            (
+                core::slice::from_raw_parts_mut(ain_in_ptr(0), 128),
+                core::slice::from_raw_parts_mut(ain_in_ptr(1), 128),
+                core::slice::from_raw_parts(ain_out_ptr(0), 128),
+                core::slice::from_raw_parts(ain_out_ptr(1), 128),
+                core::slice::from_raw_parts_mut(ain_params_ptr(), MAX_PARAMS),
+            )
+        };
+        prm[..6].copy_from_slice(&[p.ceiling, p.soft, p.preserve, p.lookahead, p.release, p.mix]);
+        for _ in 0..20 {
+            inl.copy_from_slice(&block);
+            inr.copy_from_slice(&block);
+            assert_eq!(ain_process(128, PROC_STEREO_OUT), OK);
+            direct.process(&block, &block, &mut dl, Some(&mut dr), &p);
+            assert_eq!(outl, &dl[..]);
+            assert_eq!(outr, &dr[..]);
+        }
+        assert_eq!(ain_process(129, PROC_STEREO_OUT), ERR_BAD_ARGS);
+        ain_set_flag(FLAG_ON, 0);
+        assert_eq!(ain_process(128, 0), OK);
+    }
+}

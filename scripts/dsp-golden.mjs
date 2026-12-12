@@ -18,12 +18,16 @@
  *   node scripts/dsp-golden.mjs --update   re-render and overwrite the golden file
  *   node scripts/dsp-golden.mjs --perf     time 20 s of offline render per device (×realtime)
  *   node scripts/dsp-golden.mjs --perf --write   …and write docs/refactor/PERF.md
+ *   node scripts/dsp-golden.mjs --null     JS vs Rust/WASM null test for every ported device
+ *                                          (plan §4): same signals, same OfflineAudioContext
+ *                                          setup; peak |JS − WASM| must be ≤ −120 dBFS, and the
+ *                                          WASM shim's parameter descriptors must match the JS
+ *                                          processor's. --perf also times the WASM versions.
  *
  * Options: --base=http://127.0.0.1:3000 · CHROME=/path/to/chrome · --only=centinel,cliplim
  *
- * Needs `npm run dev` running. When a device is ported to WASM, render the JS and WASM
- * versions with the same signals and null-test them directly (plan §4); this file
- * guards the JS behaviour until then.
+ * Needs `npm run dev` running. Golden renders always use the JS processors: they pin the
+ * reference behaviour, and the null test proves each WASM port matches that reference.
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -61,6 +65,9 @@ const RENDERS = [
   },
 ].filter((r) => !only || only.includes(r.device));
 const SIGNALS = ["vox", "drums", "sweep"];
+// Devices with a Rust/WASM port (src/daw/dsp-wasm.ts WASM_PROCESSORS): JS name → WASM name.
+const PORTED = { cliplim: ["ain-cliplim", "ain-cliplim-wasm"] };
+const NULL_FLOOR_DB = -120; // plan §4: bit-near-identical
 
 const browser = await chromium.launch({
   ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}),
@@ -72,9 +79,9 @@ await page.goto(base + "/robots.txt", { waitUntil: "domcontentloaded" });
 const chromeVersion = browser.version();
 
 // ── in-page renderer ──
-async function renderInPage({ device, params, signal, seconds, fingerprint }) {
+async function renderInPage({ device, params, signal, seconds, fingerprint, impl = "js", nullTest = false }) {
   return page.evaluate(
-    async ({ base, device, params, signal, seconds, fingerprint }) => {
+    async ({ base, device, params, signal, seconds, fingerprint, impl, nullTest }) => {
       const SR = 44100;
       const len = Math.round(seconds * SR);
 
@@ -129,28 +136,68 @@ async function renderInPage({ device, params, signal, seconds, fingerprint }) {
         },
       };
 
-      const off = new OfflineAudioContext(2, len, SR);
-      for (const n of ["centinel", "impartialer", "speccomp", "cliplim"])
-        await off.audioWorklet.addModule(base + `/src/daw/worklets/${n}-processor.js`);
-      const { FX_DEVICES } = await import(base + "/src/daw/fx-devices.ts");
-      const def = FX_DEVICES[device];
-      const p = { ...def.defaults(), on: true, ...params };
-      const nodes = def.build(off);
-      nodes.apply(p, off, 120);
-
       const sig = gen[signal](len);
-      const buf = off.createBuffer(2, len, SR);
-      buf.copyToChannel(sig, 0);
-      buf.copyToChannel(sig, 1);
-      const src = off.createBufferSource();
-      src.buffer = buf;
-      src.connect(nodes.in);
-      nodes.out.connect(off.destination);
-      src.start(0);
+      const { FX_DEVICES } = await import(base + "/src/daw/fx-devices.ts");
+      const dw = await import(base + "/src/daw/dsp-wasm.ts");
 
-      const t0 = performance.now();
-      const out = await off.startRendering();
-      const ms = performance.now() - t0;
+      const settleUrl = URL.createObjectURL(new Blob([`registerProcessor("ain-golden-settle", class extends AudioWorkletProcessor {
+        constructor() { super(); this.port.onmessage = () => this.port.postMessage(1); }
+        process() { return false; }
+      });`], { type: "text/javascript" }));
+
+      async function renderWith(which) {
+        const off = new OfflineAudioContext(2, len, SR);
+        for (const n of ["centinel", "impartialer", "speccomp", "cliplim"])
+          await off.audioWorklet.addModule(base + `/src/daw/worklets/${n}-processor.js`);
+        dw.setDspImpl(which);
+        // the app's own loader (compile once + register the shim in this context)
+        if (which === "wasm" && !(await dw.ensureWasmDsp(off))) throw new Error("ain_dsp.wasm / shim failed to load");
+        const before = dw.dspWasmStats().wasmNodesBuilt;
+        const def = FX_DEVICES[device];
+        const p = { ...def.defaults(), on: true, ...params };
+        const nodes = def.build(off);
+        nodes.apply(p, off, 120);
+        const built = dw.dspWasmStats().wasmNodesBuilt - before;
+        // Settle: apply() delivers key/scale/mode/on/viz through port.postMessage, which is
+        // async. Without this, *which block* a config lands in depends on thread timing (the
+        // render starts immediately), so variants that set a key weren't deterministic. A
+        // round-trip through a worklet processor posted after apply() guarantees the
+        // worklet thread has run every earlier message task before rendering starts.
+        await off.audioWorklet.addModule(settleUrl);
+        const probe = new AudioWorkletNode(off, "ain-golden-settle");
+        await new Promise((r) => { probe.port.onmessage = r; probe.port.postMessage(0); });
+        // guard against a silently-JS "WASM" render (which would null-test perfectly)
+        if (which === "wasm" && built < 1) throw new Error(`${device}: WASM path not taken`);
+        if (which === "js" && built !== 0) throw new Error(`${device}: JS render used WASM`);
+
+        const buf = off.createBuffer(2, len, SR);
+        buf.copyToChannel(sig, 0);
+        buf.copyToChannel(sig, 1);
+        const src = off.createBufferSource();
+        src.buffer = buf;
+        src.connect(nodes.in);
+        nodes.out.connect(off.destination);
+        src.start(0);
+        const t0 = performance.now();
+        const rendered = await off.startRendering();
+        return { rendered, ms: performance.now() - t0 };
+      }
+
+      if (nullTest) {
+        const a = (await renderWith("js")).rendered, b = (await renderWith("wasm")).rendered;
+        let peak = 0, at = -1, refPeak = 0;
+        for (let ch = 0; ch < 2; ch++) {
+          const x = a.getChannelData(ch), y = b.getChannelData(ch);
+          for (let i = 0; i < len; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            if (d > peak) { peak = d; at = i; }
+            refPeak = Math.max(refPeak, Math.abs(x[i]));
+          }
+        }
+        return { peak, at, refPeak };
+      }
+
+      const { rendered: out, ms } = await renderWith(impl);
       if (!fingerprint) return { ms, seconds };
 
       const L = out.getChannelData(0), R = out.getChannelData(1);
@@ -210,7 +257,32 @@ async function renderInPage({ device, params, signal, seconds, fingerprint }) {
       const rms = Math.round(10 * Math.log10(sumSq / (2 * len) + 1e-20) * 100) / 100; // 0.01 dB
       return { ms, hash, rms, peak: Math.round(peak * 1e4) / 1e4, blocks };
     },
-    { base, device, params, signal, seconds, fingerprint },
+    { base, device, params, signal, seconds, fingerprint, impl, nullTest },
+  );
+}
+
+/** WASM shim descriptors must equal the JS processor's (names, defaults, ranges, order). */
+async function descriptorDrift() {
+  return page.evaluate(
+    async ({ base, PORTED }) => {
+      const dw = await import(base + "/src/daw/dsp-wasm.ts");
+      const mod = await dw.loadDspModule();
+      if (!mod) return ["ain_dsp.wasm failed to load"];
+      const off = new OfflineAudioContext(2, 128, 44100);
+      const out = [];
+      for (const [dev, [jsName, wasmName]] of Object.entries(PORTED)) {
+        await off.audioWorklet.addModule(base + `/src/daw/worklets/${dev}-processor.js`);
+        dw.setDspImpl("wasm");
+        if (!(await dw.ensureWasmDsp(off))) return ["WASM shim failed to load"];
+        const desc = (n) =>
+          [...n.parameters].map(([k, p]) => `${k}:${p.defaultValue}:${p.minValue}:${p.maxValue}:${p.automationRate}`);
+        const a = desc(new AudioWorkletNode(off, jsName, { outputChannelCount: [2] }));
+        const b = desc(new AudioWorkletNode(off, wasmName, { outputChannelCount: [2], processorOptions: { module: mod } }));
+        if (a.join("|") !== b.join("|")) out.push(`${dev}: JS [${a}] ≠ WASM [${b}]`);
+      }
+      return out;
+    },
+    { base, PORTED },
   );
 }
 
@@ -218,15 +290,35 @@ const key = (r, s) => `${r.device}/${r.variant}/${s}`;
 let exitCode = 0;
 
 try {
-  if (flag("--perf")) {
-    // ── perf: 20 s of the vox signal per device at defaults, best of 3 ──
+  if (flag("--null")) {
+    // ── null test: JS vs WASM for every ported device × variant × signal ──
+    const fails = [...(await descriptorDrift())];
+    for (const r of RENDERS.filter((x) => PORTED[x.device]))
+      for (const s of SIGNALS) {
+        const { peak, at, refPeak } = await renderInPage({ ...r, signal: s, seconds: 3, fingerprint: false, nullTest: true });
+        const db = peak === 0 ? -Infinity : 20 * Math.log10(peak);
+        const shown = peak === 0 ? "bit-exact" : `${db.toFixed(1)} dBFS (sample ${at})`;
+        console.log(`${key(r, s).padEnd(28)} peak |JS − WASM| = ${shown}   (signal peak ${refPeak.toFixed(3)})`);
+        if (refPeak < 1e-3) fails.push(`${key(r, s)}: render is silent — test is meaningless`);
+        if (db > NULL_FLOOR_DB) fails.push(`${key(r, s)}: ${db.toFixed(1)} dBFS > ${NULL_FLOOR_DB} dBFS`);
+      }
+    if (fails.length) {
+      console.error("FAIL\n  " + fails.join("\n  "));
+      exitCode = 1;
+    } else console.log("dsp-null check: ok");
+  } else if (flag("--perf")) {
+    // ── perf: 20 s of the vox signal per device at defaults, best of 3 (+ WASM ports) ──
     const rows = [];
-    for (const r of RENDERS.filter((x) => x.variant === "defaults")) {
+    const jobs = RENDERS.filter((x) => x.variant === "defaults").flatMap((r) =>
+      PORTED[r.device] ? [{ ...r, impl: "js" }, { ...r, impl: "wasm" }] : [{ ...r, impl: "js" }],
+    );
+    for (const r of jobs) {
       const times = [];
       for (let i = 0; i < 3; i++) times.push((await renderInPage({ ...r, signal: "vox", seconds: 20, fingerprint: false })).ms);
       const best = Math.min(...times);
-      rows.push({ device: r.device, bestMs: Math.round(best), xRealtime: Math.round((20000 / best) * 10) / 10 });
-      console.log(`${r.device.padEnd(12)} best ${Math.round(best)} ms for 20 s  → ${rows.at(-1).xRealtime}× realtime`);
+      const label = PORTED[r.device] ? `${r.device} (${r.impl})` : r.device;
+      rows.push({ device: label, bestMs: Math.round(best), xRealtime: Math.round((20000 / best) * 10) / 10 });
+      console.log(`${label.padEnd(18)} best ${Math.round(best)} ms for 20 s  → ${rows.at(-1).xRealtime}× realtime`);
     }
     if (flag("--write")) {
       const now = new Date().toISOString().slice(0, 10);
@@ -235,9 +327,9 @@ try {
         PERF_MD,
         `# DSP performance baseline
 
-Offline render speed of each custom DSP device at its default params, as implemented today
-(**JavaScript** AudioWorklet processors). This is the number the Rust → WASM ports must beat
-(plan §2 Phase 1.6 / 2.2).
+Offline render speed of each custom DSP device at its default params. Unmarked rows are the
+**JavaScript** AudioWorklet processors; devices with a Rust port get a \`(js)\` and a \`(wasm)\` row
+from the same run. Each port must at least match its JS row (plan §2 Phase 1.6 / 2.2).
 
 - Measured: ${now}, ${chromeVersion}, headless, \`npm run dsp:perf\`
 - Signal: 20 s of the synthetic "vox" signal (stereo, 44.1 kHz), \`OfflineAudioContext\`

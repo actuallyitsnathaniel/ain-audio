@@ -345,6 +345,40 @@ Per module, not all-or-nothing: a failed `centinel` shouldn't take `cliplim` dow
 **Invariants:** a device node is only constructed when its module is `ready` · `ready` is per
 `AudioContext` (a new context starts `unloaded`).
 
+### 10a. Rust/WASM DSP selection and loading (Phase 1, as built)
+
+`src/daw/dsp-wasm.ts`. Two layers: the **implementation** for ported devices (per page) and the
+**shim** registration (per `AudioContext`). `ensureSpectralWorklets()` awaits `ensureWasmDsp(ctx)`
+after the JS modules, so by the time FxChain builds a device both are settled.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> resolve
+  resolve: dspImpl() — ?dsp= (persisted to localStorage ain-dsp) › localStorage › "js"
+  resolve --> js: "js"
+  resolve --> wasmPending: "wasm"
+  state wasmPending {
+    [*] --> compiling: loadDspModule() — compileStreaming, else fetch+compile (once per page)
+    compiling --> shimLoading: module ok
+    shimLoading --> ready: addModule(wasm-device-processor.js) ok (once per ctx, WeakMap)
+  }
+  compiling --> js: fetch/compile failed / warn once, setDspImpl("js")
+  shimLoading --> js: addModule failed / warn once, setDspImpl("js")
+  ready --> ready: build device → wasmProcessorFor() → "ain-<device>-wasm" + {module}
+  js --> js: build device → JS processor
+```
+
+Per node, inside the worklet (`wasm-device-processor.js`): `instantiating → running → (silent
+on trap or non-zero status) | retired (dispose → process returns false)`. A node never
+switches implementation; a setting change applies to devices built afterwards.
+
+**Invariants:** a WASM node is only constructed with a compiled module in hand (`wasmProcessorFor`
+returns null otherwise → JS) · a *loading* failure degrades to the JS processor, never to
+silence; a *runtime* trap silences only that node and reports `{type:"error"}` (it can't be
+swapped mid-stream without a click) · the shim never throws from `process()` · after `ain_init` the instance's memory never
+grows (sealed allocator), so the shim's views stay valid.
+
 ## 11. Realtime bounce
 
 **As-is** — `bouncing`, `bounceId`, `_bounceCancelled`, `_bounceWake`, `_lastMixBounce`

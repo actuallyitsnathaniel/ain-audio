@@ -19,6 +19,12 @@ npm run check:docs # every ```mermaid block in docs/ + src/daw/*.md must parse (
 # the new golden in the same PR, saying why. :perf → ×realtime per device (docs/refactor/PERF.md)
 npm run dsp:golden    # / dsp:golden:update / dsp:perf
 
+# Rust DSP (dsp/ → src/daw/dsp/ain_dsp.wasm, committed). See dsp/README.md.
+npm run dsp:test      # native cargo test (alloc guard, denormal tail) + clippy
+npm run dsp:build     # rebuild + commit the .wasm with ANY dsp/ change (CI byte-compares)
+npm run dsp:null      # JS vs WASM null test, ≤ −120 dBFS (needs dev server)
+npm run check:dsp-wasm-live   # ?dsp=wasm live path + fallback (needs dev server)
+
 # browser checks: real engine in Chromium, against a running `npm run dev`
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
 npm run check:fx-dispose && npm run check:record-arming \
@@ -43,6 +49,11 @@ The live site is **`src/daw/`**. Almost everything is there.
   ready | synth | preset | transport | clip | midi | patch | arrange | select | save`.
   The arrangement itself persists to IndexedDB via `data/arrangement-persistence.ts` (save FSM,
   `AutosaveBanner` on failure).
+- **Rust/WASM DSP** (`dsp/`, [dsp/README.md](dsp/README.md)): devices ported from
+  `worklets/*-processor.js` to Rust, one `ain_dsp.wasm`. `dsp-wasm.ts` holds the `?dsp=js|wasm`
+  flag (persisted, default **js**), compiles the module once and falls back to the JS processor
+  on any failure; `worklets/wasm-device-processor.js` is the generic shim. Ported: cliplim. The
+  JS processor stays the reference — `dsp:null` must pass before a port's default flips.
 - **Hooks** (`src/daw/hooks/`): `useEngine(events?)` (subscribe + re-render), `useRafLoop(fn)`
   (rAF loop with a stall fallback), `useMediaQuery(q)`.
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)

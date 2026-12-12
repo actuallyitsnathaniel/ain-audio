@@ -1,6 +1,6 @@
 ---
 description: Rules for any code that runs on the audio thread (AudioWorklet processors, WASM DSP shims, dsp/ crates)
-globs: src/daw/worklets/**, dsp/**, src/daw/engine/fx/wasm-device.ts
+globs: src/daw/worklets/**, dsp/**, src/daw/dsp-wasm.ts
 alwaysApply: false
 ---
 
