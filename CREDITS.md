@@ -23,6 +23,10 @@ point of use in the code/docs.
 
 ## Runtime libraries (other)
 
+- [libm](https://github.com/rust-lang/compiler-builtins/tree/master/libm) (Rust, MIT) — pure-Rust
+  port of musl's libm, compiled into `ain_dsp.wasm` (`dsp/crates/ain-dsp-core`): `exp` / `tanh` /
+  `pow` for the Rust DSP ports, identical on native test builds and wasm.
+
 - [Mediabunny](https://mediabunny.dev/) (MPL-2.0) — tree-shaken WebM mux + WebCodecs Opus encode
   for studio take/bounce persistence in IndexedDB (`src/daw/data/audio-store.ts`). Falls back to
   float WAV when the browser cannot encode Opus.
@@ -35,6 +39,11 @@ point of use in the code/docs.
 - [Prettier](https://prettier.io) + `prettier-plugin-tailwindcss`
 - [PostCSS](https://postcss.org) + `autoprefixer`
 - [vite-plugin-image-optimizer](https://github.com/FatehAK/vite-plugin-image-optimizer) (backed by [sharp](https://sharp.pixelplumbing.com) + [SVGO](https://svgo.dev))
+- [Rust](https://www.rust-lang.org) (`wasm32-unknown-unknown`) — the `dsp/` crates → `ain_dsp.wasm`
+- [Binaryen](https://github.com/WebAssembly/binaryen) `wasm-opt` (Apache-2.0, npm `binaryen`) —
+  optimizes `ain_dsp.wasm` (`scripts/dsp-build.mjs`)
+- [assert_no_alloc](https://github.com/Windfisch/rust-assert-no-alloc) (BSD-1-Clause, tests only) —
+  fails the native DSP tests if `process` touches the heap
 - Deployed on [Vercel](https://vercel.com)
 
 ## DSP & technique sources

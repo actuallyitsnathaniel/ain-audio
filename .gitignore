@@ -37,3 +37,6 @@ TODO.md
 showcase/
 TODO.md
 .vercel
+
+# Rust build output
+dsp/target/

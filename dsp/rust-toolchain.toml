@@ -1,0 +1,8 @@
+# Pinned so the committed src/daw/dsp/ain_dsp.wasm is reproducible: CI rebuilds it
+# with this exact toolchain and fails if the bytes differ.
+# The wasm32 target is added explicitly where it's needed (`npm run dsp:build`, CI),
+# not listed here, so native `cargo test` works on machines without it.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

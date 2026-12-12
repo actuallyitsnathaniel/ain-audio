@@ -14,6 +14,7 @@ import {
   type FxVizKind,
   type FxVizSlot,
 } from "./spectral-viz";
+import { wasmProcessorFor } from "./dsp-wasm";
 import type { EqBand, SpecCurve } from "./eq-curve";
 import { EQ_MAX_BANDS, defaultEqBand } from "./eq-curve";
 
@@ -898,6 +899,8 @@ function buildSpectralWorklet(
   vizKind: FxVizKind,
   applyNode: (node: AudioWorkletNode, params: unknown, t: number) => void,
   qualityOf: (params: unknown) => SpectralQuality,
+  /** Rust/WASM port, when selected and loaded (dsp-wasm.ts); null → the JS processor. */
+  pickWasm?: () => ReturnType<typeof wasmProcessorFor>,
 ): FxDeviceNodes {
   const inGain = ctx.createGain();
   const outGain = ctx.createGain();
@@ -927,12 +930,13 @@ function buildSpectralWorklet(
       node = null;
     }
     try {
-      node = new AudioWorkletNode(ctx, processorName, {
+      const wasm = pickWasm?.() ?? null;
+      node = new AudioWorkletNode(ctx, wasm?.name ?? processorName, {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [2],
         channelCount: 2,
-        processorOptions: { quality: q },
+        processorOptions: { quality: q, ...wasm?.processorOptions },
       });
       bindPort(node);
       if (passthrough) {
@@ -1179,6 +1183,7 @@ function buildCliplim(ctx: AudioContext): FxDeviceNodes {
       node.port.postMessage({ type: "config", on: fx.on, viz: !!fx.viz });
     },
     () => "low",
+    () => wasmProcessorFor("cliplim"),
   );
 }
 

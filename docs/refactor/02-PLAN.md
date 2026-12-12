@@ -63,6 +63,16 @@ changes the device's sound). Follow-ups before Phase 1: decide A8; delete H1's d
 
 ### Phase 1 — Rust DSP crate + first port · ~1–2 weeks
 
+**Status (2026-12-12): ✅ built, pending sign-off.** 1.1–1.6 done in one PR: toolchain + reproducible
+`ain_dsp.wasm` (9 KB, CI rebuilds and byte-compares) · compile once / instance per node · generic
+shim · init-only sealed allocator + `assert_no_alloc` tests · denormal flush + silence-tail test ·
+cliplim behind `?dsp=wasm` (default JS). Null test **bit-exact** on every variant × signal except
+the deliberate denormal flush (−602 dBFS vs the −120 bar); **2.6× faster** than JS (65× vs 25×
+realtime, PERF.md). Docs: [dsp/README.md](../../dsp/README.md), §10a in 03-STATE-MACHINES.
+Remaining for the exit gate: your ear A/B on `?dsp=wasm`, then flip cliplim's default to WASM.
+Not done (deliberately): the `ain-speccomp` / `ain-impartialer` / `ain-centinel` crates are
+created when each is ported (Phase 2), not as empty stubs.
+
 ```
 dsp/                      # new Cargo workspace (not under src/)
   crates/

@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/ain-dsp-core", "crates/ain-cliplim", "wasm"]
+
+[workspace.package]
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+ain-dsp-core = { path = "crates/ain-dsp-core" }
+ain-cliplim = { path = "crates/ain-cliplim" }
+# Pure-Rust libm (musl port). Used on every target so native tests and the
+# wasm build run the same exp/tanh/pow code.
+libm = "0.2.16"
+assert_no_alloc = "1.1.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true
+
+[profile.dev]
+panic = "unwind"

@@ -1,0 +1,106 @@
+# dsp/ — Rust DSP → `ain_dsp.wasm`
+
+The custom audio devices, ported from JavaScript AudioWorklet processors to Rust and compiled
+to **one** WebAssembly module (refactor plan Phase 1–2, decisions D1/D2 in
+[docs/refactor/02-PLAN.md](../docs/refactor/02-PLAN.md)). The JS processors in
+`src/daw/worklets/` remain the reference implementation until each port is signed off.
+
+| Device | Rust | JS reference | Status |
+| --- | --- | --- | --- |
+| cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | ported, bit-exact, behind `?dsp=wasm` |
+| speccomp, impartialer, centinel | — | `*-processor.js` | Phase 2 |
+
+## Layout
+
+```
+dsp/
+  rust-toolchain.toml     # pinned rustc (reproducible .wasm); wasm target added explicitly
+  .cargo/config.toml      # wasm32: +simd128, 64 KiB stack
+  crates/
+    ain-dsp-core/         # no_std helpers: libm math, JS-exact rounding, denormal flush
+    ain-cliplim/          # one crate per device: no_std + alloc, `new()` allocates, `process()` never does
+  wasm/                   # cdylib `ain_dsp`: flat C ABI over all devices, init-only allocator
+```
+
+Outside `dsp/`:
+- `src/daw/dsp/ain_dsp.wasm` — the committed build output (Vercel has no Rust toolchain).
+- `src/daw/dsp-wasm.ts` — the `?dsp=js|wasm` flag, compile-once loader, JS fallback.
+- `src/daw/worklets/wasm-device-processor.js` — the generic worklet shim.
+- `scripts/dsp-build.mjs`, `scripts/dsp-golden.mjs --null`, `scripts/dsp-wasm-live.check.mjs`.
+
+## Toolchain
+
+```bash
+rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt \
+  --target wasm32-unknown-unknown          # version = dsp/rust-toolchain.toml
+npm ci                                     # brings wasm-opt (npm `binaryen`, pinned exactly)
+
+npm run dsp:test          # native: cargo test (alloc guard, denormal tail) + clippy -D warnings
+npm run dsp:build         # cargo build wasm32 release → wasm-opt -O3 → src/daw/dsp/ain_dsp.wasm
+npm run dsp:build -- --check   # rebuild to a temp file; fail if ≠ the committed .wasm (CI)
+npm run dsp:null          # browser: JS vs WASM, peak |Δ| ≤ −120 dBFS   (needs `npm run dev`)
+npm run check:dsp-wasm-live    # browser: ?dsp=wasm live path, 404 fallback, JS default
+npm run dsp:perf          # ×realtime, JS and WASM side by side
+```
+
+**Any change under `dsp/` → `npm run dsp:build` and commit `src/daw/dsp/ain_dsp.wasm` in the same
+commit.** CI's `rust` job rebuilds it and fails on any byte difference. The build is
+reproducible because rustc is pinned, wasm-opt is pinned, machine paths are remapped
+(`--remap-path-prefix`), and wasm-opt gets an explicit feature list.
+
+Target features (all: Chrome 91+, Firefox 89+, Safari 16.4+): rustc's wasm32 defaults
+(bulk-memory, multivalue, mutable-globals, nontrapping-float-to-int, reference-types, sign-ext)
+plus `simd128`. `wasm-opt` never gets `--all-features`.
+
+## Runtime model
+
+```mermaid
+sequenceDiagram
+  participant M as main thread (dsp-wasm.ts)
+  participant W as worklet scope (shim)
+  participant R as wasm instance (Rust)
+  M->>M: compileStreaming(ain_dsp.wasm) — once per page
+  M->>W: addModule(wasm-device-processor.js) — once per AudioContext
+  M->>W: new AudioWorkletNode("ain-cliplim-wasm", {processorOptions: {module}})
+  W->>R: new WebAssembly.Instance(module) — own memory per node
+  W->>R: ain_init(device, sampleRate, 128) — allocates everything, seals allocator
+  loop every render quantum
+    W->>R: copy in · params → ain_process(n, flags)
+    R-->>W: copy out (viz: post ≤ every 4 quanta, only on change)
+  end
+```
+
+- **One module, many instances.** Compiling happens once on the main thread (the worklet
+  scope has no `fetch`); each node instantiates its own copy, so devices share no state.
+- **ABI** (`wasm/src/lib.rs`, `ABI_VERSION = 1`): `ain_init`, `ain_in_ptr/ain_out_ptr(ch)`,
+  `ain_params_ptr`, `ain_process(n, flags)`, `ain_set_flag(key, v)`, `ain_viz_ptr/len/seq`.
+  Plain numbers and pointers; no wasm-bindgen, no imports, no strings.
+- **Allocation policy (plan 1.4).** Each device allocates in its constructor; `ain_init` then
+  **seals** the allocator. Any allocation afterwards fails and traps instead of growing memory,
+  so the shim's `Float32Array` views never detach. The shim catches a trap, outputs silence
+  and reports `{type:"error"}`; it never throws on the audio thread. Natively, every device
+  test runs `process` under `assert_no_alloc`.
+- **Denormals (plan 1.5).** WASM has no FTZ/DAZ. Every recursive state goes through
+  `ain_dsp_core::flush_denormal` (|x| < 1e-30 → 0). `silence_tail_reaches_exact_zero_state`
+  proves the states hit exactly zero after the input stops.
+- **Fallback.** Flag off, old browser, compile error, 404 → the JS processor is built instead.
+  Never silence.
+
+## Porting a device (the cliplim recipe)
+
+1. New crate `crates/ain-<device>`: `#![no_std]` + `alloc`. Keep JS semantics exactly:
+   `f64` state and intermediates (JS numbers), `f32` wherever JS uses a `Float32Array`, the
+   same evaluation order (Rust doesn't reassociate or fuse unless asked), `m::js_round`
+   for `Math.round`, `js_or_zero` for `x || 0`.
+2. Tests: `process` under `assert_no_alloc` across param changes; a silence-tail test; the
+   device's own invariants (cliplim: ceiling, latency).
+3. `wasm/src/lib.rs`: a `DEVICE_*` id, a `Device` variant, `ain_process` / flags / viz arms.
+4. Shim: add the processor name + **the JS processor's parameter descriptors** to `DEVICES` in
+   `wasm-device-processor.js` (`dsp:null` fails if they drift).
+5. `dsp-wasm.ts` `WASM_PROCESSORS`; pass `() => wasmProcessorFor("<device>")` to the device's
+   builder in `fx-devices.ts`; `PORTED` in `scripts/dsp-golden.mjs`.
+6. `npm run dsp:build`, then `dsp:null` (≤ −120 dBFS on every variant × signal) and `dsp:perf`
+   (WASM ≥ JS).
+
+Optimizations that change output (SIMD reassociation, f32 math, a different FFT) come
+*after* a bit-exact port, each with its own null-test tolerance and an ear A/B (plan §4).

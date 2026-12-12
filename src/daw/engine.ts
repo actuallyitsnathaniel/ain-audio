@@ -7,6 +7,7 @@
 // Ported from the prototype js/engine.js (verified clean). Framework-agnostic:
 // this module owns the Web Audio graph; React subscribes via on()/off().
 
+import { ensureWasmDsp } from "./dsp-wasm";
 import type { Track } from "./data/tracks";
 import { PRESETS, type SampledPreset } from "./data/presets";
 import {
@@ -3385,6 +3386,7 @@ class AudioEngine {
           c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/centinel-processor.js", import.meta.url))),
           c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/cliplim-processor.js", import.meta.url))),
         ]);
+        await ensureWasmDsp(c); // ?dsp=wasm only; on failure ported devices stay on JS
         return true;
       } catch {
         this._spectralWorkletsReady = null;

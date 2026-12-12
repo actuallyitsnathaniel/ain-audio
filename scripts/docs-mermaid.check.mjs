@@ -15,7 +15,7 @@ import { createRequire } from "node:module";
 import { chromium } from "playwright";
 
 const root = process.cwd();
-const skip = new Set(["node_modules", "build", "dist", ".git", ".tmp_centinel"]);
+const skip = new Set(["node_modules", "build", "dist", ".git", ".tmp_centinel", "target"]);
 const files = [];
 (function walk(dir) {
   for (const name of readdirSync(dir)) {

@@ -4,7 +4,7 @@ Snapshot audit taken 2026-12-10 against commit `9ab1c82` ("ui scale re-work. now
 Every finding cites a file and line so it can be re-checked. Severity: **S1** = breaks audio or
 loses user data · **S2** = scaling ceiling / latent bug · **S3** = hygiene.
 
-## 0. Status (updated 2026-12-11)
+## 0. Status (updated 2026-12-12)
 
 The findings below are the snapshot as audited; this table is where their status lives.
 
@@ -16,10 +16,12 @@ The findings below are the snapshot as audited; this table is where their status
 | R2 | ✅ #33: raised-cosine duck, disconnect after the audio clock passes it; `check:fx-rewire-click` |
 | R4 · R3 | ✅ #34: IndexedDB save FSM + `AutosaveBanner`; `loadTrack` clears `error`; `check:arrangement-persist` |
 | A5 | ✅ #37: moved to `docs/archive/` (never shipped — see the correction on A5) |
-| A7 | 🔧 #41: speccomp calibrated (band level + OLA gain); golden updated deliberately |
-| A8 | ⏳ open: impartialer OLA gain — owner decision (it changes the device's sound) |
-| H1 | ⏳ open: dead files / unused dependency |
-| A1–A4, A6 | ⏳ Phases 1–2 (Rust/WASM port) |
+| A7 | ✅ #41: speccomp calibrated (band level + OLA gain); golden updated deliberately |
+| A8 | ✅ #43: impartialer OLA gain `hop/Σw²` |
+| H1 | ✅ #44: dead components, orphaned video, unused `react-router@8` removed |
+| P3 | ✅ #45: production builds ship the worklets again; `check:build-assets` |
+| A4 | 🔧 Phase 1: cliplim ported to Rust/WASM (bit-exact, 2.6× faster), behind `?dsp=wasm`; the rest in Phase 2 |
+| A1–A3, A6 | ⏳ Phase 2 (spectral ports + SAB channels) |
 | T1–T3, R5, U1, U2 | ⏳ Phases 3–4 |
 | B1–B3 | ⏳ Phase 5 (offline bounce) |
 | P1 | ⏳ ADR-0002 (cross-origin isolation), lands with the first SAB consumer |
