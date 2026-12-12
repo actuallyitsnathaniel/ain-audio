@@ -109,7 +109,7 @@ audio timing, and meters/waveforms are imperative rather than React state.
 | ID | Sev | Finding | Evidence |
 | --- | --- | --- | --- |
 | P1 | — | No COOP/COEP headers → no `SharedArrayBuffer`. Required for every SAB-based item in the plan. Turning it on site-wide affects YouTube embeds (`YoutubeFacade`), Sanity CDN images and any third-party script. | `vercel.json` |
-| H1 | S3 | Dead code / dependency: `src/components/{navbar,footer,video-background}` have no importers; `react-router@8` is a top-level dependency nothing imports (routing uses `react-router-dom@7`, which pins its own `react-router@7`). | `grep` finds no importer; `npm ls react-router` |
+| H1 | S3 | Dead code / dependency: `src/components/{navbar,footer,video-background}` have no importers; `react-router@8` is a top-level dependency nothing imports (routing uses `react-router-dom@7`, which pins its own `react-router@7`). | `grep` finds no importer; `npm ls react-router`. Fixed in #44 (deleted, plus the orphaned `riley-bg` video) |
 | P2 | S3 | `ScriptProcessorNode` capture fallback is still live (main thread). Fine as a fallback; it should be measured and labelled, not silently taken. | `engine.ts:3324` |
 
 ## 4. Implicit state machines found
