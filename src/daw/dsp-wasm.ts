@@ -24,10 +24,11 @@ export type WasmDevice = keyof typeof WASM_PROCESSORS;
 
 /**
  * Implementation each ported device uses when nothing overrides it.
- * cliplim: WASM since 2026-12-12 (null test bit-exact, ear A/B signed off).
- * speccomp: ported (Phase 2), JS until its ear A/B.
+ * cliplim: WASM since 2026-12-12 (bit-exact port, ear A/B signed off).
+ * speccomp: WASM since 2026-12-12 — the f64 reference implementation (ADR-0003: precision over
+ * parity; the JS is only the fallback now).
  */
-export const DEFAULT_IMPL: Record<WasmDevice, DspImpl> = { cliplim: "wasm", speccomp: "js" };
+export const DEFAULT_IMPL: Record<WasmDevice, DspImpl> = { cliplim: "wasm", speccomp: "wasm" };
 
 const LS_KEY = "ain-dsp";
 /** undefined = not read yet; null = no override (per-device defaults). */

@@ -18,8 +18,9 @@
 //! 6. Viz: when `ain_viz_seq()` changed, copy `ain_viz_len()` floats from each `ain_viz_ptr(i)`
 //!    (buffers are `ain_viz_cap()` long; the length can change, e.g. speccomp's band count).
 //!
-//! No wasm-bindgen, no imports, no strings across the boundary (decision D2).
-#![cfg_attr(target_arch = "wasm32", no_std)]
+//! No wasm-bindgen, no imports, no strings across the boundary (decision D2). Built with `std`
+//! since ADR-0003 (rustfft needs it): wasm32-unknown-unknown's std has no imports, and with
+//! `panic = "abort"` a panic is still a trap.
 
 extern crate alloc;
 
@@ -299,7 +300,8 @@ pub extern "C" fn ain_max_curves() -> u32 {
     MAX_CURVES as u32
 }
 
-/// Runtime for the wasm build: an init-only bump allocator and a trapping panic handler.
+/// Runtime for the wasm build: an init-only bump allocator. (Panics: std + `panic = "abort"`
+/// → trap, which the shim turns into silence + `{type:"error"}`.)
 #[cfg(target_arch = "wasm32")]
 mod rt {
     use core::alloc::{GlobalAlloc, Layout};
@@ -342,11 +344,6 @@ mod rt {
 
     #[global_allocator]
     static ALLOC: InitArena = InitArena;
-
-    #[panic_handler]
-    fn panic(_: &core::panic::PanicInfo) -> ! {
-        wasm32::unreachable()
-    }
 
     pub fn seal() {
         SEALED.store(true, Relaxed);

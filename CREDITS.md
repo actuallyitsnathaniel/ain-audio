@@ -23,6 +23,12 @@ point of use in the code/docs.
 
 ## Runtime libraries (other)
 
+- [RustFFT](https://github.com/ejmahler/RustFFT) (MIT OR Apache-2.0) and
+  [RealFFT](https://github.com/HEnquist/realfft) (MIT) — the `f64` real-input FFT behind the spectral
+  devices (`dsp/crates/ain-spectral`), with RustFFT's WebAssembly SIMD planner. Pulls in
+  [num-complex](https://github.com/rust-num/num-complex), num-traits, num-integer,
+  [strength_reduce](https://github.com/ejmahler/strength_reduce),
+  [transpose](https://github.com/ejmahler/transpose) and primal-check (all MIT OR Apache-2.0).
 - [libm](https://github.com/rust-lang/compiler-builtins/tree/master/libm) (Rust, MIT) — pure-Rust
   port of musl's libm, compiled into `ain_dsp.wasm` (`dsp/crates/ain-dsp-core`): `exp` / `tanh` /
   `pow` for the Rust DSP ports, identical on native test builds and wasm.

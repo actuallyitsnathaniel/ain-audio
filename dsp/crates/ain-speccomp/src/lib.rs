@@ -1,28 +1,19 @@
 //! Speccomp: spectral compressor (log bands, magnitude gains, phase untouched).
 //!
-//! A line-for-line port of `src/daw/worklets/speccomp-processor.js`, which stays the reference:
-//! `npm run dsp:null` requires peak |JS − WASM| ≤ −120 dBFS. Exactness rules (as cliplim):
-//! `f64` arithmetic (JS numbers), `f32` wherever JS stores into a `Float32Array` (FIFOs, FFT
-//! buffers, envelopes, gains: rounded at each store), `u16` band edges (`Uint16Array`), JS
-//! evaluation order, `Math.round` and `x || d` semantics from `ain_dsp_core`.
+//! The reference implementation (ADR-0003). Ported from `speccomp-processor.js`, then moved to
+//! an `f64` pipeline on an `f64` real-input FFT (`ain-spectral`): ~10× faster transforms, and
+//! the JS's per-stage `f32` rounding (≈ −120 dB error floor) is gone. Audio is quantized to
+//! `f32` only at the output. Correctness is pinned by precision tests against the math
+//! (`tests/precision.rs`), not by parity with the JS.
 //!
 //! Signal path per channel (SPECTRAL.md §5): Hann STFT (2048/512 low, 4096/1024 high) →
 //! per-band RMS (Parseval-calibrated, so `threshold` is dBFS) → attack/release envelope →
 //! soft-knee gain, pulled toward the user's "dynamic nodes" (bell-weighted curves) and capped
 //! by their range → gains on the bins → ISTFT / OLA (`hop/Σw²`). Dry/wet against a dry delay
 //! of `fftSize` samples (the device latency), so blends don't comb.
-//!
-//! Recursive state: the band envelopes are `f32`, so they flush on their own (an `f32` store of
-//! a value below ~1e-45 is 0) and never sit in the `f64` subnormal range; no extra flush is
-//! needed — and adding one would break bit-exactness against the JS.
-#![no_std]
-
-extern crate alloc;
-
-use ain_dsp_core::stft::{fft_tw, fft_twiddles, make_hann, ola_gain, sum_sq};
-use ain_dsp_core::{js_or, js_or_zero, m};
-use alloc::vec;
-use alloc::vec::Vec;
+use ain_dsp_core::stft::{make_hann, ola_gain, sum_sq};
+use ain_dsp_core::{flush_denormal, js_or, js_or_zero, m};
+use ain_spectral::{Complex64, RealFft};
 
 /// Most bands the focus control can ask for (and the size of the per-band arrays).
 pub const MAX_BANDS: usize = 48;
@@ -127,19 +118,22 @@ impl Curve {
 
 struct Channel {
     level_scale: f64,
-    in_fifo: Vec<f32>,
-    out_fifo: Vec<f32>,
-    out_queue: Vec<f32>,
+    in_fifo: Vec<f64>,
+    out_fifo: Vec<f64>,
+    out_queue: Vec<f64>,
+    /// Input samples are exactly `f32`, so the dry path stays `f32` (lossless).
     dry_delay: Vec<f32>,
     fill: usize,
     out_read: usize,
     out_avail: usize,
     dry_idx: usize,
-    re: Vec<f32>,
-    im: Vec<f32>,
-    env: [f32; MAX_BANDS],
-    band_gain: [f32; MAX_BANDS],
-    gr_db: [f32; MAX_BANDS],
+    /// FFT time-domain work buffer (windowed frame in, resynthesized frame out).
+    time: Vec<f64>,
+    /// `fft_size/2 + 1` bins.
+    spec: Vec<Complex64>,
+    env: [f64; MAX_BANDS],
+    band_gain: [f64; MAX_BANDS],
+    gr_db: [f64; MAX_BANDS],
 }
 
 impl Channel {
@@ -154,8 +148,8 @@ impl Channel {
             out_read: 0,
             out_avail: 0,
             dry_idx: 0,
-            re: vec![0.0; fft_size],
-            im: vec![0.0; fft_size],
+            time: vec![0.0; fft_size],
+            spec: vec![Complex64::default(); fft_size / 2 + 1],
             env: [0.0; MAX_BANDS],
             band_gain: [0.0; MAX_BANDS],
             gr_db: [0.0; MAX_BANDS],
@@ -180,11 +174,9 @@ struct Shared {
     sr: f64,
     fft_size: usize,
     hop: usize,
-    window: Vec<f32>,
+    /// Hann, held in `f64` (computed in `f64`, not rounded through `f32`).
+    window: Vec<f64>,
     ola_gain: f64,
-    /// Precomputed FFT twiddles (bit-identical to the JS recurrence; see `fft_tw`).
-    tw_re: Vec<f64>,
-    tw_im: Vec<f64>,
     n_bands: usize,
     edges: [u16; MAX_BANDS + 1],
     curves: [Curve; MAX_CURVES],
@@ -193,6 +185,7 @@ struct Shared {
 
 pub struct Speccomp {
     s: Shared,
+    fft: RealFft,
     l: Channel,
     r: Channel,
     /// `config.on`: false → mix 0 and the identity path (latency kept).
@@ -311,35 +304,32 @@ fn curve_at(
     (thr, m::max(1.01, ratio), range_cap)
 }
 
-/// Windowed forward FFT of the input FIFO into `re`/`im`.
+/// Windowed forward FFT of the input FIFO into `spec`.
 #[inline]
-fn analyse(ch: &mut Channel, s: &Shared) {
+fn analyse(ch: &mut Channel, s: &Shared, fft: &mut RealFft) {
     for (i, &w) in s.window.iter().enumerate() {
-        ch.re[i] = (ch.in_fifo[i] as f64 * w as f64) as f32;
-        ch.im[i] = 0.0;
+        ch.time[i] = ch.in_fifo[i] * w;
     }
-    fft_tw(&mut ch.re, &mut ch.im, false, &s.tw_re, &s.tw_im);
+    fft.forward(&mut ch.time, &mut ch.spec);
 }
 
 /// Band RMS (Parseval) → envelope, for band `b`. Returns nothing; updates `env[b]`.
 #[inline]
 fn track_band(ch: &mut Channel, i0: usize, i1: usize, b: usize, atk: f64, rel: f64) {
     let mut sum = 0.0f64;
-    for k in i0..i1 {
-        let mr = ch.re[k] as f64;
-        let mi = ch.im[k] as f64;
-        sum += mr * mr + mi * mi;
+    for c in &ch.spec[i0..i1] {
+        sum += c.norm_sqr();
     }
     let rms = m::sqrt(sum * ch.level_scale);
-    let env = ch.env[b] as f64;
+    let env = ch.env[b];
     let coef = if rms > env { atk } else { rel };
-    ch.env[b] = (coef * env + (1.0 - coef) * rms) as f32;
+    ch.env[b] = flush_denormal(coef * env + (1.0 - coef) * rms);
 }
 
-fn process_frame(ch: &mut Channel, s: &Shared, f: &Frame) {
+fn process_frame(ch: &mut Channel, s: &Shared, fft: &mut RealFft, f: &Frame) {
     let n = s.fft_size;
     let nb = s.n_bands;
-    analyse(ch, s);
+    analyse(ch, s, fft);
 
     let atk = m::exp(-f.hop_sec / m::max(0.001, f.attack));
     let rel = m::exp(-f.hop_sec / m::max(0.001, f.release));
@@ -358,49 +348,40 @@ fn process_frame(ch: &mut Channel, s: &Shared, f: &Frame) {
         let mid_bin = (i0 + i1) as f64 * 0.5;
         let freq_hz = (mid_bin * s.sr) / n as f64;
         let (thr, ratio, range_cap) = curve_at(s, freq_hz, f.threshold, f.tilt, band_t, f.ratio);
-        let mut g_db = comp_gain_db(lin2db(ch.env[b] as f64), thr, ratio, f.knee);
+        let mut g_db = comp_gain_db(lin2db(ch.env[b]), thr, ratio, f.knee);
         if range_cap > 0.0 && g_db < -range_cap {
             g_db = -range_cap;
         }
-        ch.gr_db[b] = (-g_db) as f32;
-        ch.band_gain[b] = (db2lin(g_db) * makeup_lin) as f32;
+        ch.gr_db[b] = -g_db;
+        ch.band_gain[b] = db2lin(g_db) * makeup_lin;
     }
 
     for b in 0..nb {
-        let g = ch.band_gain[b] as f64;
-        for k in s.edges[b] as usize..s.edges[b + 1] as usize {
-            ch.re[k] = (ch.re[k] as f64 * g) as f32;
-            ch.im[k] = (ch.im[k] as f64 * g) as f32;
+        let g = ch.band_gain[b];
+        for c in &mut ch.spec[s.edges[b] as usize..s.edges[b + 1] as usize] {
+            *c *= g;
         }
     }
-    // DC + Nyquist lightly follow first/last band
-    ch.re[0] = (ch.re[0] as f64 * ch.band_gain[0] as f64) as f32;
-    ch.im[0] = 0.0;
-    let last_g = ch.band_gain[nb - 1] as f64;
-    ch.re[n / 2] = (ch.re[n / 2] as f64 * last_g) as f32;
-    ch.im[n / 2] = 0.0;
-    for k in 1..n / 2 {
-        ch.re[n - k] = ch.re[k];
-        ch.im[n - k] = -ch.im[k];
-    }
+    // DC + Nyquist lightly follow first/last band (their imaginary parts are 0 for real input)
+    ch.spec[0] *= ch.band_gain[0];
+    ch.spec[n / 2] *= ch.band_gain[nb - 1];
 
-    fft_tw(&mut ch.re, &mut ch.im, true, &s.tw_re, &s.tw_im);
+    fft.inverse(&mut ch.spec, &mut ch.time);
 
     for i in 0..n {
-        ch.out_fifo[i] = (ch.out_fifo[i] as f64 + ch.re[i] as f64 * s.window[i] as f64) as f32;
+        ch.out_fifo[i] += ch.time[i] * s.window[i];
     }
 }
 
-fn identity_frame(ch: &mut Channel, window: &[f32]) {
+fn identity_frame(ch: &mut Channel, window: &[f64]) {
     for (i, &w) in window.iter().enumerate() {
-        let w = w as f64;
-        ch.out_fifo[i] = (ch.out_fifo[i] as f64 + ch.in_fifo[i] as f64 * w * w) as f32;
+        ch.out_fifo[i] += ch.in_fifo[i] * w * w;
     }
 }
 
 /// Envelopes for the viz while bypassed (no GR applied to audio).
-fn measure_env_only(ch: &mut Channel, s: &Shared, f: &Frame) {
-    analyse(ch, s);
+fn measure_env_only(ch: &mut Channel, s: &Shared, fft: &mut RealFft, f: &Frame) {
+    analyse(ch, s, fft);
     let atk = m::exp(-f.hop_sec / m::max(0.001, f.attack));
     let rel = m::exp(-f.hop_sec / m::max(0.001, f.release));
     for b in 0..s.n_bands {
@@ -423,19 +404,15 @@ impl Speccomp {
             Quality::Low => (2048, 512),
             Quality::High => (4096, 1024),
         };
-        let mut window = vec![0.0f32; fft_size];
+        let mut window = vec![0.0f64; fft_size];
         make_hann(&mut window);
         let level_scale = 2.0 / (fft_size as f64 * sum_sq(&window));
-        let (mut tw_re, mut tw_im) = (vec![0.0f64; fft_size], vec![0.0f64; fft_size]);
-        fft_twiddles(fft_size, &mut tw_re, &mut tw_im);
         let mut s = Shared {
             sr: sample_rate,
             fft_size,
             hop,
             ola_gain: ola_gain(&window, hop),
             window,
-            tw_re,
-            tw_im,
             n_bands: 24,
             edges: [0; MAX_BANDS + 1],
             curves: [Curve::OFF; MAX_CURVES],
@@ -443,6 +420,7 @@ impl Speccomp {
         };
         build_band_map(&mut s.edges, fft_size, sample_rate, s.n_bands);
         Self {
+            fft: RealFft::new(fft_size),
             l: Channel::new(fft_size, hop, level_scale),
             r: Channel::new(fft_size, hop, level_scale),
             s,
@@ -513,6 +491,7 @@ impl Speccomp {
     #[inline]
     fn step(&mut self, left: bool, x: f32, mix: f64, active: bool, f: &Frame) -> f64 {
         let s = &self.s;
+        let fft = &mut self.fft;
         let ch = if left { &mut self.l } else { &mut self.r };
         let (n, hop) = (s.fft_size, s.hop);
 
@@ -525,22 +504,22 @@ impl Speccomp {
 
         let mut wet = 0.0f64;
         if ch.out_avail > 0 {
-            wet = ch.out_queue[ch.out_read] as f64 * s.ola_gain;
+            wet = ch.out_queue[ch.out_read] * s.ola_gain;
             ch.out_read += 1;
             ch.out_avail -= 1;
         }
 
-        ch.in_fifo[ch.fill] = x;
+        ch.in_fifo[ch.fill] = x as f64;
         ch.fill += 1;
 
         if ch.fill >= n {
             if active {
-                process_frame(ch, s, f);
+                process_frame(ch, s, fft, f);
             } else {
                 identity_frame(ch, &s.window);
                 // still measure input so the viz works with the device switched off
                 if left && self.viz {
-                    measure_env_only(ch, s, f);
+                    measure_env_only(ch, s, fft, f);
                 }
             }
 
@@ -550,10 +529,10 @@ impl Speccomp {
                     self.viz_countdown = VIZ_EVERY_FRAMES;
                     let nb = s.n_bands;
                     for b in 0..nb {
-                        let t = (lin2db(ch.env[b] as f64) - -60.0) / 60.0;
+                        let t = (lin2db(ch.env[b]) + 60.0) / 60.0;
                         // same as JS `t < 0 ? 0 : t > 1 ? 1 : t`, NaN included
                         self.viz_env[b] = t.clamp(0.0, 1.0) as f32;
-                        let gr = ch.gr_db[b] as f64;
+                        let gr = ch.gr_db[b];
                         self.viz_gr[b] =
                             m::min(1.0, if gr.is_nan() || gr == 0.0 { 0.0 } else { gr } / 24.0)
                                 as f32;
@@ -595,5 +574,16 @@ impl Speccomp {
     }
     pub fn n_bands(&self) -> usize {
         self.s.n_bands
+    }
+
+    /// Lower edge of band `b` in Hz (`b == n_bands()` gives the top edge).
+    pub fn band_edge_hz(&self, b: usize) -> f64 {
+        self.s.edges[b] as f64 * self.s.sr / self.s.fft_size as f64
+    }
+
+    /// Centre of band `b` in Hz (the frequency its dynamic-node weighting uses).
+    pub fn band_center_hz(&self, b: usize) -> f64 {
+        (self.s.edges[b] as f64 + self.s.edges[b + 1] as f64) * 0.5 * self.s.sr
+            / self.s.fft_size as f64
     }
 }

@@ -1,0 +1,16 @@
+[package]
+name = "ain-spectral"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "f64 real-input FFT engine for the spectral devices (realfft/rustfft, WASM SIMD)"
+
+[dependencies]
+# wasm_simd: rustfft's WebAssembly SIMD planner (needs +simd128, set in .cargo/config.toml).
+# The x86/ARM SIMD features are on for native tests/benchmarks.
+realfft = { workspace = true }
+rustfft = { workspace = true }
+
+[dev-dependencies]
+assert_no_alloc.workspace = true

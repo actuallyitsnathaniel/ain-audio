@@ -1,5 +1,4 @@
-//! Real-time safety + behaviour tests. (Output equivalence with the JS processor is the
-//! browser null test, `npm run dsp:null`.)
+//! Real-time safety + behaviour tests. Precision against the math: `tests/precision.rs`.
 
 use ain_speccomp::{Curve, Params, Quality, Speccomp};
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
