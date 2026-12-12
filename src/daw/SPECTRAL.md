@@ -60,7 +60,10 @@ PCM in
   | `high` | 4096 | 1024 | 75% | ~43–85 ms |
 
 - **Cola:** choose window + hop so constant overlap-add holds (Hann @ 50% or 75% with
-  amplitude compensation).
+  amplitude compensation). With a Hann window on **both** analysis and synthesis, the frames sum
+  to `Σw²/hop` (1.5 at 75%), so the compensation is `olaGain = hop / Σw²` — derive it from the
+  window you actually use. `2·hop/N` is the single-window (analysis-only) figure and runs
+  2.5 dB quiet here; impartialer and speccomp both shipped with it until Dec 2026 (audit A7/A8).
 - **Preallocate** all typed arrays in the Worklet; no per-block `new`.
 
 Key identities:

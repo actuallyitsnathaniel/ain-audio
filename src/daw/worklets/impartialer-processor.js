@@ -991,7 +991,13 @@ class AinImpartialerProcessor extends AudioWorkletProcessor {
     this.fftSize = preset.fftSize;
     this.hop = preset.hop;
     this.window = makeHann(this.fftSize);
-    this.olaGain = (2 * this.hop) / this.fftSize;
+    // Overlap-add normalization for Hann analysis × Hann synthesis: the w² frames sum to
+    // Σw²/hop (1.5 at 4× overlap), so the gain is hop/Σw². The old 2·hop/N (0.5)
+    // reconstructed at 0.75 — the wet path ran 2.5 dB quiet, so output dropped the harder
+    // it corrected (audit A8; same fix as speccomp, A7).
+    let winSq = 0;
+    for (let i = 0; i < this.fftSize; i++) winSq += this.window[i] * this.window[i];
+    this.olaGain = this.hop / winSq;
     this.L = createChannel(this.fftSize, this.hop);
     this.R = createChannel(this.fftSize, this.hop);
     this._on = true;
