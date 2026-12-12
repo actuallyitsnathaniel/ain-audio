@@ -556,6 +556,10 @@ class AudioEngine {
   // scheduler walks the linear arrangement (vs the Audio Lab's single-clip audition,
   // which plays `_clip` when arrangeMode is false)
   arrangeMode = false;
+  // Studio page is mounted. Live keys / hardware MIDI then belong to an armed or
+  // selected MIDI/drum track. The Audio Lab's global patch is the home-page demo
+  // voice; it must not sound as a hidden studio destination.
+  studioOpen = false;
   // ── transport / playback pane ──
   metronome = false; // click on each beat (accent on bar 1) during arrangement playback
   metronomeVol = 0.6; // 0..1
@@ -2235,11 +2239,37 @@ class AudioEngine {
     this.syncCentinelMidiTargets();
   }
 
+  /** Studio page mounted/unmounted. Entering the studio cuts leftover Lab voices. */
+  setStudioOpen(on: boolean) {
+    if (this.studioOpen === on) return;
+    this.studioOpen = on;
+    if (on) this.panicGlobalLabVoices();
+  }
+
+  /** Instant-release the Audio Lab `"_"` keyboard slot (home-page demo voices). */
+  private panicGlobalLabVoices() {
+    const now = this.ctx?.currentTime;
+    let any = false;
+    for (const k of Object.keys(this._liveVoices)) {
+      if (!k.startsWith("_:")) continue;
+      const h = this._liveVoices[k];
+      delete this._liveVoices[k];
+      this._midiSustained.delete(k);
+      if (h && this.ctx && now != null) this.releaseVoice(h, now, true);
+      any = true;
+    }
+    if (!any) return;
+    this.emit("synth");
+    this._centinelMidiSig = "";
+    this.syncCentinelMidiTargets();
+  }
+
   // ── live keyboard (held notes keyed by channel:midi; retrigger replaces) ──
   // `channelId` selects a beat-maker MIDI channel's instrument for the audition;
-  // omitted ⇒ the global Audio-Lab/keyboard voice. Voices are keyed per channel so
-  // tapping a channel's keys plays THAT channel's sound and doesn't collide with
-  // the global keyboard or other channels.
+  // omitted ⇒ the global Audio-Lab/keyboard voice on `/`. In the studio, omitted
+  // channel means the armed/selected MIDI or drum track — never the Lab patch.
+  // Voices are keyed per channel so tapping a channel's keys plays THAT channel's
+  // sound and doesn't collide with the global keyboard or other channels.
   private liveKey(midi: number, channelId?: string) {
     return (channelId ?? "_") + ":" + midi;
   }
@@ -2255,10 +2285,19 @@ class AudioEngine {
     };
     return playable(this.armedChannel) ?? playable(this._selTrackId);
   }
+  /** Studio live MIDI only lands on a real MIDI/drum track. */
+  private studioMidiDest(cid: string | undefined): boolean {
+    if (!cid) return false;
+    const t = this.arrangement.tracks.find((tr) => tr.id === cid);
+    return !!t && (t.kind === "midi" || t.kind === "drum");
+  }
   noteOn(midi: number, vel?: number, channelId?: string) {
     vel = vel == null ? 1 : vel;
-    this.ensureCtx();
     const cid = this.liveCid(channelId);
+    // Studio with no MIDI/drum destination: stay silent. Do not fall through to
+    // the Audio Lab patch (that was the empty-session ghost synth).
+    if (this.studioOpen && !this.studioMidiDest(cid)) return;
+    this.ensureCtx();
     // drum-track preview: a note in the drum piano-roll triggers the pitch's kit lane
     // as a one-shot (no sustained voice), so it sounds like the drum it edits.
     const dt = cid
@@ -8759,6 +8798,7 @@ class AudioEngine {
         mode: this.transportMode,
         sequencePlaying: this.sequencePlaying,
         arrangeMode: this.arrangeMode,
+        studioOpen: this.studioOpen,
         loopOn: this.loopOn,
         bpm: this.bpm,
         position: c

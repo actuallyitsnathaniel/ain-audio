@@ -588,10 +588,12 @@ span. Loop off = full take from ● to punch-out. Hint under the transport while
 loop on. No takes ladder / mute-previous-take yet.
 **Computer MIDI Keyboard** (`engine.midiKeys`, **M** / `keys` chip on the playback pane): Ableton
 toggle between single-key shortcuts (off — L loop, R reverse…) and typing-keyboard pitches
-(on — Ableton A–; row plays the **armed** or selected MIDI track via `noteOn`; Z/X octave,
-C/V velocity). Arming a midi/drum track with no hardware input turns keys **on** (the computer
-keyboard is the controller until Web MIDI is live). Skip on MidiGate does the same. Plays
-without a clip selected — arming alone is enough (Instrument mounts for the armed track).
+(on — Ableton A–; row plays the **armed** or selected MIDI/drum track via `noteOn`; Z/X octave,
+C/V velocity). With no MIDI/drum destination the studio stays silent — the Audio Lab's global
+patch is the home-page demo voice and is not a hidden studio instrument. Arming a midi/drum
+track with no hardware input turns keys **on** (the computer keyboard is the controller until
+Web MIDI is live). Skip on MidiGate does the same. Plays without a clip selected — arming
+alone is enough (Instrument mounts for the armed track).
 `ensureCtx()` runs on arm / keys-on / `enableMidi` so the first note isn't swallowed by a
 suspended context (MIDI events are not user activation). Keyboard: Space = play/stop (from the cursor),
 Home = `cursorToStart`, End = `cursorToEnd`, L = loop; ←/→ move the cursor when nothing is

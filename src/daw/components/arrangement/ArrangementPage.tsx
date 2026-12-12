@@ -403,9 +403,11 @@ export function ArrangementPage() {
   const selMidiTrack = instrumentTrack;
 
   useEffect(() => {
+    engine.setStudioOpen(true); // live MIDI belongs to tracks; Lab patch stays on `/`
     void engine.loadPersistedAudio(); // re-hydrate imported audio clips from IndexedDB
     engine.warmArrangement(); // decode restored tracks' instruments up front
     return () => {
+      engine.setStudioOpen(false);
       if (engine.arrangeMode) engine.stopArrangement();
     };
   }, []);
