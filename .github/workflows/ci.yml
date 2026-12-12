@@ -54,6 +54,9 @@ jobs:
       - run: npm run check:fx-dispose
       - run: npm run check:record-arming
       - run: npm run check:arrangement-persist
+      # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
+      # (tolerance-based — CI's Chromium differs from the one the golden was made with)
+      - run: npm run dsp:golden
       # exit 2 = inconclusive: the runner itself had audio underruns in every attempt
       # (shared CPU). A real click fails every clean attempt and exits 1.
       - name: check:fx-rewire-click
