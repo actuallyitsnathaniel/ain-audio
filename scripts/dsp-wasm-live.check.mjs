@@ -12,6 +12,8 @@
  *   E) ?dsp=js then ?dsp=auto → the override is cleared, back to the default (WASM).
  *   F) default, but cliplim built in a *different* AudioContext (no shim registered there)
  *      → JS processor that still limits, not a throw-and-passthrough.
+ *   G) ?dsp=wasm, speccomp: builds on WASM, compresses a hot sine, takes dynamic nodes over
+ *      the port, and its viz follows `focus` (48 bands).
  *
  *   npm run dev   # then:
  *   node scripts/dsp-wasm-live.check.mjs [--base=http://127.0.0.1:3000]
@@ -26,7 +28,7 @@ const browser = await chromium.launch({
   args: ["--autoplay-policy=no-user-gesture-required", "--no-sandbox"],
 });
 
-async function run(path, { blockWasm = false, visitFirst = null, foreign = false } = {}) {
+async function run(path, { blockWasm = false, visitFirst = null, foreign = false, device = "cliplim" } = {}) {
   const context = await browser.newContext(); // fresh localStorage per case
   const page = await context.newPage();
   const errors = [];
@@ -37,7 +39,7 @@ async function run(path, { blockWasm = false, visitFirst = null, foreign = false
   if (visitFirst) await page.goto(base + visitFirst, { waitUntil: "domcontentloaded" });
   await page.goto(base + path, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => !!window.__ainEngine, null, { timeout: 30000 });
-  const res = await page.evaluate(async ({ base, foreign }) => {
+  const res = await page.evaluate(async ({ base, foreign, device }) => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const engine = window.__ainEngine;
     const ok = await engine.ensureSpectralWorklets();
@@ -51,11 +53,22 @@ async function run(path, { blockWasm = false, visitFirst = null, foreign = false
     const dw = await import(base + "/src/daw/dsp-wasm.ts");
     const { FX_DEVICES } = await import(base + "/src/daw/fx-devices.ts");
 
-    const def = FX_DEVICES.cliplim;
+    const def = FX_DEVICES[device];
     const nodes = def.build(ctx);
-    // preserve 0: the detail-restore stage adds HF on top of the clip (by design), so
-    // only a pure clip has a hard ceiling to assert
-    nodes.apply({ ...def.defaults(), on: true, ceiling: -6, soft: 0, preserve: 0, lookahead: 2, viz: true }, ctx, 120);
+    if (device === "cliplim") {
+      // preserve 0: the detail-restore stage adds HF on top of the clip (by design), so
+      // only a pure clip has a hard ceiling to assert
+      nodes.apply({ ...def.defaults(), on: true, ceiling: -6, soft: 0, preserve: 0, lookahead: 2, viz: true }, ctx, 120);
+    } else {
+      nodes.apply(
+        {
+          ...def.defaults(), on: true, viz: true, focus: 1, threshold: -40, ratio: 8, knee: 0,
+          curves: [{ id: "n", on: true, freq: 220, q: 1, threshold: -50, range: 24, ratio: 10 }],
+        },
+        ctx,
+        120,
+      );
+    }
     const osc = new OscillatorNode(ctx, { frequency: 220 });
     const hot = new GainNode(ctx, { gain: 0.95 });
     const an = new AnalyserNode(ctx, { fftSize: 2048 });
@@ -63,14 +76,14 @@ async function run(path, { blockWasm = false, visitFirst = null, foreign = false
     osc.connect(hot).connect(nodes.in);
     nodes.out.connect(an).connect(mute).connect(ctx.destination);
     osc.start();
-    await sleep(600);
+    await sleep(device === "cliplim" ? 600 : 1200); // spectral: fill a 2048 frame + 3-frame viz cadence
     const buf = new Float32Array(an.fftSize);
     an.getFloatTimeDomainData(buf);
     const peak = buf.reduce((a, x) => Math.max(a, Math.abs(x)), 0);
     osc.stop();
     nodes.dispose();
     return { ok, peak, vizN: nodes.viz?.n ?? 0, stats: dw.dspWasmStats() };
-  }, { base, foreign });
+  }, { base, foreign, device });
   await context.close();
   return { ...res, errors, wasmFetches };
 }
@@ -86,11 +99,11 @@ const expectLimited = (name, r) => {
 const show = (tag, r) =>
   console.log(tag.padEnd(12), JSON.stringify({ peak: +r.peak.toFixed(4), vizN: r.vizN, fetches: r.wasmFetches, ...r.stats }));
 const onWasm = (name, r) => {
-  if (!(r.stats.cliplim === "wasm" && r.stats.loaded && r.stats.wasmNodesBuilt >= 1)) fails.push(`${name}: WASM path not taken`);
+  if (!(r.stats.impl.cliplim === "wasm" && r.stats.loaded && r.stats.wasmNodesBuilt >= 1)) fails.push(`${name}: WASM path not taken`);
   if (!(r.vizN > 0)) fails.push(`${name}: no viz telemetry from the WASM processor`);
 };
 const onJs = (name, r) => {
-  if (!(r.stats.cliplim === "js" && r.stats.wasmNodesBuilt === 0)) fails.push(`${name}: should be on JS`);
+  if (!(r.stats.impl.cliplim === "js" && r.stats.wasmNodesBuilt === 0)) fails.push(`${name}: should be on JS`);
 };
 
 const a = await run("/");
@@ -125,13 +138,22 @@ if (e.stats.override !== null) fails.push("E: ?dsp=auto should clear the overrid
 const f = await run("/", { foreign: true });
 show("F foreign", f);
 expectLimited("F", f);
-if (!(f.stats.cliplim === "wasm" && f.stats.loaded)) fails.push("F: page default should still be WASM");
+if (!(f.stats.impl.cliplim === "wasm" && f.stats.loaded)) fails.push("F: page default should still be WASM");
 if (f.stats.wasmNodesBuilt !== 1) fails.push(`F: expected only the engine's own cliplim on WASM, got ${f.stats.wasmNodesBuilt}`);
+
+const g = await run("/?dsp=wasm", { device: "speccomp" });
+show("G speccomp", g);
+if (!g.ok) fails.push("G: ensureSpectralWorklets() failed");
+if (g.errors.length) fails.push(`G: page errors: ${g.errors.join("; ")}`);
+if (!(g.stats.impl.speccomp === "wasm" && g.stats.loaded && g.stats.wasmNodesBuilt >= 1)) fails.push("G: speccomp not on WASM");
+// 0.95 sine ≈ −3.5 dBFS RMS, ~36 dB over the −40/−50 dB thresholds → heavy GR, not silence
+if (!(g.peak > 0.02 && g.peak < 0.5)) fails.push(`G: speccomp output peak ${g.peak.toFixed(4)} — expected heavy compression, not silence or passthrough`);
+if (g.vizN !== 48) fails.push(`G: viz should report 48 bands at focus 1, got ${g.vizN}`);
 
 await browser.close();
 // WASM selected, nothing failed, yet "not loaded": the test imported a different instance of
 // dsp-wasm.ts than the engine did (Vite HMR adds ?t= after an edit). Not a product bug.
-if ([a, e, f].some((r) => r.stats.cliplim === "wasm" && !r.stats.loaded && !r.stats.failed))
+if ([a, e, f].some((r) => r.stats.impl.cliplim === "wasm" && !r.stats.loaded && !r.stats.failed))
   fails.push("hint: stats came from a second dsp-wasm.ts instance (Vite HMR after an edit) — restart `npm run dev` and re-run");
 if (fails.length) {
   console.error("FAIL\n  " + fails.join("\n  "));

@@ -66,7 +66,28 @@ const RENDERS = [
 ].filter((r) => !only || only.includes(r.device));
 const SIGNALS = ["vox", "drums", "sweep"];
 // Devices with a Rust/WASM port (src/daw/dsp-wasm.ts WASM_PROCESSORS): JS name → WASM name.
-const PORTED = { cliplim: ["ain-cliplim", "ain-cliplim-wasm"] };
+const PORTED = {
+  cliplim: ["ain-cliplim", "ain-cliplim-wasm"],
+  speccomp: ["ain-speccomp", "ain-speccomp-wasm"],
+};
+// Extra variants for the null test only: cover code paths the golden variants don't
+// (speccomp's dynamic nodes with JS `||` fallbacks, focus/tilt/hard knee/makeup, bypass + viz).
+const NULL_EXTRA = [
+  {
+    device: "speccomp",
+    variant: "nodes-focus-tilt",
+    params: {
+      focus: 1, tilt: 0.6, knee: 0, makeup: 4, ratio: 6, threshold: -30,
+      curves: [
+        { id: "a", on: true, freq: 1200, q: 1.2, threshold: -42, range: 18, ratio: 8 },
+        { id: "b", on: false, freq: 180, q: 2, threshold: -50, range: 6, ratio: 2 },
+        { id: "c", on: true, freq: 5000, q: 0, threshold: -36, range: 0, ratio: 0 },
+      ],
+    },
+  },
+  { device: "speccomp", variant: "high-viz-mix", params: { quality: "high", viz: true, mix: 0.5, focus: 0, tilt: -1 } },
+  { device: "speccomp", variant: "off-viz", params: { on: false, viz: true } },
+];
 const NULL_FLOOR_DB = -120; // plan §4: bit-near-identical
 
 const browser = await chromium.launch({
@@ -293,7 +314,7 @@ try {
   if (flag("--null")) {
     // ── null test: JS vs WASM for every ported device × variant × signal ──
     const fails = [...(await descriptorDrift())];
-    for (const r of RENDERS.filter((x) => PORTED[x.device]))
+    for (const r of [...RENDERS.filter((x) => PORTED[x.device]), ...NULL_EXTRA])
       for (const s of SIGNALS) {
         const { peak, at, refPeak } = await renderInPage({ ...r, signal: s, seconds: 3, fingerprint: false, nullTest: true });
         const db = peak === 0 ? -Infinity : 20 * Math.log10(peak);

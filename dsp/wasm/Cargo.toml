@@ -13,3 +13,4 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 ain-dsp-core.workspace = true
 ain-cliplim.workspace = true
+ain-speccomp.workspace = true

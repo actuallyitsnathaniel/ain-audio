@@ -341,6 +341,9 @@ level was the mean of raw bin magnitudes (~54 dB hot at 2048, ~60 dB at 4096) an
 was `2·hop/N` (−2.5 dB), so the threshold acted ~54 dB lower and most material hit the 48 dB range
 cap. `npm run dsp:golden` pins the calibrated behaviour.
 
+**Rust port.** `dsp/crates/ain-speccomp` (bit-exact against this processor, `npm run dsp:null`);
+select it with `?dsp=wasm`. The JS file stays the reference until the port's default flips.
+
 ### 5.5. Phases
 
 1. Fixed ~24-band spectral compressor, quality `low` only.

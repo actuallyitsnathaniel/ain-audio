@@ -99,6 +99,13 @@ in `dsp/README.md`.
 
 ### Phase 2 — Port the spectral family + SAB channels · ~3–5 weeks
 
+**Status (2026-12-12):** 2.1 ✅ shared STFT core (`ain_dsp_core::stft`: Hann, OLA gain, a
+reference-exact radix-2 FFT + a bit-identical twiddle-table variant; tested against a naive DFT).
+2.2 speccomp ✅ ported, **bit-exact on all 15 null renders** (both qualities, dynamic nodes with
+JS `||` fallbacks, focus/tilt/hard knee, bypass + viz); ships at default JS until its ear A/B.
+Speed: 51× vs 40.6× realtime in the browser (1.25×); natively 94×. A faster FFT needs a
+tolerance decision — not taken. Next: impartialer (shares the core), then centinel.
+
 | # | Task | Done when |
 | --- | --- | --- |
 | 2.1 | Shared STFT core in `ain-dsp-core` (window, FFT, overlap-add, phase helpers per SPECTRAL.md §2) | Unit tests vs a reference FFT |
