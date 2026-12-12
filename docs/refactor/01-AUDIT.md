@@ -20,7 +20,7 @@ The findings below are the snapshot as audited; this table is where their status
 | A8 | ✅ #43: impartialer OLA gain `hop/Σw²` |
 | H1 | ✅ #44: dead components, orphaned video, unused `react-router@8` removed |
 | P3 | ✅ #45: production builds ship the worklets again; `check:build-assets` |
-| A4 | 🔧 Phase 1: cliplim ported to Rust/WASM (bit-exact, 2.6× faster), behind `?dsp=wasm`; the rest in Phase 2 |
+| A4 | 🔧 cliplim on Rust/WASM by default (#46 + flip; bit-exact, 2.6× faster); the rest in Phase 2 |
 | A1–A3, A6 | ⏳ Phase 2 (spectral ports + SAB channels) |
 | T1–T3, R5, U1, U2 | ⏳ Phases 3–4 |
 | B1–B3 | ⏳ Phase 5 (offline bounce) |

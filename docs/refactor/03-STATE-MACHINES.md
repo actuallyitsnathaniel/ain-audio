@@ -347,7 +347,7 @@ Per module, not all-or-nothing: a failed `centinel` shouldn't take `cliplim` dow
 
 ### 10a. Rust/WASM DSP selection and loading (Phase 1, as built)
 
-`src/daw/dsp-wasm.ts`. Two layers: the **implementation** for ported devices (per page) and the
+`src/daw/dsp-wasm.ts`. Two layers: the **implementation** for each ported device (default per device, page-wide `?dsp=` override) and the
 **shim** registration (per `AudioContext`). `ensureSpectralWorklets()` awaits `ensureWasmDsp(ctx)`
 after the JS modules, so by the time FxChain builds a device both are settled.
 
@@ -355,7 +355,7 @@ after the JS modules, so by the time FxChain builds a device both are settled.
 stateDiagram-v2
   direction LR
   [*] --> resolve
-  resolve: dspImpl() — ?dsp= (persisted to localStorage ain-dsp) › localStorage › "js"
+  resolve: implFor(device) — failed › ?dsp=js|wasm (persisted; auto clears) › DEFAULT_IMPL[device]
   resolve --> js: "js"
   resolve --> wasmPending: "wasm"
   state wasmPending {
@@ -363,8 +363,8 @@ stateDiagram-v2
     compiling --> shimLoading: module ok
     shimLoading --> ready: addModule(wasm-device-processor.js) ok (once per ctx, WeakMap)
   }
-  compiling --> js: fetch/compile failed / warn once, setDspImpl("js")
-  shimLoading --> js: addModule failed / warn once, setDspImpl("js")
+  compiling --> js: fetch/compile failed / warn once, failed = true
+  shimLoading --> js: addModule failed / warn once, failed = true
   ready --> ready: build device → wasmProcessorFor() → "ain-<device>-wasm" + {module}
   js --> js: build device → JS processor
 ```
@@ -373,8 +373,8 @@ Per node, inside the worklet (`wasm-device-processor.js`): `instantiating → ru
 on trap or non-zero status) | retired (dispose → process returns false)`. A node never
 switches implementation; a setting change applies to devices built afterwards.
 
-**Invariants:** a WASM node is only constructed with a compiled module in hand (`wasmProcessorFor`
-returns null otherwise → JS) · a *loading* failure degrades to the JS processor, never to
+**Invariants:** a WASM node is only constructed with a compiled module in hand **and** the shim
+registered in that node's context (`wasmProcessorFor(device, ctx)` returns null otherwise → JS) · a *loading* failure degrades to the JS processor, never to
 silence; a *runtime* trap silences only that node and reports `{type:"error"}` (it can't be
 swapped mid-stream without a click) · the shim never throws from `process()` · after `ain_init` the instance's memory never
 grows (sealed allocator), so the shim's views stay valid.

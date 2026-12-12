@@ -7,7 +7,7 @@ to **one** WebAssembly module (refactor plan Phase 1–2, decisions D1/D2 in
 
 | Device | Rust | JS reference | Status |
 | --- | --- | --- | --- |
-| cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | ported, bit-exact, behind `?dsp=wasm` |
+| cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | ported, bit-exact — **default WASM** since 2026-12-12 |
 | speccomp, impartialer, centinel | — | `*-processor.js` | Phase 2 |
 
 ## Layout
@@ -83,8 +83,9 @@ sequenceDiagram
 - **Denormals (plan 1.5).** WASM has no FTZ/DAZ. Every recursive state goes through
   `ain_dsp_core::flush_denormal` (|x| < 1e-30 → 0). `silence_tail_reaches_exact_zero_state`
   proves the states hit exactly zero after the input stops.
-- **Fallback.** Flag off, old browser, compile error, 404 → the JS processor is built instead.
-  Never silence.
+- **Which implementation.** `DEFAULT_IMPL` in `dsp-wasm.ts`, per device. `?dsp=js` / `?dsp=wasm`
+  overrides every port for A/B (remembered in localStorage); `?dsp=auto` clears that.
+- **Fallback.** Old browser, compile error, 404 → the JS processor is built instead. Never silence.
 
 ## Porting a device (the cliplim recipe)
 
@@ -97,10 +98,11 @@ sequenceDiagram
 3. `wasm/src/lib.rs`: a `DEVICE_*` id, a `Device` variant, `ain_process` / flags / viz arms.
 4. Shim: add the processor name + **the JS processor's parameter descriptors** to `DEVICES` in
    `wasm-device-processor.js` (`dsp:null` fails if they drift).
-5. `dsp-wasm.ts` `WASM_PROCESSORS`; pass `() => wasmProcessorFor("<device>")` to the device's
+5. `dsp-wasm.ts` `WASM_PROCESSORS`; pass `() => wasmProcessorFor("<device>", ctx)` to the device's
    builder in `fx-devices.ts`; `PORTED` in `scripts/dsp-golden.mjs`.
 6. `npm run dsp:build`, then `dsp:null` (≤ −120 dBFS on every variant × signal) and `dsp:perf`
-   (WASM ≥ JS).
+   (WASM ≥ JS). Add it to `DEFAULT_IMPL` as `"js"`: it ships unused.
+7. Ear A/B with `?dsp=wasm` vs `?dsp=js`; when signed off, flip `DEFAULT_IMPL` to `"wasm"`.
 
 Optimizations that change output (SIMD reassociation, f32 math, a different FFT) come
 *after* a bit-exact port, each with its own null-test tolerance and an ear A/B (plan §4).

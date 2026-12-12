@@ -1,10 +1,14 @@
 /**
  * Rust/WASM DSP: implementation flag + the single compiled module (refactor plan 1.2, 1.6).
  *
- * `?dsp=wasm` (or `?dsp=js`) picks the implementation for ported devices and is remembered
- * in localStorage (`ain-dsp`), so it survives navigation and works in production. Default
- * is **js** until the port is signed off (plan Phase 1 exit gate). Read once per page load:
- * devices already in the graph keep the implementation they were built with.
+ * Each ported device has a **default** implementation (`DEFAULT_IMPL`): a port flips to
+ * "wasm" only after `dsp:null` passes and an ear A/B signs it off, so a port still in
+ * progress can ship without being used.
+ *
+ * `?dsp=wasm` / `?dsp=js` overrides every ported device (for A/B and debugging) and is
+ * remembered in localStorage (`ain-dsp`) so it survives navigation; `?dsp=auto` clears it back
+ * to the per-device defaults. Read once per page load: devices already in the graph keep the
+ * implementation they were built with.
  *
  * `ain_dsp.wasm` is compiled once on the main thread and the same `WebAssembly.Module` is
  * handed to every device node (`processorOptions.module`); each worklet processor makes its
@@ -18,8 +22,17 @@ export type DspImpl = "js" | "wasm";
 export const WASM_PROCESSORS = { cliplim: "ain-cliplim-wasm" } as const;
 export type WasmDevice = keyof typeof WASM_PROCESSORS;
 
+/**
+ * Implementation each ported device uses when nothing overrides it.
+ * cliplim: WASM since 2026-12-12 (null test bit-exact, ear A/B signed off).
+ */
+export const DEFAULT_IMPL: Record<WasmDevice, DspImpl> = { cliplim: "wasm" };
+
 const LS_KEY = "ain-dsp";
-let impl: DspImpl | null = null;
+/** undefined = not read yet; null = no override (per-device defaults). */
+let override: DspImpl | null | undefined;
+/** Set when loading failed: every device uses JS for the rest of the page. */
+let failed = false;
 let compiled: WebAssembly.Module | null = null;
 let loading: Promise<WebAssembly.Module | null> | null = null;
 let warned = false;
@@ -30,27 +43,45 @@ function parse(v: string | null | undefined): DspImpl | null {
   return v === "js" || v === "wasm" ? v : null;
 }
 
-export function dspImpl(): DspImpl {
-  if (impl) return impl;
-  let chosen: DspImpl = "js";
+/** The page-wide override (`?dsp=` / localStorage), or null when per-device defaults apply. */
+export function dspOverride(): DspImpl | null {
+  if (override !== undefined) return override;
+  let chosen: DspImpl | null = null;
   try {
-    const fromUrl = parse(new URLSearchParams(location.search).get("dsp"));
+    const q = new URLSearchParams(location.search).get("dsp");
+    const fromUrl = parse(q);
     if (fromUrl) {
       localStorage.setItem(LS_KEY, fromUrl);
       chosen = fromUrl;
+    } else if (q === "auto") {
+      localStorage.removeItem(LS_KEY);
     } else {
-      chosen = parse(localStorage.getItem(LS_KEY)) ?? "js";
+      chosen = parse(localStorage.getItem(LS_KEY));
     }
   } catch {
-    /* no location/localStorage (tests, privacy mode): default */
+    /* no location/localStorage (tests, privacy mode): defaults */
   }
-  impl = chosen;
-  return impl;
+  override = chosen;
+  return override;
 }
 
-/** Test/dev override. Affects devices built after the call. */
-export function setDspImpl(v: DspImpl): void {
-  impl = v;
+/** Implementation a ported device gets when it's built now. */
+export function implFor(device: WasmDevice): DspImpl {
+  if (failed) return "js";
+  return dspOverride() ?? DEFAULT_IMPL[device];
+}
+
+/** Whether any ported device would use WASM (→ load the module + shim). */
+function wantsWasm(): boolean {
+  if (failed) return false;
+  const o = dspOverride();
+  return o ? o === "wasm" : Object.values(DEFAULT_IMPL).includes("wasm");
+}
+
+/** Test/dev override for every ported device (null → defaults). Affects devices built after. */
+export function setDspImpl(v: DspImpl | null): void {
+  override = v;
+  failed = false;
 }
 
 // Both URLs are written as literal `new URL("…", import.meta.url)` so Vite emits the files
@@ -92,8 +123,10 @@ export function loadDspModule(): Promise<WebAssembly.Module | null> {
  * devices built afterwards use their JS processors. Never throws.
  */
 const shimReady = new WeakMap<BaseAudioContext, Promise<boolean>>();
+/** Contexts whose worklet scope has the shim registered (the module is page-wide, the shim isn't). */
+const shimContexts = new WeakSet<BaseAudioContext>();
 export async function ensureWasmDsp(ctx: BaseAudioContext): Promise<boolean> {
-  if (dspImpl() !== "wasm") return false;
+  if (!wantsWasm()) return false;
   let p = shimReady.get(ctx);
   if (!p) {
     p = (async () => {
@@ -109,26 +142,30 @@ export async function ensureWasmDsp(ctx: BaseAudioContext): Promise<boolean> {
     shimReady.set(ctx, p);
   }
   const ok = await p;
-  if (!ok) setDspImpl("js");
+  if (ok) shimContexts.add(ctx);
+  else failed = true;
   return ok;
 }
 
 function warnFallback(why: string) {
   if (warned) return;
   warned = true;
-  console.warn(`[ain] dsp=wasm requested but ${why} — using the JS processors`);
+  console.warn(`[ain] Rust/WASM DSP unavailable: ${why} — using the JS processors`);
 }
 
 /**
- * Processor name + options for a ported device when WASM is selected and loaded,
- * else null (build the JS processor). Call when constructing the node.
+ * Processor name + options for a ported device when WASM is selected, compiled, and the shim
+ * is registered in `ctx`; else null (build the JS processor). Call when constructing the node.
+ * A context that never ran `ensureWasmDsp` (e.g. an ad-hoc OfflineAudioContext) gets JS: the
+ * WASM processor name isn't registered there, and constructing it would throw → passthrough.
  */
 export function wasmProcessorFor(
   device: WasmDevice,
+  ctx: BaseAudioContext,
 ): { name: string; processorOptions: { module: WebAssembly.Module } } | null {
-  if (dspImpl() !== "wasm") return null;
-  if (!compiled) {
-    warnFallback("the module isn't loaded yet");
+  if (implFor(device) !== "wasm") return null;
+  if (!compiled || !shimContexts.has(ctx)) {
+    if (!compiled) warnFallback("the module isn't loaded yet");
     return null;
   }
   wasmNodesBuilt++;
@@ -136,5 +173,5 @@ export function wasmProcessorFor(
 }
 
 export function dspWasmStats() {
-  return { impl: dspImpl(), loaded: !!compiled, wasmNodesBuilt };
+  return { override: dspOverride(), cliplim: implFor("cliplim"), loaded: !!compiled, failed, wasmNodesBuilt };
 }
