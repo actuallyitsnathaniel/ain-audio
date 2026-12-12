@@ -12,7 +12,7 @@
  *   E) ?dsp=js then ?dsp=auto → the override is cleared, back to the default (WASM).
  *   F) default, but cliplim built in a *different* AudioContext (no shim registered there)
  *      → JS processor that still limits, not a throw-and-passthrough.
- *   G) ?dsp=wasm, speccomp: builds on WASM, compresses a hot sine, takes dynamic nodes over
+ *   G) speccomp (default WASM): builds on WASM, compresses a hot sine, takes dynamic nodes over
  *      the port, and its viz follows `focus` (48 bands).
  *
  *   npm run dev   # then:
@@ -54,7 +54,10 @@ async function run(path, { blockWasm = false, visitFirst = null, foreign = false
     const { FX_DEVICES } = await import(base + "/src/daw/fx-devices.ts");
 
     const def = FX_DEVICES[device];
+    const builtBefore = dw.dspWasmStats().wasmNodesBuilt;
     const nodes = def.build(ctx);
+    // whether *this* device went to WASM (the page-wide count includes the engine's own chains)
+    const testOnWasm = dw.dspWasmStats().wasmNodesBuilt - builtBefore;
     if (device === "cliplim") {
       // preserve 0: the detail-restore stage adds HF on top of the clip (by design), so
       // only a pure clip has a hard ceiling to assert
@@ -82,7 +85,7 @@ async function run(path, { blockWasm = false, visitFirst = null, foreign = false
     const peak = buf.reduce((a, x) => Math.max(a, Math.abs(x)), 0);
     osc.stop();
     nodes.dispose();
-    return { ok, peak, vizN: nodes.viz?.n ?? 0, stats: dw.dspWasmStats() };
+    return { ok, peak, vizN: nodes.viz?.n ?? 0, testOnWasm, stats: dw.dspWasmStats() };
   }, { base, foreign, device });
   await context.close();
   return { ...res, errors, wasmFetches };
@@ -99,11 +102,11 @@ const expectLimited = (name, r) => {
 const show = (tag, r) =>
   console.log(tag.padEnd(12), JSON.stringify({ peak: +r.peak.toFixed(4), vizN: r.vizN, fetches: r.wasmFetches, ...r.stats }));
 const onWasm = (name, r) => {
-  if (!(r.stats.impl.cliplim === "wasm" && r.stats.loaded && r.stats.wasmNodesBuilt >= 1)) fails.push(`${name}: WASM path not taken`);
+  if (!(r.stats.impl.cliplim === "wasm" && r.stats.loaded && r.testOnWasm === 1)) fails.push(`${name}: WASM path not taken`);
   if (!(r.vizN > 0)) fails.push(`${name}: no viz telemetry from the WASM processor`);
 };
 const onJs = (name, r) => {
-  if (!(r.stats.impl.cliplim === "js" && r.stats.wasmNodesBuilt === 0)) fails.push(`${name}: should be on JS`);
+  if (!(r.stats.impl.cliplim === "js" && r.testOnWasm === 0)) fails.push(`${name}: should be on JS`);
 };
 
 const a = await run("/");
@@ -139,13 +142,13 @@ const f = await run("/", { foreign: true });
 show("F foreign", f);
 expectLimited("F", f);
 if (!(f.stats.impl.cliplim === "wasm" && f.stats.loaded)) fails.push("F: page default should still be WASM");
-if (f.stats.wasmNodesBuilt !== 1) fails.push(`F: expected only the engine's own cliplim on WASM, got ${f.stats.wasmNodesBuilt}`);
+if (f.testOnWasm !== 0) fails.push("F: the cliplim built in a foreign context must not be on WASM");
 
-const g = await run("/?dsp=wasm", { device: "speccomp" });
+const g = await run("/", { device: "speccomp" });
 show("G speccomp", g);
 if (!g.ok) fails.push("G: ensureSpectralWorklets() failed");
 if (g.errors.length) fails.push(`G: page errors: ${g.errors.join("; ")}`);
-if (!(g.stats.impl.speccomp === "wasm" && g.stats.loaded && g.stats.wasmNodesBuilt >= 1)) fails.push("G: speccomp not on WASM");
+if (!(g.stats.impl.speccomp === "wasm" && g.stats.loaded && g.testOnWasm === 1)) fails.push("G: speccomp not on WASM");
 // 0.95 sine ≈ −3.5 dBFS RMS, ~36 dB over the −40/−50 dB thresholds → heavy GR, not silence
 if (!(g.peak > 0.02 && g.peak < 0.5)) fails.push(`G: speccomp output peak ${g.peak.toFixed(4)} — expected heavy compression, not silence or passthrough`);
 if (g.vizN !== 48) fails.push(`G: viz should report 48 bands at focus 1, got ${g.vizN}`);

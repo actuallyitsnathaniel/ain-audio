@@ -11,6 +11,7 @@ into explicit, tested state machines.
 | [PERF.md](PERF.md) | Worklet ×realtime baseline (`npm run dsp:perf`) — the bar Phase 1+ ports must beat |
 | [../adr/0001-engine-topology.md](../adr/0001-engine-topology.md) | D1 — engine topology (Accepted) |
 | [../adr/0002-cross-origin-isolation.md](../adr/0002-cross-origin-isolation.md) | D3 — site-wide COOP/COEP (Accepted) |
+| [../adr/0003-precision-over-parity.md](../adr/0003-precision-over-parity.md) | Rust DSP is the reference: `f64`, real FFT, precision specs over JS parity (Accepted) |
 | [../../.cursor/rules/audio-thread.mdc](../../.cursor/rules/audio-thread.mdc) | Agent rules for audio-thread code |
 
 Still to be written (owned by plan phases): `docs/THREADING.md` (Phase 2),

@@ -15,15 +15,15 @@ npm run lint       # eslint — zero errors AND zero warnings (CI runs --max-war
 npm run typecheck  # tsc --noEmit — zero errors (CI gate)
 npm run check:docs # every ```mermaid block in docs/ + src/daw/*.md must parse (CI gate)
 
-# DSP regression: render every custom worklet × preset offline in Chromium, compare to
-# scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
+# DSP regression: render every custom device × preset offline in Chromium, on the implementation
+# that ships, compare to scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
 # the new golden in the same PR, saying why. :perf → ×realtime per device (docs/refactor/PERF.md)
 npm run dsp:golden    # / dsp:golden:update / dsp:perf
 
 # Rust DSP (dsp/ → src/daw/dsp/ain_dsp.wasm, committed). See dsp/README.md.
-npm run dsp:test      # native cargo test (alloc guard, denormal tail) + clippy
+npm run dsp:test      # native cargo test (alloc guard, denormal tail, precision specs) + clippy
 npm run dsp:build     # rebuild + commit the .wasm with ANY dsp/ change (CI byte-compares)
-npm run dsp:null      # JS vs WASM null test, ≤ −120 dBFS (needs dev server)
+npm run dsp:null      # JS vs WASM null test for ports still meant to be exact (cliplim)
 npm run check:dsp-wasm-live   # ?dsp=wasm live path + fallback (needs dev server)
 
 # browser checks: real engine in Chromium, against a running `npm run dev`
@@ -50,13 +50,14 @@ The live site is **`src/daw/`**. Almost everything is there.
   ready | synth | preset | transport | clip | midi | patch | arrange | select | save`.
   The arrangement itself persists to IndexedDB via `data/arrangement-persistence.ts` (save FSM,
   `AutosaveBanner` on failure).
-- **Rust/WASM DSP** (`dsp/`, [dsp/README.md](dsp/README.md)): devices ported from
-  `worklets/*-processor.js` to Rust, one `ain_dsp.wasm`. `dsp-wasm.ts` holds each port's default
-  (`DEFAULT_IMPL`; **cliplim → wasm**), the `?dsp=js|wasm|auto` override (persisted; `auto`
-  clears it), compiles the module once and falls back to the JS processor on any failure;
-  `worklets/wasm-device-processor.js` is the generic shim. Ported: cliplim (default WASM),
-  speccomp (default JS, pending A/B). The JS processor stays the reference: a port's default
-  flips only after `dsp:null` passes and an ear A/B.
+- **Rust/WASM DSP** (`dsp/`, [dsp/README.md](dsp/README.md)): the custom devices in Rust, one
+  `ain_dsp.wasm`. **The Rust is the reference** ([ADR-0003](docs/adr/0003-precision-over-parity.md),
+  precision over parity): `f64` throughout, an `f64` real FFT, judged by precision specs against the
+  math. `dsp-wasm.ts` holds each device's default (`DEFAULT_IMPL`: cliplim, speccomp → wasm), the
+  `?dsp=js|wasm|auto` override (persisted; `auto` clears it), compiles once and falls back to the
+  JS processor if WASM can't load; `worklets/wasm-device-processor.js` is the generic shim. JS
+  processors are fallbacks only, retired once every device is ported. Audible design changes go
+  in their own PRs with an ear check.
 - **Hooks** (`src/daw/hooks/`): `useEngine(events?)` (subscribe + re-render), `useRafLoop(fn)`
   (rAF loop with a stall fallback), `useMediaQuery(q)`.
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)

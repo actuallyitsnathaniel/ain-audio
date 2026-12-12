@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ain-dsp-core", "crates/ain-cliplim", "crates/ain-speccomp", "wasm"]
+members = ["crates/ain-dsp-core", "crates/ain-spectral", "crates/ain-cliplim", "crates/ain-speccomp", "wasm"]
 
 [workspace.package]
 edition = "2024"
@@ -9,12 +9,16 @@ publish = false
 
 [workspace.dependencies]
 ain-dsp-core = { path = "crates/ain-dsp-core" }
+ain-spectral = { path = "crates/ain-spectral" }
 ain-cliplim = { path = "crates/ain-cliplim" }
 ain-speccomp = { path = "crates/ain-speccomp" }
 # Pure-Rust libm (musl port). Used on every target so native tests and the
 # wasm build run the same exp/tanh/pow code.
 libm = "0.2.16"
 assert_no_alloc = "1.1.2"
+# f64 real FFT (ADR-0003). wasm_simd only acts on wasm32 with +simd128.
+realfft = { version = "3.5.1", features = ["wasm_simd"] }
+rustfft = { version = "6.4.1", features = ["wasm_simd"] }
 
 [profile.release]
 opt-level = 3

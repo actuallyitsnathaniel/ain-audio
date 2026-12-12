@@ -20,7 +20,8 @@ The findings below are the snapshot as audited; this table is where their status
 | A8 | ✅ #43: impartialer OLA gain `hop/Σw²` |
 | H1 | ✅ #44: dead components, orphaned video, unused `react-router@8` removed |
 | P3 | ✅ #45: production builds ship the worklets again; `check:build-assets` |
-| A4 | 🔧 cliplim on Rust/WASM by default (#46, #47); speccomp ported bit-exact (default JS pending A/B); impartialer, centinel next |
+| A4 | 🔧 cliplim + speccomp on Rust/WASM by default; speccomp refined (`f64` FFT, ADR-0003); impartialer, centinel next |
+| A9 | ⏳ speccomp band-boundary under-compression: spec written, smooth-bands PR next |
 | A1–A3, A6 | ⏳ Phase 2 (spectral ports + SAB channels) |
 | T1–T3, R5, U1, U2 | ⏳ Phases 3–4 |
 | B1–B3 | ⏳ Phase 5 (offline bounce) |
@@ -71,6 +72,7 @@ access, audio input devices, recording, realtime bounce, and **UI preferences**
 | A5 | S3 | `spectral-smear-processor.js` (630 lines) is referenced nowhere. Dead code that still ships in the repo. *(Corrected 2026-12-11: it sat in the repo but never shipped — nothing imports it, so Vite never emitted it into the build. Moved to `docs/archive/` in #37.)* | `grep` finds no importer |
 | A7 | S1 | **speccomp band levels ~54 dB hot** (found by #39's golden renders, 2026-12-11). `processFrame` took each band's level as the mean of raw FFT magnitudes — no window/FFT-size normalization, so ~54 dB hot at fftSize 2048 and ~60 dB at 4096 (low and high quality disagreed by 6 dB). The default −24 dB threshold acted like ≈ −78 dBFS and most material hit the 48 dB range cap: a −13.5 dB sine came out at −62 dB. Separately, the OLA gain `2·hop/N` reconstructs Hann×Hann at 0.75, so even `ratio: 1` lost 2.5 dB. | `speccomp-processor.js` `processFrame` / `measureEnvOnly` band loop; constructor `olaGain`. Fixed in #41: Parseval level `2/(N·Σw²)` summed over the band's bins, `olaGain = hop/Σw²` (SPECTRAL.md §5.4) |
 | A8 | S2 | **impartialer loses up to 2.5 dB on its wet path** — same `olaGain = (2*hop)/fftSize` that speccomp copied. Measured: transparent at strength 0 (spectral path bypassed); at defaults (strength 0.7) a sine needing no correction drops 1.6 dB (= 0.3 + 0.7 × 0.75). Output gets quieter the harder it corrects. | `impartialer-processor.js` ~line 994. Fixed in #43: `olaGain = hop/Σw²`; level-neutral at every strength |
+| A9 | S2 | **speccomp under-compresses tones on band boundaries** (found 2026-12-12 by the new precision specs; the JS has it too). Bands hard-partition the spectrum, so a tone on an edge splits its energy between two bands, each reads ~3 dB low, and the static curve is missed by up to **3.1 dB** (1 kHz at −12 dBFS, 4:1: −6.75 dB instead of −9.00). Invisible to parity testing by construction. | `ain-speccomp` `track_band` / gain per band. Spec written: `tests/precision.rs` `static_curve_holds_on_band_boundaries` (`#[ignore]`, ≤ 0.5 dB). Fix: overlapping detection bands + per-bin gain interpolation — audible, its own PR |
 | A6 | S2 | Each spectral worklet module is loaded with its own `addModule` and carries its own copy of the STFT/FFT core — SPECTRAL.md already calls for a shared core; the code doesn't have one yet. | `engine.ts` `ensureSpectralWorklets` |
 
 Where the code is already doing the right thing: buffers in the four DSP processors are

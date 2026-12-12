@@ -99,12 +99,14 @@ in `dsp/README.md`.
 
 ### Phase 2 — Port the spectral family + SAB channels · ~3–5 weeks
 
-**Status (2026-12-12):** 2.1 ✅ shared STFT core (`ain_dsp_core::stft`: Hann, OLA gain, a
-reference-exact radix-2 FFT + a bit-identical twiddle-table variant; tested against a naive DFT).
-2.2 speccomp ✅ ported, **bit-exact on all 15 null renders** (both qualities, dynamic nodes with
-JS `||` fallbacks, focus/tilt/hard knee, bypass + viz); ships at default JS until its ear A/B.
-Speed: 51× vs 40.6× realtime in the browser (1.25×); natively 94×. A faster FFT needs a
-tolerance decision — not taken. Next: impartialer (shares the core), then centinel.
+**Status (2026-12-12):** direction changed by [ADR-0003](../adr/0003-precision-over-parity.md):
+**precision over parity** — the Rust is the reference, judged against the math; JS processors are
+fallbacks. 2.1 ✅ shared core: `ain-spectral` (`f64` real FFT, realfft/rustfft + WASM SIMD, ~10×
+faster than the JS-exact radix-2, error ~1e-15) + `f64` Hann/OLA in `ain-dsp-core`. 2.2 speccomp ✅
+on it, **default WASM**: 166.5× vs 40.4× realtime in the browser (4.1×; natively 495×),
+transparency bit-perfect, static curve exact at band centre. Precision specs found a design flaw
+the JS shares (audit A9: up to 3.1 dB under-compression on band boundaries) → the smooth-bands
+change, next, with an ear check. Then impartialer, centinel.
 
 | # | Task | Done when |
 | --- | --- | --- |
@@ -186,6 +188,10 @@ Rule: a PR that adds or changes a state, a transition, a thread boundary or an i
 the doc **in the same PR**. CI can't check prose, so this is a review checklist item.
 
 ## 4. Testing strategy
+
+> **Superseded for refined devices by [ADR-0003](../adr/0003-precision-over-parity.md)** (2026-12-12):
+> per-device precision specs against the math + goldens of the shipped implementation. The null
+> test below still applies to ports meant to be exact.
 
 - **Golden null tests (DSP).** Render input → JS processor and input → WASM processor through the
   same `OfflineAudioContext`; subtract. Pass if peak |diff| ≤ −120 dBFS (bit-near-identical).

@@ -1,14 +1,15 @@
 # dsp/ — Rust DSP → `ain_dsp.wasm`
 
-The custom audio devices, ported from JavaScript AudioWorklet processors to Rust and compiled
-to **one** WebAssembly module (refactor plan Phase 1–2, decisions D1/D2 in
-[docs/refactor/02-PLAN.md](../docs/refactor/02-PLAN.md)). The JS processors in
-`src/daw/worklets/` remain the reference implementation until each port is signed off.
+The custom audio devices, in Rust, compiled to **one** WebAssembly module (refactor plan Phase
+1–2). **The Rust is the reference implementation** ([ADR-0003](../docs/adr/0003-precision-over-parity.md)):
+each device is judged against the math (precision specs), not against the JS processors it came
+from. Those stay in `src/daw/worklets/` only as the fallback when WASM can't load, until every
+device is ported.
 
-| Device | Rust | JS reference | Status |
+| Device | Rust | JS (fallback) | Status |
 | --- | --- | --- | --- |
 | cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | ported, bit-exact — **default WASM** since 2026-12-12 |
-| speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | ported, bit-exact (incl. dynamic nodes, both qualities) — default JS until its ear A/B |
+| speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` pipeline on an `f64` real FFT — bit-perfect transparency, 4.1× faster than JS; default WASM |
 | impartialer, centinel | — | `*-processor.js` | Phase 2 |
 
 ## Layout
@@ -18,10 +19,10 @@ dsp/
   rust-toolchain.toml     # pinned rustc (reproducible .wasm); wasm target added explicitly
   .cargo/config.toml      # wasm32: +simd128, 64 KiB stack
   crates/
-    ain-dsp-core/         # no_std helpers: libm math, JS-exact rounding, denormal flush,
-                          #   stft: Hann, reference-exact radix-2 FFT (+ bit-identical twiddle table)
+    ain-dsp-core/         # no_std helpers: libm math, JS-exact rounding, denormal flush, f64 Hann/OLA
+    ain-spectral/         # f64 real-input FFT (realfft/rustfft, WASM SIMD), planned at init
     ain-cliplim/          # one crate per device: no_std + alloc, `new()` allocates, `process()` never does
-    ain-speccomp/         #   (+ examples/bench.rs: native ×realtime, `cargo run --release --example bench`)
+    ain-speccomp/         #   tests/precision.rs: specs vs the math · examples/bench.rs: native ×realtime
   wasm/                   # cdylib `ain_dsp`: flat C ABI over all devices, init-only allocator
 ```
 
@@ -93,34 +94,36 @@ sequenceDiagram
   (speccomp's envelopes) needs no flush: the `f32` store already rounds tiny values to 0, and
   an extra flush would break bit-exactness. Each device has a silence-tail test proving its
   output reaches exactly zero.
-- **Spectral exactness.** `ain_dsp_core::stft::fft` reproduces the JS radix-2 operation for
-  operation (`f32` storage between stages, `f64` math, the same cos/sin twiddle recurrence);
-  `fft_tw` precomputes that recurrence into a table and is bit-identical (unit-tested) but
-  ~1.45× faster natively. A faster FFT (real-input, `f32`, SIMD) would need an agreed null-test
-  tolerance (plan §4) — not done.
+- **Precision (ADR-0003).** Internal math is `f64` end to end; audio is quantized to `f32` only at
+  the device output. Spectral devices use `ain-spectral`'s `f64` real FFT: relative error ~1e-15
+  (the JS radix-2 rounded to `f32` per stage, ~1e-6), and ~10× faster (10.6 µs vs 102 µs per
+  2048-point forward+inverse in WASM). It's `std` (rustfft needs it), so the wasm crate is too;
+  the module is ~424 KB raw / **~105 KB brotli**, loaded with the audio engine.
+- **Verification.** Native precision specs per device with explicit tolerances
+  (`cargo test -p ain-<device> --test precision -- --nocapture` prints the measurements), and
+  `dsp:golden`, which renders every device on its **shipped** implementation. `dsp:null` (JS vs
+  WASM) only applies to ports still meant to be exact: cliplim.
 - **Which implementation.** `DEFAULT_IMPL` in `dsp-wasm.ts`, per device. `?dsp=js` / `?dsp=wasm`
   overrides every port for A/B (remembered in localStorage); `?dsp=auto` clears that.
 - **Fallback.** Old browser, compile error, 404 → the JS processor is built instead. Never silence.
 
-## Porting a device (the cliplim / speccomp recipe)
+## Porting a device
 
-1. New crate `crates/ain-<device>`: `#![no_std]` + `alloc`. Keep JS semantics exactly:
-   `f64` state and intermediates (JS numbers), `f32` wherever JS uses a `Float32Array`, the
-   same evaluation order (Rust doesn't reassociate or fuse unless asked), `m::js_round`
-   for `Math.round`, `js_or_zero` for `x || 0`.
-2. Tests: `process` under `assert_no_alloc` across param changes; a silence-tail test; the
-   device's own invariants (cliplim: ceiling, latency; speccomp: transparency below threshold,
-   compression above, dynamic nodes, viz cadence).
+1. New crate `crates/ain-<device>`. Port the JS's *behaviour*, not its arithmetic: `f64`
+   throughout, `ain-spectral` for any FFT, `flush_denormal` on recursive state. Keep the JS
+   processor's parameter semantics (names, ranges, `x || d` fallbacks from config messages).
+2. Tests:
+   - `tests/realtime.rs`: `process` under `assert_no_alloc` across param changes; silence tail
+     reaches exact zero.
+   - `tests/precision.rs`: specs against the math with explicit tolerances (speccomp:
+     transparency at the f32 floor, static curve ≤ 0.25 dB, band isolation, exact latency,
+     level stability). Write known flaws as `#[ignore]`d specs with the measured baseline.
 3. `wasm/src/lib.rs`: a `DEVICE_*` id, a `Device` variant, `ain_process` / flags / viz arms.
 4. Shim: add the processor name + **the JS processor's parameter descriptors** to `DEVICES` in
    `wasm-device-processor.js` (`dsp:null` fails if they drift), plus `option` / `config` if the
    device has processorOptions or extra port messages.
-5. `dsp-wasm.ts` `WASM_PROCESSORS`; pass `() => wasmProcessorFor("<device>", ctx)` to the device's
-   builder in `fx-devices.ts`; `PORTED` in `scripts/dsp-golden.mjs` (+ `NULL_EXTRA` variants for
-   any code path the golden variants miss); a case in `dsp-wasm-live.check.mjs`.
-6. `npm run dsp:build`, then `dsp:null` (≤ −120 dBFS on every variant × signal) and `dsp:perf`
-   (WASM ≥ JS). Add it to `DEFAULT_IMPL` as `"js"`: it ships unused.
-7. Ear A/B with `?dsp=wasm` vs `?dsp=js`; when signed off, flip `DEFAULT_IMPL` to `"wasm"`.
-
-Optimizations that change output (SIMD reassociation, f32 math, a different FFT) come
-*after* a bit-exact port, each with its own null-test tolerance and an ear A/B (plan §4).
+5. `dsp-wasm.ts` `WASM_PROCESSORS` + `DEFAULT_IMPL`; pass `() => wasmProcessorFor("<device>", ctx)`
+   to the device's builder in `fx-devices.ts`; golden variants in `scripts/dsp-golden.mjs` that
+   cover every code path; `PERF_PAIRS`; a case in `dsp-wasm-live.check.mjs`.
+6. `npm run dsp:build`, `dsp:golden:update` (the PR says why the renders changed), `dsp:perf`.
+7. Audible design changes (not precision work) are their own PRs with an ear check (ADR-0003 §5).

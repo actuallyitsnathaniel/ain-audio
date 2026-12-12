@@ -18,6 +18,7 @@
  *   node scripts/dsp-golden.mjs --update   re-render and overwrite the golden file
  *   node scripts/dsp-golden.mjs --perf     time 20 s of offline render per device (×realtime)
  *   node scripts/dsp-golden.mjs --perf --write   …and write docs/refactor/PERF.md
+ *   node scripts/dsp-golden.mjs --verbose  …also list renders that moved within tolerance
  *   node scripts/dsp-golden.mjs --null     JS vs Rust/WASM null test for every ported device
  *                                          (plan §4): same signals, same OfflineAudioContext
  *                                          setup; peak |JS − WASM| must be ≤ −120 dBFS, and the
@@ -26,8 +27,9 @@
  *
  * Options: --base=http://127.0.0.1:3000 · CHROME=/path/to/chrome · --only=centinel,cliplim
  *
- * Needs `npm run dev` running. Golden renders always use the JS processors: they pin the
- * reference behaviour, and the null test proves each WASM port matches that reference.
+ * Needs `npm run dev` running. Golden renders use each device's **default** implementation
+ * (src/daw/dsp-wasm.ts DEFAULT_IMPL; JS for unported devices), so they pin what ships. A
+ * deliberate DSP change updates the golden in the same PR (ADR-0003).
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -55,24 +57,7 @@ const RENDERS = [
   { device: "cliplim", variant: "hard", params: { ceiling: -6, soft: 0, lookahead: 0 } },
   { device: "speccomp", variant: "defaults", params: {} },
   { device: "speccomp", variant: "heavy-high", params: { threshold: -40, ratio: 10, quality: "high" } },
-  { device: "impartialer", variant: "defaults", params: {} },
-  { device: "impartialer", variant: "full-high-A", params: { strength: 1, quality: "high", key: 9 } },
-  { device: "centinel", variant: "defaults", params: {} },
-  {
-    device: "centinel",
-    variant: "pop",
-    params: { speed: 20, humanize: 0.18, formant: 0.85, key: 9, scale: "major", inputType: "altoTenor" },
-  },
-].filter((r) => !only || only.includes(r.device));
-const SIGNALS = ["vox", "drums", "sweep"];
-// Devices with a Rust/WASM port (src/daw/dsp-wasm.ts WASM_PROCESSORS): JS name → WASM name.
-const PORTED = {
-  cliplim: ["ain-cliplim", "ain-cliplim-wasm"],
-  speccomp: ["ain-speccomp", "ain-speccomp-wasm"],
-};
-// Extra variants for the null test only: cover code paths the golden variants don't
-// (speccomp's dynamic nodes with JS `||` fallbacks, focus/tilt/hard knee/makeup, bypass + viz).
-const NULL_EXTRA = [
+  // dynamic nodes incl. `||` fallbacks (q/range/ratio 0), focus/tilt/hard knee/makeup, bypass + viz
   {
     device: "speccomp",
     variant: "nodes-focus-tilt",
@@ -87,7 +72,26 @@ const NULL_EXTRA = [
   },
   { device: "speccomp", variant: "high-viz-mix", params: { quality: "high", viz: true, mix: 0.5, focus: 0, tilt: -1 } },
   { device: "speccomp", variant: "off-viz", params: { on: false, viz: true } },
-];
+  { device: "impartialer", variant: "defaults", params: {} },
+  { device: "impartialer", variant: "full-high-A", params: { strength: 1, quality: "high", key: 9 } },
+  { device: "centinel", variant: "defaults", params: {} },
+  {
+    device: "centinel",
+    variant: "pop",
+    params: { speed: 20, humanize: 0.18, formant: 0.85, key: 9, scale: "major", inputType: "altoTenor" },
+  },
+].filter((r) => !only || only.includes(r.device));
+const SIGNALS = ["vox", "drums", "sweep"];
+// Devices with a Rust/WASM port (src/daw/dsp-wasm.ts WASM_PROCESSORS): JS name → WASM name.
+// Only ports still meant to match their JS exactly are null-tested; refined devices (ADR-0003:
+// speccomp) are pinned by goldens + native precision specs instead. PERF_PAIRS are timed on both.
+const PORTED = {
+  cliplim: ["ain-cliplim", "ain-cliplim-wasm"],
+};
+const PERF_PAIRS = ["cliplim", "speccomp"];
+// Extra variants for the null test only (code paths the golden variants miss). Empty since
+// speccomp became a refined, non-exact implementation (ADR-0003); its variants are goldens now.
+const NULL_EXTRA = [];
 const NULL_FLOOR_DB = -120; // plan §4: bit-near-identical
 
 const browser = await chromium.launch({
@@ -100,7 +104,7 @@ await page.goto(base + "/robots.txt", { waitUntil: "domcontentloaded" });
 const chromeVersion = browser.version();
 
 // ── in-page renderer ──
-async function renderInPage({ device, params, signal, seconds, fingerprint, impl = "js", nullTest = false }) {
+async function renderInPage({ device, params, signal, seconds, fingerprint, impl, nullTest = false }) {
   return page.evaluate(
     async ({ base, device, params, signal, seconds, fingerprint, impl, nullTest }) => {
       const SR = 44100;
@@ -218,7 +222,8 @@ async function renderInPage({ device, params, signal, seconds, fingerprint, impl
         return { peak, at, refPeak };
       }
 
-      const { rendered: out, ms } = await renderWith(impl);
+      // what ships unless asked otherwise
+      const { rendered: out, ms } = await renderWith(impl ?? (dw.DEFAULT_IMPL[device] || "js"));
       if (!fingerprint) return { ms, seconds };
 
       const L = out.getChannelData(0), R = out.getChannelData(1);
@@ -331,13 +336,13 @@ try {
     // ── perf: 20 s of the vox signal per device at defaults, best of 3 (+ WASM ports) ──
     const rows = [];
     const jobs = RENDERS.filter((x) => x.variant === "defaults").flatMap((r) =>
-      PORTED[r.device] ? [{ ...r, impl: "js" }, { ...r, impl: "wasm" }] : [{ ...r, impl: "js" }],
+      PERF_PAIRS.includes(r.device) ? [{ ...r, impl: "js" }, { ...r, impl: "wasm" }] : [{ ...r, impl: "js" }],
     );
     for (const r of jobs) {
       const times = [];
       for (let i = 0; i < 3; i++) times.push((await renderInPage({ ...r, signal: "vox", seconds: 20, fingerprint: false })).ms);
       const best = Math.min(...times);
-      const label = PORTED[r.device] ? `${r.device} (${r.impl})` : r.device;
+      const label = PERF_PAIRS.includes(r.device) ? `${r.device} (${r.impl})` : r.device;
       rows.push({ device: label, bestMs: Math.round(best), xRealtime: Math.round((20000 / best) * 10) / 10 });
       console.log(`${label.padEnd(18)} best ${Math.round(best)} ms for 20 s  → ${rows.at(-1).xRealtime}× realtime`);
     }
@@ -408,6 +413,8 @@ module loading. A device rendering at N× realtime uses roughly 1/N of one core 
         const drms = Math.abs(g.rms - cur.rms);
         if (worst > TOL_BAND_DB || drms > TOL_RMS_DB)
           fails.push(`${k}: drift — worst band Δ ${worst.toFixed(2)} dB (${where}), RMS Δ ${drms.toFixed(2)} dB`);
+        else if (flag("--verbose"))
+          console.log(`  ~ ${k}: within tolerance — worst band Δ ${worst.toFixed(3)} dB (${where}), RMS Δ ${drms.toFixed(4)} dB`);
       }
       const total = Object.keys(results).length;
       console.log(`${total} renders: ${bitExact} bit-exact, ${total - bitExact - fails.length} within tolerance, ${fails.length} drifted`);
