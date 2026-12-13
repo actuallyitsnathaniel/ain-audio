@@ -111,6 +111,10 @@ const STABLE_VEL_ST_S: f64 = 2.8;
 const SCOOP_VEL_ST_S: f64 = 4.5;
 const STABLE_PITCH_MS: f64 = 28.0;
 const VIB_CENTER_MS: f64 = 110.0;
+/// The want applied at the read position is the one decided this many samples ago (one analysis
+/// hop). Decisions come from the newest input, ~`N2` ahead of the read position, so this leaves a
+/// lookahead of ~`N2 − WANT_DELAY` samples: about one Retune Speed at the pop setting.
+const WANT_DELAY: usize = DETECT_EVERY;
 
 /// Scale presets (`config.scale`). `Custom` uses `set_custom_pcs`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -709,6 +713,12 @@ pub struct Centinel {
     viz_tgt: [f32; VIZ_BINS],
     viz_out: [f32; VIZ_BINS],
     viz_seq: u32,
+    /// Per-sample histories (ring position = `cbiwr`): the E/H period (0 = no lock), the
+    /// sounding want and the natural target, so the ratio applied to the audio the splice reads
+    /// uses *that* audio's period, not the newest input's (see `WANT_DELAY`).
+    pe_ring: Vec<f64>,
+    want_ring: Vec<f64>,
+    nat_ring: Vec<f64>,
 }
 
 impl Centinel {
@@ -859,6 +869,9 @@ impl Centinel {
             viz_tgt: [n0; VIZ_BINS],
             viz_out: [n0; VIZ_BINS],
             viz_seq: 0,
+            pe_ring: vec![0.0; N],
+            want_ring: vec![60.0; N],
+            nat_ring: vec![60.0; N],
         }
     }
 
@@ -1305,7 +1318,9 @@ impl Centinel {
         self.eh_enter_correction((l * EH_DS) as f64);
     }
 
-    /// Correction-mode refine; `false` → tracking failed.
+    /// Correction-mode refine; `false` → tracking failed. The period is smoothed (τ = 6 ms) on
+    /// every refine — the JS did that only inside note runs; per-refine trough jitter otherwise
+    /// went straight into the output pitch.
     fn eh_refine_track(&mut self) -> bool {
         let mut best_k = -1i32;
         let mut best_cost = f64::INFINITY;
@@ -1348,7 +1363,7 @@ impl Centinel {
             if rel > EH_MAX_REL_STEP {
                 return false;
             }
-            if self.in_run {
+            {
                 let dt_ms = (EH_REFINE_EVERY as f64 / self.sr) * 1000.0;
                 let a = 1.0 - m::exp(-dt_ms / EH_RUN_PE_TAU_MS);
                 pe = prev + (pe - prev) * a;
@@ -1369,7 +1384,8 @@ impl Centinel {
         let hz = self.sr / pe;
         let hz2 = self.sr / pe2;
         if hz > 450.0 && pe2 >= pe_min && pe2 <= pe_max && hz2 >= 140.0 {
-            let (e, h) = self.eh_snapshot(pe2, self.cbiwr as f64);
+            // integer lag: the JS read E/H at the fractional 2·pe (H = NaN → never at 450–520 Hz)
+            let (e, h) = self.eh_snapshot(m::js_round(pe2), self.cbiwr as f64);
             let cb = if e > 1e-12 {
                 (e - 2.0 * h) / e
             } else {
@@ -1489,8 +1505,10 @@ impl Centinel {
                 let mut err = 0.0;
                 let mut i = 0.0;
                 while i < n_w {
-                    let a = self.ring_mono(wr - delay - i);
-                    let b = self.ring_mono(wr - (delay + dir * cand) - i);
+                    // integer taps: the JS compared reads at the fractional delay (NaN → no-op)
+                    let (dd, cc) = (m::js_round(delay), m::js_round(cand));
+                    let a = self.ring_mono(wr - dd - i);
+                    let b = self.ring_mono(wr - (dd + dir * cc) - i);
                     let d = a - b;
                     err += d * d;
                     i += 1.0;
@@ -2188,6 +2206,7 @@ impl Centinel {
                 self.low_rate(amount, tracking, transpose);
             }
             self.eh_on_sample();
+            self.pe_ring[self.cbiwr] = if self.track_ok { self.period_samp } else { 0.0 };
 
             let dry_idx = wrap_idx(self.cbiwr as i64 - N2 as i64, N);
             let dry_l = self.cbi_l[dry_idx] as f64;
@@ -2204,10 +2223,28 @@ impl Centinel {
                         self.cold_start = false;
                     }
                 }
+                // Read-position alignment: the splice reads audio ~`splice_delay` samples old, so
+                // the ratio's denominator is the period measured *there*, and the want is the one
+                // decided `WANT_DELAY` samples ago — decisions keep a lookahead of
+                // `splice_delay − WANT_DELAY` (~17 ms), about one Retune Speed, so glides land
+                // on time. (The JS applied the newest input's period to 23 ms-old audio: every
+                // transition swung the wrong way first.)
+                let rd = wrap_idx(self.cbiwr as i64 - m::js_round(self.splice_delay) as i64, N);
+                let in_hz_read = if self.pe_ring[rd] > 1.0 {
+                    sr / self.pe_ring[rd]
+                } else {
+                    self.inphinc * sr
+                };
+                let det_read = hz_to_midi(in_hz_read);
                 if soft && !self.onset_unity && self.track_ok {
                     self.audible_want += (self.want_tgt - self.audible_want) * want_alpha;
-                    let in_hz = js_max(1e-12, self.inphinc * sr);
-                    let mut ra = midi_to_hz(self.sounding_want()) / in_hz;
+                }
+                self.want_ring[self.cbiwr] = self.sounding_want();
+                self.nat_ring[self.cbiwr] = self.natural_tgt;
+                let wd = wrap_idx(self.cbiwr as i64 - WANT_DELAY as i64, N);
+                let (want_read, nat_read) = (self.want_ring[wd], self.nat_ring[wd]);
+                if !self.onset_unity && self.track_ok {
+                    let mut ra = midi_to_hz(want_read) / js_max(1e-12, in_hz_read);
                     if ra < FACT_MIN {
                         ra = FACT_MIN;
                     }
@@ -2215,7 +2252,7 @@ impl Centinel {
                         ra = FACT_MAX;
                     }
                     self.r_star = ra;
-                    self.corr_midi = self.sounding_want();
+                    self.corr_midi = want_read;
                 }
                 if self.onset_unity {
                     self.phincfact = 1.0;
@@ -2240,14 +2277,13 @@ impl Centinel {
                 } else if !self.track_ok {
                     if self.hop_land_active() && soft {
                         self.phincfact = self.r_star;
-                        let in_hz = self.inphinc * sr;
                         self.phinc_slew += (self.phincfact - self.phinc_slew) * slew_alpha;
                         self.phinc_slew = Self::guard_ratio(
-                            in_hz,
+                            in_hz_read,
                             self.phinc_slew,
-                            self.locked_det,
+                            det_read,
                             self.corr_midi,
-                            self.natural_tgt,
+                            nat_read,
                         );
                     }
                 } else {
@@ -2265,21 +2301,20 @@ impl Centinel {
                     if (self.phincfact - self.r_star) * (cur - self.r_star) < 0.0 {
                         self.phincfact = self.r_star;
                     }
-                    let in_hz = self.inphinc * sr;
                     self.phincfact = Self::guard_ratio(
-                        in_hz,
+                        in_hz_read,
                         self.phincfact,
-                        self.locked_det,
+                        det_read,
                         self.corr_midi,
-                        self.natural_tgt,
+                        nat_read,
                     );
                     self.phinc_slew += (self.phincfact - self.phinc_slew) * slew_alpha;
                     self.phinc_slew = Self::guard_ratio(
-                        in_hz,
+                        in_hz_read,
                         self.phinc_slew,
-                        self.locked_det,
+                        det_read,
                         self.corr_midi,
-                        self.natural_tgt,
+                        nat_read,
                     );
                 }
                 if !(self.inphinc > 1e-6) || !(self.inphinc < 0.5) {

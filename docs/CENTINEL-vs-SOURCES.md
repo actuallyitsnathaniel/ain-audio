@@ -7,12 +7,21 @@ Interactive companions (open beside chat):
 [`centinel-vs-autotune.canvas.tsx`](/Users/nate/.cursor/projects/Users-nate-Documents-development-website-ain-actuallyitsnathaniel-audio/canvases/centinel-vs-autotune.canvas.tsx)
 · [`centinel-pipeline.canvas.tsx`](/Users/nate/.cursor/projects/Users-nate-Documents-development-website-ain-actuallyitsnathaniel-audio/canvases/centinel-pipeline.canvas.tsx).
 
-> **Dec 2026:** the live implementation is now Rust — `dsp/crates/ain-centinel`, a faithful port
+> **Dec 2026:** the live implementation is Rust — `dsp/crates/ain-centinel`, a faithful port
 > of build `g6l-cutfix`'s live path, bit-exact to the JS on identical math
-> (`npm run dsp:lockstep`). The JS processor is the fallback. The port reproduces two JS bugs on
-> purpose, to be fixed in their own PRs: the correction-mode harmonic re-seed reads `E/H` at a
-> fractional lag (`H` = NaN → it never fires at 450–520 Hz, always above 520), and the ±cycle
-> phase alignment compares reads at the fractional splice delay (NaN → almost never aligns).
+> (`npm run dsp:lockstep`). The JS processor is the fallback and mirrors every change.
+>
+> **`g7a-align` (accuracy):** the splice plays audio `splice_delay` (≈1024 samples, 23 ms) old,
+> but the ratio was computed from the *newest* input's period — so every note change swung the
+> wrong way before landing, and the output never sat still on a drifting voice. Now per-sample
+> rings hold the tracked period, the decided target and the natural note; the ratio's
+> denominator is the period **at the read position**, the target applied is the one decided
+> `WANT_DELAY` = 256 samples ago (≈17 ms of lookahead left), and the guards use the same
+> read-aligned values. The tracked period is smoothed (τ 6 ms) on every refine, not only in runs.
+> The two port-preserved bugs are fixed: the harmonic re-seed and the ±cycle phase alignment
+> now read at integer lags. Against the Auto-Tune reference on the two test phrases
+> (`centinel:score`, `wet vs goal pitch`): median distance 18.0 → 7.9¢ and 14.3 → 7.4¢;
+> frames within 10¢ of AT 31 → 60% and 35 → 62%. Specs: `tests/precision.rs`.
 
 ## Strategy (locked in)
 
