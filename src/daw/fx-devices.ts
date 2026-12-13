@@ -1072,11 +1072,13 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
   const mount = () => {
     if (node) return true;
     try {
-      node = new AudioWorkletNode(ctx, "ain-centinel", {
+      const wasm = wasmProcessorFor("centinel", ctx);
+      node = new AudioWorkletNode(ctx, wasm?.name ?? "ain-centinel", {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [2],
         channelCount: 2,
+        ...(wasm ? { processorOptions: wasm.processorOptions } : {}),
       });
       node.port.onmessage = (ev) => {
         const d = ev.data;

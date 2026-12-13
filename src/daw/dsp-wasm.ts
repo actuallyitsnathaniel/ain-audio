@@ -23,6 +23,7 @@ export const WASM_PROCESSORS = {
   cliplim: "ain-cliplim-wasm",
   speccomp: "ain-speccomp-wasm",
   impartialer: "ain-impartialer-wasm",
+  centinel: "ain-centinel-wasm",
 } as const;
 export type WasmDevice = keyof typeof WASM_PROCESSORS;
 
@@ -30,12 +31,14 @@ export type WasmDevice = keyof typeof WASM_PROCESSORS;
  * Implementation each ported device uses when nothing overrides it. All of them are the Rust
  * reference implementations (ADR-0003: precision over parity); the JS processors are fallbacks.
  * cliplim, speccomp: since 2026-12-12. impartialer: redesigned in Rust (peak-locked phase
- * vocoder), not a port.
+ * vocoder), not a port. centinel: a faithful port first (bit-exact to the JS on identical math,
+ * scripts/centinel-lockstep.mjs); its refinements follow.
  */
 export const DEFAULT_IMPL: Record<WasmDevice, DspImpl> = {
   cliplim: "wasm",
   speccomp: "wasm",
   impartialer: "wasm",
+  centinel: "wasm",
 };
 
 const LS_KEY = "ain-dsp";

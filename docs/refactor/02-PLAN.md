@@ -112,7 +112,13 @@ log axis; editor draws true band spans). cliplim (Phase 1 device)
 ceiling), true-peak limiter (+0.03 dB for content to 20 kHz), linear gain ramps; 118× vs 28×
 realtime. 2.2 impartialer **redesigned ✅** (peak-locked phase vocoder, exact per-partial shift,
 harmonic-sieve F0 tracks, mid-spectrum decisions): out-of-key tones land to < 0.01 cent, in-key
-transparent, stereo exact; 82× vs 16× realtime. Next (2.2): centinel.
+transparent, stereo exact; 82× vs 16× realtime. 2.2 centinel **ported ✅** (live path only:
+the PSOLA/Fairbanks path never ran), bit-exact to the JS on identical math
+(`scripts/centinel-lockstep.mjs`, CI), −190 dB null in Chrome; 10.9× vs 4.7× realtime and no
+per-sample allocation. Profiling says the algorithm, not JS, is the cost (8 float32 FFTs per 512
+samples for the cepstral LPC, the LPC polynomial rebuilt twice per sample) — that and two
+reproduced JS bugs (NaN harmonic re-seed at 450–520 Hz, no-op ±cycle phase alignment) are the
+refinement PRs. Then 2.6: retire the JS processors.
 
 | # | Task | Done when |
 | --- | --- | --- |

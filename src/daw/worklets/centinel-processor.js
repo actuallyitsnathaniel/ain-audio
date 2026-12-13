@@ -1,4 +1,6 @@
-// Centinel — US5973252A (expired) pitch corrector.
+// Centinel — US5973252A (expired) pitch corrector. JS FALLBACK: the live implementation is the
+// Rust port (dsp/crates/ain-centinel), bit-exact to this file on identical math
+// (scripts/centinel-lockstep.mjs). Change behaviour there, then here, and keep lockstep green.
 // Detect: 8:1 DS + recursive E/H. Correct: Cycle_period → rate + ±1 cycle.
 // Decay = Retune Speed. Desired = nearest scale / MIDI-follow.
 // formant 0–1: cepstral LPC envelope copy after splice (settled |R*| only).

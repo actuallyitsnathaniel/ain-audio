@@ -11,7 +11,7 @@ device is ported.
 | cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | **rebuilt** (4× oversampled ADAA clipper, true-peak limiter), **default WASM** |
 | speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` real FFT, smooth bands (static curve ≤ 0.12 dB anywhere), bit-perfect transparency, 3.5–4.4× faster than JS; default WASM |
 | impartialer | `crates/ain-impartialer` | `impartialer-processor.js` | **redesigned** (peak-locked phase vocoder, per-partial exact shift, harmonic-sieve F0s, mid-spectrum decisions), default WASM — SPECTRAL.md §4.3 |
-| centinel | — | `centinel-processor.js` | Phase 2 |
+| centinel | `crates/ain-centinel` | `centinel-processor.js` | **faithful port** of the live path (E/H detect, cycle splice, note law, LPC formant), bit-exact to the JS on identical math (`npm run dsp:lockstep`); 2.3× faster, no GC; default WASM. Refinements next |
 
 ## Layout
 
@@ -26,7 +26,9 @@ dsp/
     ain-speccomp/         #   tests/precision.rs: specs vs the math · examples/<device>_bench.rs: native ×realtime
                           #   examples/tune.rs: sweeps the smooth-band constants against the specs
     ain-impartialer/
+    ain-centinel/         #   a port: JS numerics kept (f32 storage, JS rounding, typed-array reads)
   wasm/                   # cdylib `ain_dsp`: flat C ABI over all devices, init-only allocator
+  tools/libm-shim/        # dev-only wasm: the Rust's libm, bound over the JS's Math in lockstep tests
 ```
 
 Outside `dsp/`:
@@ -116,6 +118,12 @@ sequenceDiagram
   within +0.03 dB for content to 20 kHz (+0.5 dB worst case full-band). Latency: 36 samples
   clip-only, +22 + lookahead when limiting, reported to the mini-ADC. Quiet passages skip the
   FIRs on exact bounds (no sample could reach the ceiling). ~118× realtime in the browser (JS 28×).
+- **Ports (centinel).** A port is proven by `scripts/centinel-lockstep.mjs` (CI): the JS
+  processor and the committed `.wasm` run side by side in node on identical input, with the
+  JS's transcendental `Math` bound to the Rust's libm (`tools/libm-shim`), and every output sample
+  must match bit for bit (40 signal × scenario runs, incl. your recorded phrases with `--wav=`).
+  Browser math can't be matched exactly (Chrome's `Math.exp/log/sin/cos` are correctly rounded;
+  Safari and Firefox differ again), but in Chrome the two still null to −190 dB.
 - **Which implementation.** `DEFAULT_IMPL` in `dsp-wasm.ts`, per device. `?dsp=js` / `?dsp=wasm`
   overrides every port for A/B (remembered in localStorage); `?dsp=auto` clears that.
 - **Fallback.** Old browser, compile error, 404 → the JS processor is built instead. Never silence.

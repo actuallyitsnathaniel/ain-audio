@@ -15,3 +15,4 @@ ain-dsp-core.workspace = true
 ain-cliplim.workspace = true
 ain-speccomp.workspace = true
 ain-impartialer.workspace = true
+ain-centinel.workspace = true

@@ -99,8 +99,11 @@ const SHIM_DEVICES = {
   cliplim: ["ain-cliplim", "ain-cliplim-wasm"],
   speccomp: ["ain-speccomp", "ain-speccomp-wasm"],
   impartialer: ["ain-impartialer", "ain-impartialer-wasm"],
+  centinel: ["ain-centinel", "ain-centinel-wasm"],
 };
-const PERF_PAIRS = ["cliplim", "speccomp", "impartialer"];
+// centinel's exactness is checked in node with identical math (scripts/centinel-lockstep.mjs):
+// in the browser the JS uses Chrome's correctly rounded Math, the Rust uses libm.
+const PERF_PAIRS = ["cliplim", "speccomp", "impartialer", "centinel"];
 // Extra variants for the null test only (code paths the golden variants miss). Empty since
 // speccomp became a refined, non-exact implementation (ADR-0003); its variants are goldens now.
 const NULL_EXTRA = [];
