@@ -24,7 +24,17 @@ version = "0.1.0"
 dependencies = [
  "ain-cliplim",
  "ain-dsp-core",
+ "ain-impartialer",
  "ain-speccomp",
+]
+
+[[package]]
+name = "ain-impartialer"
+version = "0.1.0"
+dependencies = [
+ "ain-dsp-core",
+ "ain-spectral",
+ "assert_no_alloc",
 ]
 
 [[package]]

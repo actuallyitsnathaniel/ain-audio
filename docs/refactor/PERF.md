@@ -12,12 +12,13 @@ from the same run. Each port must at least match its JS row (plan §2 Phase 1.6 
 
 | Device | Best render (ms) | Speed |
 | --- | --- | --- |
-| cliplim (js) | 715 | 28× |
-| cliplim (wasm) | 169 | 118.3× |
-| speccomp (js) | 529 | 37.8× |
-| speccomp (wasm) | 122 | 164.6× |
-| impartialer | 1238 | 16.2× |
-| centinel | 4458 | 4.5× |
+| cliplim (js) | 633 | 31.6× |
+| cliplim (wasm) | 181 | 110.5× |
+| speccomp (js) | 543 | 36.9× |
+| speccomp (wasm) | 126 | 159.1× |
+| impartialer (js) | 1255 | 15.9× |
+| impartialer (wasm) | 244 | 81.8× |
+| centinel | 4157 | 4.8× |
 
 Includes the device's native-node wrapper and one OfflineAudioContext graph; excludes worklet
 module loading. A device rendering at N× realtime uses roughly 1/N of one core when live.

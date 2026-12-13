@@ -1,4 +1,6 @@
-// Impartialer — spectral pitch mapper
+// Impartialer — spectral pitch mapper. JS FALLBACK: the reference implementation is Rust/WASM
+// (dsp/crates/ain-impartialer, SPECTRAL.md §4.3), used by default. This file only runs when the
+// WASM module can't load, until the JS processors are retired.
 // Upheaval: HPS acquire → soft-mask isolate → M× Hildebrand E/H refine → per-track β.
 // Next: Bernsee phase continuity + sticky slew (see SPECTRAL.md §4.5).
 //

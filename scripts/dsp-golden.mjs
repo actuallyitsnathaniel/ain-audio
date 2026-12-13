@@ -74,6 +74,12 @@ const RENDERS = [
   { device: "speccomp", variant: "off-viz", params: { on: false, viz: true } },
   { device: "impartialer", variant: "defaults", params: {} },
   { device: "impartialer", variant: "full-high-A", params: { strength: 1, quality: "high", key: 9 } },
+  {
+    device: "impartialer",
+    variant: "remap-transpose",
+    params: { mode: "remap", transpose: 5, residual: 0.4, floor: 0.04, scale: "minor", key: 2 },
+  },
+  { device: "impartialer", variant: "off-viz", params: { on: false, viz: true } },
   { device: "centinel", variant: "defaults", params: {} },
   {
     device: "centinel",
@@ -92,8 +98,9 @@ const PORTED = {};
 const SHIM_DEVICES = {
   cliplim: ["ain-cliplim", "ain-cliplim-wasm"],
   speccomp: ["ain-speccomp", "ain-speccomp-wasm"],
+  impartialer: ["ain-impartialer", "ain-impartialer-wasm"],
 };
-const PERF_PAIRS = ["cliplim", "speccomp"];
+const PERF_PAIRS = ["cliplim", "speccomp", "impartialer"];
 // Extra variants for the null test only (code paths the golden variants miss). Empty since
 // speccomp became a refined, non-exact implementation (ADR-0003); its variants are goldens now.
 const NULL_EXTRA = [];

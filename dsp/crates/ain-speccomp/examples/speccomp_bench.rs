@@ -1,4 +1,4 @@
-//! `cargo run --release -p ain-speccomp --example bench` — native ×realtime, no browser.
+//! `cargo run --release -p ain-speccomp --example speccomp_bench` — native ×realtime, no browser.
 use ain_speccomp::{Params, Quality, Speccomp};
 use std::time::Instant;
 

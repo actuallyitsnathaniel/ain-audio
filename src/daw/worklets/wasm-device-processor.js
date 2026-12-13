@@ -14,16 +14,23 @@
 // are copied to build/ unbundled, so they can't import shared code. `npm run dsp:null`
 // fails if a descriptor list drifts from the JS processor's.
 
-const ABI_VERSION = 3;
+const ABI_VERSION = 4;
 const QUANTUM = 128; // max frames per ain_process call; longer render quanta are chunked
 const VIZ_POST_EVERY = 4; // quanta (≈ 86 Hz at 44.1 kHz: above display rate)
 const FLAG_ON = 0;
 const FLAG_VIZ = 1;
+const FLAG_KEY = 2;
+const FLAG_SCALE = 3;
+const FLAG_MODE = 4;
 const PROC_STEREO_OUT = 1;
+const IMPARTIALER_SCALES = { major: 0, minor: 1, dorian: 2, chromatic: 3 };
+const IMPARTIALER_MODES = { off: 0, snap: 1, remap: 2 };
 
 // Per device: `id` (DEVICE_* in dsp/wasm), `params` (the JS processor's descriptors, same
-// order as the Rust Params), optional `option(processorOptions)` → ain_init's option, and
-// optional `config(data, processor)` for device-specific port messages (runs in onmessage).
+// order as the Rust Params), optional `option(processorOptions)` → ain_init's option,
+// optional `config(data, processor)` for device-specific port messages (runs in onmessage),
+// and optional `vizExtra`: more viz buffers as `[field, ain_viz_ptr index, length]` (length
+// "cap" = ain_viz_cap()), with `vizCount: [countField, sourceField]` = entries ≥ 0 in source.
 const DEVICES = {
   "ain-cliplim-wasm": {
     id: 1,
@@ -77,6 +84,37 @@ const DEVICES = {
       ex.ain_set_curves(n);
     },
   },
+  "ain-impartialer-wasm": {
+    id: 3,
+    params: [
+      { name: "strength", defaultValue: 0.7, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "transpose", defaultValue: 0, minValue: -24, maxValue: 24, automationRate: "k-rate" },
+      { name: "maxShift", defaultValue: 1, minValue: 1, maxValue: 12, automationRate: "k-rate" },
+      { name: "residual", defaultValue: 1, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "floor", defaultValue: 0.08, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "bandLo", defaultValue: 1, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "bandMid", defaultValue: 1, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "bandHi", defaultValue: 0.4, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "hits", defaultValue: 0.75, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+    ],
+    option: (o) => (o && o.quality === "high" ? 1 : 0),
+    // JS processor semantics: key wraps to 0–11, unknown scale ignored, mode string as-is
+    // (anything but snap/remap maps nothing)
+    config(d, proc) {
+      const ex = proc._ex;
+      if (typeof d.key === "number") ex.ain_set_flag(FLAG_KEY, (((d.key | 0) % 12) + 12) % 12);
+      if (typeof d.scale === "string" && d.scale in IMPARTIALER_SCALES) {
+        ex.ain_set_flag(FLAG_SCALE, IMPARTIALER_SCALES[d.scale]);
+      }
+      if (typeof d.mode === "string") ex.ain_set_flag(FLAG_MODE, IMPARTIALER_MODES[d.mode] ?? 0);
+    },
+    vizExtra: [
+      ["xa", 2, "cap"],
+      ["xb", 3, "cap"],
+      ["f0", 4, 4],
+    ],
+    vizCount: ["f0N", "f0"],
+  },
 };
 
 class WasmDeviceProcessor extends AudioWorkletProcessor {
@@ -118,6 +156,10 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
       const axis = ex.ain_viz_axis_ptr();
       this._vizAxis = axis ? new Float32Array(buf, axis, cap + 1) : null;
       this._vizOutE = axis ? new Float32Array(cap + 1) : null;
+      this._vizExtra = (device.vizExtra || []).map(([field, which, len]) => {
+        const l = len === "cap" ? cap : len;
+        return { field, view: new Float32Array(buf, ex.ain_viz_ptr(which), l), out: new Float32Array(l) };
+      });
       this._zeros = new Float32Array(QUANTUM);
       this._ok = true;
     } catch (e) {
@@ -207,6 +249,18 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
         if (this._vizAxis) {
           this._vizOutE.set(this._vizAxis);
           msg.e = this._vizOutE.subarray(0, n + 1);
+        }
+        for (let i = 0; i < this._vizExtra.length; i++) {
+          const x = this._vizExtra[i];
+          x.out.set(x.view);
+          msg[x.field] = x.out;
+        }
+        const vc = this._device.vizCount;
+        if (vc) {
+          const src = msg[vc[1]];
+          let c = 0;
+          for (let i = 0; i < src.length; i++) if (src[i] >= 0) c++;
+          msg[vc[0]] = c;
         }
         this.port.postMessage(msg);
       }

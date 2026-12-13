@@ -19,16 +19,24 @@
 export type DspImpl = "js" | "wasm";
 
 /** Devices that have a Rust port in ain_dsp.wasm, and their worklet processor names. */
-export const WASM_PROCESSORS = { cliplim: "ain-cliplim-wasm", speccomp: "ain-speccomp-wasm" } as const;
+export const WASM_PROCESSORS = {
+  cliplim: "ain-cliplim-wasm",
+  speccomp: "ain-speccomp-wasm",
+  impartialer: "ain-impartialer-wasm",
+} as const;
 export type WasmDevice = keyof typeof WASM_PROCESSORS;
 
 /**
- * Implementation each ported device uses when nothing overrides it.
- * cliplim: WASM since 2026-12-12 (bit-exact port, ear A/B signed off).
- * speccomp: WASM since 2026-12-12 — the f64 reference implementation (ADR-0003: precision over
- * parity; the JS is only the fallback now).
+ * Implementation each ported device uses when nothing overrides it. All of them are the Rust
+ * reference implementations (ADR-0003: precision over parity); the JS processors are fallbacks.
+ * cliplim, speccomp: since 2026-12-12. impartialer: redesigned in Rust (peak-locked phase
+ * vocoder), not a port.
  */
-export const DEFAULT_IMPL: Record<WasmDevice, DspImpl> = { cliplim: "wasm", speccomp: "wasm" };
+export const DEFAULT_IMPL: Record<WasmDevice, DspImpl> = {
+  cliplim: "wasm",
+  speccomp: "wasm",
+  impartialer: "wasm",
+};
 
 const LS_KEY = "ain-dsp";
 /** undefined = not read yet; null = no override (per-device defaults). */

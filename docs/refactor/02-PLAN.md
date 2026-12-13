@@ -107,10 +107,12 @@ on it, **default WASM**: 166.5× vs 40.4× realtime in the browser (4.1×; nativ
 transparency bit-perfect, static curve exact at band centre. Precision specs found a design flaw
 the JS shares (audit A9: up to 3.1 dB under-compression on band boundaries) → **smooth bands ✅**
 (boundary error 0.06 dB, ≤ 0.12 dB anywhere, neighbour coupling ≤ 0.002 dB; tilt on the editor's
-log axis; editor draws true band spans). 2.3 cliplim
+log axis; editor draws true band spans). cliplim (Phase 1 device)
 **rebuilt ✅**: 4× oversampled ADAA clipper (aliasing −16 → −68 dBc, bit-transparent under the
 ceiling), true-peak limiter (+0.03 dB for content to 20 kHz), linear gain ramps; 118× vs 28×
-realtime. Next: impartialer, centinel.
+realtime. 2.2 impartialer **redesigned ✅** (peak-locked phase vocoder, exact per-partial shift,
+harmonic-sieve F0 tracks, mid-spectrum decisions): out-of-key tones land to < 0.01 cent, in-key
+transparent, stereo exact; 82× vs 16× realtime. Next (2.2): centinel.
 
 | # | Task | Done when |
 | --- | --- | --- |

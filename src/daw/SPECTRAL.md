@@ -195,78 +195,60 @@ impartialer: {
 Defaults: off, C major, `snap`, strength 0.7, transpose 0, maxShift 1, quality `low`,
 residual 1, floor 0.08, lo/mid 1, hi 0.4, hits 0.75.
 
-PV runs **only when a bin actually moves**. In-key pitched energy keeps analysis
-phase (not scaled by `residual`). Out-of-key pitched energy is always force-locked
-onto the scale when mapping is on — it never identity-passes, including through
-the residual path. `residual` mixes **aperiodic / non-peak** texture only.
-Global transpose still forces the PV path.
+### 4.3. Implementation — Rust reference (`dsp/crates/ain-impartialer`)
 
-### 4.3. Worklet surface
+Redesigned in Rust for precision (ADR-0003); the JS processor is only the fallback. Same params,
+config messages and viz. The design (details in the crate docs, specs in
+`tests/precision.rs`):
 
-- Processor name: `ain-impartialer`
-- **AudioParams:** `strength`, `transpose`, `maxShift`, `residual`, `floor`,
-  `bandLo`, `bandMid`, `bandHi`, `hits` (k-rate)
-- **port messages:** `{ type: "config", key, scale, mode, viz }` and quality rebuild
-- Quality change rebuilds the node (FFT size baked at construct); duck ~8 ms like FxChain
-  rewire
+- **Shared decisions.** Both channels are transformed; every decision is made once on the mid
+  spectrum `(L+R)/2` and applied to both, so a moved note keeps its stereo image exactly.
+- **Peaks → regions** (Laroche & Dolson 1999). A *pitched* peak is above `floor` **and**
+  sinusoidal (its main-lobe neighbours advance at its frequency, or it continues a previous peak):
+  noise maxima stay texture. Each peak owns a region: up to the magnitude minimum toward a nearby
+  peak, toward open spectrum its main lobe plus the phase-coherent leakage (≤ 16 bins). Bins in
+  no region are the residual.
+- **Frequency.** Phase-vocoder instantaneous frequency per peak (exact for a stationary partial).
+- **Fundamentals.** Up to 4 F0s by a harmonic sieve over the precise peak list, scored with 1/n
+  harmonic weights (common subharmonics and octave-down errors lose), refined by least squares;
+  peaks go to the track they fit best, and unresolved coincident partials stay out of the fit.
+- **Decision.** Nearest scale degree with hysteresis (sticky rounding, sticky target carried
+  across frames), β lands the pitch exactly on the degree (12-TET, A4 = 440 Hz) × `transpose`.
+- **Shift.** Each region moves by its own β: integer bins + one rotation shared by its bins,
+  `Θ` accumulating `2π·Δf·hop/sr`; the fractional part is applied exactly (to 1/8 bin) by
+  modulating analytic synthesis frames about the frame centre. Unmoved regions are copied, so
+  in-key material is bit-transparent; a region that stops moving glides its phase back (≤ 10
+  cents) so `strength` blends never comb.
+- **Strength** is applied inside the STFT (the dry share is the input spectrum, which
+  reconstructs exactly), so the sub band really is wet at any strength.
+- **Sub (< 100 Hz).** With a *sinusoidal* bass F0: key-locked, its harmonics move with it, the
+  rest of the band is dropped (only the fundamental if n=2 isn't credible). Without one (kick,
+  808 sweep) the band passes untouched.
 
-### 4.4. Phases
+Measured (`cargo test --release -p ain-impartialer --test precision -- --nocapture`): an
+out-of-key tone lands on its degree to < 0.01 cent at < 0.02 dB with the original pitch
+< −100 dBc; transpose exact (spurs ≤ −69 dBc); a harmonic group moves together (every partial
+< 0.01 cent); stereo `R = L/2` stays exact; in-key material is transparent (≤ −105 dBFS error);
+polyphonic notes land independently (a region carries ≈ −50 dBc of a neighbour's window
+leakage — not a demixer). 82× vs 16× realtime in the browser.
 
-1. **Global spectral shift** — STFT + one β (transpose only). Proves OLA + phase in-rack.
-2. **Snap to key** — per-bin / per-peak pitch-class snap + strength + maxShift + UI.
-3. **Polyphonic remap** — harmonic grouping, per-track β, `remap` mode.
-4. Quality presets, residual split, viz messages.
-5. **Detail pass** — residual wired, peak floor, lo/mid/hi, onset duck. (Living note:
-   impartialer-detail canvas.)
-6. Optional: custom map, MIDI targets, sidechain key detect, faster-hop quality.
+### 4.4. Worklet surface
 
-### 4.5. Upheaval — multi-F0 track engine (reconciled)
+- Processor names: `ain-impartialer-wasm` (default), `ain-impartialer` (JS fallback)
+- **AudioParams:** `strength`, `transpose`, `maxShift` (kept, ignored: out-of-key always
+  locks), `residual`, `floor`, `bandLo`, `bandMid`, `bandHi`, `hits` (k-rate)
+- **port messages:** `{ type: "config", on, key, scale, mode, viz }`; quality rebuilds the node
+  (FFT size baked at construct). Mapping changes don't reset phases (no click); `on` does.
+- **viz:** `{ a, b, xa, xb, f0, f0N }` — dry / wet×strength log columns, their peak positions,
+  F0 markers.
 
-The interim device still maps **spectral peaks → MIDI**. That is not true polyphonic
-F0 detection; it is what washed the signal (noise peaks treated as notes). A Gemini
-brief proposed HPS → comb isolate → “Hildebrand ACF” → phase-locked remap. We keep
-the **pipeline shape** and reject the scaffolding / mislabels. Living note:
-impartialer-detail canvas (Upheaval tab).
+### 4.5. History
 
-**Target phases**
-
-1. **HPS acquire** — on the existing STFT magnitude:  
-   \(P(\omega)=\prod_{r=1}^{R}|X(r\omega)|\) (R≈4). Local maxima of \(P\) → at most
-   \(M\) fundamental candidates (e.g. 4). Refresh on hop, not every sample.
-   **Shipped (step 1):** `runHps` in `impartialer-processor.js`; amber F0 ticks on RTA.
-2. **Isolate** — per \(F_{0,n}\), a harmonic mask / light feedback comb  
-   \(H(z)=\frac{1}{1-\alpha z^{-K}}\) (\(K\approx f_s/F_0\)) as an *enhancer*, plus
-   residual \(= x - \sum\) masked tracks. A comb does **not** fully null competing
-   notes; do not claim demix.
-   **Shipped (step 2):** soft spectral masks — exclusive nearest \(n\cdot F_0\);
-   whole owned bin takes the track \(\beta\) (no leftover identity-pass).
-   Untracked pitched out-of-key is force-locked. Residual = non-peak texture.
-3. **Track** — per isolated mono ring, **US5973252A recursive E/H** (same math as
-   Centinel — not block \(R(\tau)\) branded “Hildebrand”). \(\varepsilon\) gate +
-   quadratic \(\tau^\*\). Latency win is continuous E/H between HPS refreshes.
-   **Shipped (step 3):** hop-rate correction-mode E/H on a shared mono analysis
-   ring, seeded by each HPS \(F_0\). Refined \(F_0\) drives mask ownership + \(\beta\).
-   Fail \(\varepsilon\) → keep HPS seed. Per-track isolated rings (true demix feed)
-   still later.
-4. **Remap + sum** — one \(\beta=2^{\Delta/12}\) per track applied to the whole
-   harmonic group (snap/remap/MIDI). Phase continuity via public phase-vocoder /
-   instantaneous-frequency practice (Bernsee). Do **not** implement US11079418
-   (Zynaptiq, 2021) claims. Sum tracks + identity (in-key) + `residual`·noise + outer `strength`.
-
-**Musical gate (strength 100%):** out-of-key pitched bins never come through at
-original pitch. Snap still leaves *in-key* color; remap pulls everything to the
-grid. `residual` is not a dry mix.
-
-**Clean sub (< 100 Hz, always):** detect one bass F0 (sticky), key-lock the
-fundamental, shift integer harmonics \(n\cdot F_0'\) with one \(\beta\). Non-harmonic
-bins in the band are dropped. If the 2nd harmonic isn’t credible, fall back to sine
-collapse. Mix takes this band from wet only.
-
-**Keep from detail pass:** strength, residual (now noise-only), hits, lo/mid/hi (as F0-range gates for in-key),
-viz, FxChain hosting (`ain-impartialer` only — no greenfield PitchMapperNode).
-
-**Share with Centinel:** E/H helper when a second copy would drift. Centinel’s
-corrector stays cycle-splice; impartialer’s stays spectral group shift.
+The JS device (HPS acquire → soft masks → E/H refine → per-bin deposit) shipped first; its
+problems — incoherent per-bin shifting, 23 Hz F0 resolution, L-only analysis, a leaky 2-pole
+"sub always wet" split, noise treated as notes, and level loss — are what the Rust design
+replaces. Do **not** implement US11079418 (Zynaptiq, 2021) claims. The Laroche–Dolson
+phase-vocoder pitch-shifting patent (US6549884, filed 1999) has expired.
 
 ***
 

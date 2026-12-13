@@ -14,9 +14,12 @@
 //!    `Float32Array` views once.
 //! 4. Per quantum: copy input in, write params, `ain_process(n, flags)`, copy output out.
 //! 5. From `port.onmessage` (never from `process`): `ain_set_flag`; for speccomp, write curves
-//!    into `ain_curves_ptr()` (`f64`, `CURVE_FIELDS` per curve) then `ain_set_curves(n)`.
+//!    into `ain_curves_ptr()` (`f64`, `CURVE_FIELDS` per curve) then `ain_set_curves(n)`;
+//!    for impartialer, `FLAG_KEY` / `FLAG_SCALE` / `FLAG_MODE`.
 //! 6. Viz: when `ain_viz_seq()` changed, copy `ain_viz_len()` floats from each `ain_viz_ptr(i)`
 //!    (buffers are `ain_viz_cap()` long; the length can change, e.g. speccomp's band count).
+//!    impartialer also has `ain_viz_ptr(2..=4)`: dry / wet column positions (`cap` long) and
+//!    F0 markers (`ain_impartialer::MAX_TRACKS` long, unused = −1).
 //!
 //! No wasm-bindgen, no imports, no strings across the boundary (decision D2). Built with `std`
 //! since ADR-0003 (rustfft needs it): wasm32-unknown-unknown's std has no imports, and with
@@ -25,6 +28,7 @@
 extern crate alloc;
 
 use ain_cliplim::Cliplim;
+use ain_impartialer::Impartialer;
 use ain_speccomp::{CURVE_FIELDS, Curve, MAX_CURVES, Quality, Speccomp};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -33,11 +37,14 @@ use core::cell::UnsafeCell;
 /// Bump when any export's meaning changes. The shim checks it.
 /// v2: `ain_init` takes `option`; `ain_viz_cap`; curves exports (speccomp).
 /// v3: `ain_viz_axis_ptr` (speccomp band edges in Hz, posted as `e`).
-pub const ABI_VERSION: u32 = 3;
+/// v4: impartialer (device 3): `FLAG_KEY` / `FLAG_SCALE` / `FLAG_MODE`, `ain_viz_ptr(2..=4)`.
+pub const ABI_VERSION: u32 = 4;
 
 pub const DEVICE_CLIPLIM: u32 = 1;
 /// option: 0 = low quality (2048/512), 1 = high (4096/1024)
 pub const DEVICE_SPECCOMP: u32 = 2;
+/// option: 0 = low quality (2048/512), 1 = high (4096/1024)
+pub const DEVICE_IMPARTIALER: u32 = 3;
 
 pub const MAX_PARAMS: usize = 32;
 /// Largest block `ain_init` accepts (Web Audio's render quantum is 128; `renderSizeHint`
@@ -47,6 +54,12 @@ pub const MAX_BLOCK_LIMIT: u32 = 4096;
 /// `ain_set_flag` keys.
 pub const FLAG_ON: u32 = 0;
 pub const FLAG_VIZ: u32 = 1;
+/// impartialer: key 0–11
+pub const FLAG_KEY: u32 = 2;
+/// impartialer: 0 major, 1 minor, 2 dorian, 3 chromatic
+pub const FLAG_SCALE: u32 = 3;
+/// impartialer: 0 off, 1 snap, 2 remap
+pub const FLAG_MODE: u32 = 4;
 
 /// `ain_process` flags.
 pub const PROC_STEREO_OUT: u32 = 1;
@@ -65,6 +78,7 @@ enum Device {
     None,
     Cliplim(Cliplim),
     Speccomp(Speccomp),
+    Impartialer(Impartialer),
 }
 
 struct State {
@@ -127,6 +141,14 @@ pub extern "C" fn ain_init(device: u32, sample_rate: f64, max_block: u32, option
             };
             Device::Speccomp(Speccomp::new(sample_rate, q))
         }
+        DEVICE_IMPARTIALER => {
+            let q = if option == 1 {
+                ain_impartialer::Quality::High
+            } else {
+                ain_impartialer::Quality::Low
+            };
+            Device::Impartialer(Impartialer::new(sample_rate, q))
+        }
         _ => return ERR_UNKNOWN_DEVICE,
     };
     let n = max_block as usize;
@@ -178,6 +200,14 @@ pub extern "C" fn ain_set_flag(key: u32, value: u32) {
             FLAG_VIZ => d.viz = on,
             _ => {}
         },
+        Device::Impartialer(d) => match key {
+            FLAG_ON => d.set_on(on),
+            FLAG_VIZ => d.viz = on,
+            FLAG_KEY => d.set_key(value as i32),
+            FLAG_SCALE => d.set_scale(ain_impartialer::Scale::from_index(value)),
+            FLAG_MODE => d.set_mode(ain_impartialer::Mode::from_index(value)),
+            _ => {}
+        },
         Device::None => {}
     }
 }
@@ -216,12 +246,25 @@ pub extern "C" fn ain_process(n: u32, flags: u32) -> i32 {
             d.process(&s.in_l[..n], &s.in_r[..n], &mut s.out_l[..n], out_r, &p);
             OK
         }
+        Device::Impartialer(d) => {
+            let p =
+                ain_impartialer::Params::from_slice(&s.params[..ain_impartialer::Params::COUNT]);
+            let out_r = if stereo {
+                Some(&mut s.out_r[..n])
+            } else {
+                None
+            };
+            d.process(&s.in_l[..n], &s.in_r[..n], &mut s.out_l[..n], out_r, &p);
+            OK
+        }
         Device::None => ERR_NOT_INIT,
     }
 }
 
 /// Viz buffer `which` (posted as `a` / `b`). cliplim: input / output peak history, oldest
 /// first. speccomp: band envelope (0..1 over −60..0 dBFS) / band GR (0..1 over 0..24 dB).
+/// impartialer: dry / wet × strength log-frequency columns (0..1); 2 / 3 = their positions
+/// (`xa` / `xb`), 4 = F0 markers (`f0`).
 /// Fixed address, `ain_viz_cap()` long; the first `ain_viz_len()` are current.
 #[unsafe(no_mangle)]
 pub extern "C" fn ain_viz_ptr(which: u32) -> *const f32 {
@@ -240,6 +283,14 @@ pub extern "C" fn ain_viz_ptr(which: u32) -> *const f32 {
                 d.viz_gr().as_ptr()
             }
         }
+        Device::Impartialer(d) => match which {
+            0 => d.viz_dry().as_ptr(),
+            1 => d.viz_wet().as_ptr(),
+            2 => d.viz_dry_pos().as_ptr(),
+            3 => d.viz_wet_pos().as_ptr(),
+            4 => d.viz_f0().as_ptr(),
+            _ => core::ptr::null(),
+        },
         Device::None => core::ptr::null(),
     }
 }
@@ -259,6 +310,7 @@ pub extern "C" fn ain_viz_cap() -> u32 {
     match &st().device {
         Device::Cliplim(_) => ain_cliplim::VIZ_BINS as u32,
         Device::Speccomp(_) => ain_speccomp::MAX_BANDS as u32,
+        Device::Impartialer(_) => ain_impartialer::VIZ_BINS as u32,
         Device::None => 0,
     }
 }
@@ -269,6 +321,7 @@ pub extern "C" fn ain_viz_len() -> u32 {
     match &st().device {
         Device::Cliplim(_) => ain_cliplim::VIZ_BINS as u32,
         Device::Speccomp(d) => d.viz_len() as u32,
+        Device::Impartialer(_) => ain_impartialer::VIZ_BINS as u32,
         Device::None => 0,
     }
 }
@@ -279,6 +332,7 @@ pub extern "C" fn ain_viz_seq() -> u32 {
     match &st().device {
         Device::Cliplim(d) => d.viz_seq(),
         Device::Speccomp(d) => d.viz_seq(),
+        Device::Impartialer(d) => d.viz_seq(),
         Device::None => 0,
     }
 }

@@ -11,7 +11,35 @@
 
 pub use realfft::num_complex::Complex64;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use rustfft::{Fft, FftPlanner};
 use std::sync::Arc;
+
+/// Complex inverse FFT (scaled by `1/n`), planned once, preallocated scratch. Used for analytic
+/// (one-sided) synthesis frames.
+pub struct ComplexIfft {
+    n: usize,
+    inv: Arc<dyn Fft<f64>>,
+    scratch: Vec<Complex64>,
+}
+
+impl ComplexIfft {
+    /// Plan a size-`n` inverse transform. Allocates.
+    pub fn new(n: usize) -> Self {
+        let inv = FftPlanner::<f64>::new().plan_fft_inverse(n);
+        let scratch = vec![Complex64::default(); inv.get_inplace_scratch_len()];
+        Self { n, inv, scratch }
+    }
+
+    /// In place: `buf ← (1/n)·Σ_k buf[k]·e^{+i2πkt/n}`. `buf` must be `n` long. Never allocates.
+    pub fn inverse(&mut self, buf: &mut [Complex64]) {
+        debug_assert!(buf.len() == self.n);
+        self.inv.process_with_scratch(buf, &mut self.scratch);
+        let k = 1.0 / self.n as f64;
+        for v in buf.iter_mut() {
+            *v *= k;
+        }
+    }
+}
 
 pub struct RealFft {
     n: usize,
@@ -140,6 +168,26 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f64::max);
         assert!(err < 1e-14, "roundtrip err {err:e}");
+    }
+
+    #[test]
+    fn complex_inverse_matches_definition() {
+        let n = 64;
+        let spec: Vec<Complex64> = (0..n)
+            .map(|k| Complex64::new((k as f64 * 0.37).sin(), (k as f64 * 0.11).cos()))
+            .collect();
+        let mut buf = spec.clone();
+        let mut ifft = ComplexIfft::new(n);
+        ifft.inverse(&mut buf);
+        for (t, v) in buf.iter().enumerate() {
+            let mut acc = Complex64::default();
+            for (k, c) in spec.iter().enumerate() {
+                let a = 2.0 * std::f64::consts::PI * ((k * t) % n) as f64 / n as f64;
+                acc += c * Complex64::new(a.cos(), a.sin());
+            }
+            assert!((acc / n as f64 - v).norm() < 1e-14);
+        }
+        assert_no_alloc(|| ifft.inverse(&mut buf));
     }
 
     #[test]
