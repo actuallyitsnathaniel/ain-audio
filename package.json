@@ -20,6 +20,7 @@
     "dsp:build": "node scripts/dsp-build.mjs",
     "dsp:test": "cd dsp && cargo test --workspace --locked && cargo clippy --workspace --all-targets --locked -- -D warnings",
     "dsp:null": "node scripts/dsp-golden.mjs --null",
+    "dsp:lockstep": "node scripts/centinel-lockstep.mjs",
     "check:dsp-wasm-live": "node scripts/dsp-wasm-live.check.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

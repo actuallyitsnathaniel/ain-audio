@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "ain-centinel"
+version = "0.1.0"
+dependencies = [
+ "ain-dsp-core",
+ "assert_no_alloc",
+]
+
+[[package]]
 name = "ain-cliplim"
 version = "0.1.0"
 dependencies = [
@@ -22,6 +30,7 @@ dependencies = [
 name = "ain-dsp-wasm"
 version = "0.1.0"
 dependencies = [
+ "ain-centinel",
  "ain-cliplim",
  "ain-dsp-core",
  "ain-impartialer",
@@ -35,6 +44,13 @@ dependencies = [
  "ain-dsp-core",
  "ain-spectral",
  "assert_no_alloc",
+]
+
+[[package]]
+name = "ain-libm-shim"
+version = "0.1.0"
+dependencies = [
+ "ain-dsp-core",
 ]
 
 [[package]]

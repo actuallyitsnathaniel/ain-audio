@@ -117,6 +117,9 @@ Implemented from scratch, following these published techniques:
   (WASPAA 1999; JAES 47(11), 1999): peak regions shifted with one phase rotation each — the core
   of `impartialer` (`dsp/crates/ain-impartialer`). Technique only, our own code; the related
   patent (US6549884, filed 1999) has expired.
+- **V8's `Math.hypot`** ([builtins/math.tq](https://github.com/v8/v8/blob/main/src/builtins/math.tq),
+  BSD-3-Clause) — its scaling + Kahan-sum algorithm is replicated as `ain_dsp_core::m::js_hypot`
+  so the centinel port matches the JS bit for bit.
 - **Harmonic sieve** — H. Duifhuis, L. F. Willems, R. J. Sluyter, "Measurement of pitch in
   speech: an implementation of Goldstein's theory of pitch perception", JASA 71(6), 1982 — the
   idea behind `impartialer`'s F0 search (ours scores with 1/n harmonic weights and refits by

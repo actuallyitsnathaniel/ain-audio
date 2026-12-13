@@ -15,11 +15,14 @@
 //! 4. Per quantum: copy input in, write params, `ain_process(n, flags)`, copy output out.
 //! 5. From `port.onmessage` (never from `process`): `ain_set_flag`; for speccomp, write curves
 //!    into `ain_curves_ptr()` (`f64`, `CURVE_FIELDS` per curve) then `ain_set_curves(n)`;
-//!    for impartialer, `FLAG_KEY` / `FLAG_SCALE` / `FLAG_MODE`.
+//!    for impartialer, `FLAG_KEY` / `FLAG_SCALE` / `FLAG_MODE`; for centinel, `FLAG_KEY` /
+//!    `FLAG_SCALE` / `FLAG_MIDI_FOLLOW` / `FLAG_INPUT_TYPE` / `FLAG_RESET`, and the staging area
+//!    (`ain_curves_ptr`, `f64`) + `ain_set_custom_pcs(n)` / `ain_set_midi_notes(n)`.
 //! 6. Viz: when `ain_viz_seq()` changed, copy `ain_viz_len()` floats from each `ain_viz_ptr(i)`
 //!    (buffers are `ain_viz_cap()` long; the length can change, e.g. speccomp's band count).
 //!    impartialer also has `ain_viz_ptr(2..=4)`: dry / wet column positions (`cap` long) and
-//!    F0 markers (`ain_impartialer::MAX_TRACKS` long, unused = −1).
+//!    F0 markers (`ain_impartialer::MAX_TRACKS` long, unused = −1). centinel: 0 / 1 / 2 =
+//!    detected / target / output pitch histories.
 //!
 //! No wasm-bindgen, no imports, no strings across the boundary (decision D2). Built with `std`
 //! since ADR-0003 (rustfft needs it): wasm32-unknown-unknown's std has no imports, and with
@@ -27,6 +30,7 @@
 
 extern crate alloc;
 
+use ain_centinel::Centinel;
 use ain_cliplim::Cliplim;
 use ain_impartialer::Impartialer;
 use ain_speccomp::{CURVE_FIELDS, Curve, MAX_CURVES, Quality, Speccomp};
@@ -38,13 +42,16 @@ use core::cell::UnsafeCell;
 /// v2: `ain_init` takes `option`; `ain_viz_cap`; curves exports (speccomp).
 /// v3: `ain_viz_axis_ptr` (speccomp band edges in Hz, posted as `e`).
 /// v4: impartialer (device 3): `FLAG_KEY` / `FLAG_SCALE` / `FLAG_MODE`, `ain_viz_ptr(2..=4)`.
-pub const ABI_VERSION: u32 = 4;
+/// v5: centinel (device 4): `FLAG_MIDI_FOLLOW` / `FLAG_INPUT_TYPE` / `FLAG_RESET`,
+/// `ain_set_custom_pcs` / `ain_set_midi_notes` (read the `f64` staging area).
+pub const ABI_VERSION: u32 = 5;
 
 pub const DEVICE_CLIPLIM: u32 = 1;
 /// option: 0 = low quality (2048/512), 1 = high (4096/1024)
 pub const DEVICE_SPECCOMP: u32 = 2;
 /// option: 0 = low quality (2048/512), 1 = high (4096/1024)
 pub const DEVICE_IMPARTIALER: u32 = 3;
+pub const DEVICE_CENTINEL: u32 = 4;
 
 pub const MAX_PARAMS: usize = 32;
 /// Largest block `ain_init` accepts (Web Audio's render quantum is 128; `renderSizeHint`
@@ -60,6 +67,12 @@ pub const FLAG_KEY: u32 = 2;
 pub const FLAG_SCALE: u32 = 3;
 /// impartialer: 0 off, 1 snap, 2 remap
 pub const FLAG_MODE: u32 = 4;
+/// centinel: follow MIDI notes instead of the scale
+pub const FLAG_MIDI_FOLLOW: u32 = 5;
+/// centinel: 0 soprano, 1 alto/tenor, 2 low male, 3 instrument, 4 bass instrument
+pub const FLAG_INPUT_TYPE: u32 = 6;
+/// centinel: transport reset (any value)
+pub const FLAG_RESET: u32 = 7;
 
 /// `ain_process` flags.
 pub const PROC_STEREO_OUT: u32 = 1;
@@ -79,6 +92,7 @@ enum Device {
     Cliplim(Cliplim),
     Speccomp(Speccomp),
     Impartialer(Impartialer),
+    Centinel(Centinel),
 }
 
 struct State {
@@ -149,6 +163,7 @@ pub extern "C" fn ain_init(device: u32, sample_rate: f64, max_block: u32, option
             };
             Device::Impartialer(Impartialer::new(sample_rate, q))
         }
+        DEVICE_CENTINEL => Device::Centinel(Centinel::new(sample_rate)),
         _ => return ERR_UNKNOWN_DEVICE,
     };
     let n = max_block as usize;
@@ -208,6 +223,20 @@ pub extern "C" fn ain_set_flag(key: u32, value: u32) {
             FLAG_MODE => d.set_mode(ain_impartialer::Mode::from_index(value)),
             _ => {}
         },
+        Device::Centinel(d) => match key {
+            FLAG_ON => d.set_on(on),
+            FLAG_VIZ => d.set_viz(on),
+            FLAG_KEY => d.set_key(value as f64),
+            FLAG_SCALE => d.set_scale(ain_centinel::Scale::from_index(value)),
+            FLAG_MIDI_FOLLOW => d.set_midi_follow(on),
+            FLAG_INPUT_TYPE => {
+                if let Some(t) = ain_centinel::InputType::from_index(value) {
+                    d.set_input_type(t);
+                }
+            }
+            FLAG_RESET => d.reset(),
+            _ => {}
+        },
         Device::None => {}
     }
 }
@@ -238,6 +267,16 @@ pub extern "C" fn ain_process(n: u32, flags: u32) -> i32 {
         }
         Device::Speccomp(d) => {
             let p = ain_speccomp::Params::from_slice(&s.params[..ain_speccomp::Params::COUNT]);
+            let out_r = if stereo {
+                Some(&mut s.out_r[..n])
+            } else {
+                None
+            };
+            d.process(&s.in_l[..n], &s.in_r[..n], &mut s.out_l[..n], out_r, &p);
+            OK
+        }
+        Device::Centinel(d) => {
+            let p = ain_centinel::Params::from_slice(&s.params[..ain_centinel::Params::COUNT]);
             let out_r = if stereo {
                 Some(&mut s.out_r[..n])
             } else {
@@ -291,6 +330,12 @@ pub extern "C" fn ain_viz_ptr(which: u32) -> *const f32 {
             4 => d.viz_f0().as_ptr(),
             _ => core::ptr::null(),
         },
+        Device::Centinel(d) => match which {
+            0 => d.viz_det().as_ptr(),
+            1 => d.viz_tgt().as_ptr(),
+            2 => d.viz_out().as_ptr(),
+            _ => core::ptr::null(),
+        },
         Device::None => core::ptr::null(),
     }
 }
@@ -311,6 +356,7 @@ pub extern "C" fn ain_viz_cap() -> u32 {
         Device::Cliplim(_) => ain_cliplim::VIZ_BINS as u32,
         Device::Speccomp(_) => ain_speccomp::MAX_BANDS as u32,
         Device::Impartialer(_) => ain_impartialer::VIZ_BINS as u32,
+        Device::Centinel(_) => ain_centinel::VIZ_BINS as u32,
         Device::None => 0,
     }
 }
@@ -322,6 +368,7 @@ pub extern "C" fn ain_viz_len() -> u32 {
         Device::Cliplim(_) => ain_cliplim::VIZ_BINS as u32,
         Device::Speccomp(d) => d.viz_len() as u32,
         Device::Impartialer(_) => ain_impartialer::VIZ_BINS as u32,
+        Device::Centinel(_) => ain_centinel::VIZ_BINS as u32,
         Device::None => 0,
     }
 }
@@ -333,6 +380,7 @@ pub extern "C" fn ain_viz_seq() -> u32 {
         Device::Cliplim(d) => d.viz_seq(),
         Device::Speccomp(d) => d.viz_seq(),
         Device::Impartialer(d) => d.viz_seq(),
+        Device::Centinel(d) => d.viz_seq(),
         Device::None => 0,
     }
 }
@@ -355,6 +403,26 @@ pub extern "C" fn ain_set_curves(n: u32) {
             *c = Curve::from_fields(&s.curves_stage[i * CURVE_FIELDS..(i + 1) * CURVE_FIELDS]);
         }
         d.set_curves(&tmp[..n]);
+    }
+}
+
+/// centinel: the first `n` staged `f64`s are the custom scale's pitch classes (JS `customPcs`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_set_custom_pcs(n: u32) {
+    let s = st();
+    if let Device::Centinel(d) = &mut s.device {
+        let n = (n as usize).min(s.curves_stage.len());
+        d.set_custom_pcs(&s.curves_stage[..n]);
+    }
+}
+
+/// centinel: the first `n` staged `f64`s are the MIDI-follow notes (JS `{type:"midi"}`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_set_midi_notes(n: u32) {
+    let s = st();
+    if let Device::Centinel(d) = &mut s.device {
+        let n = (n as usize).min(s.curves_stage.len());
+        d.set_midi_notes(&s.curves_stage[..n]);
     }
 }
 

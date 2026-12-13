@@ -7,6 +7,13 @@ Interactive companions (open beside chat):
 [`centinel-vs-autotune.canvas.tsx`](/Users/nate/.cursor/projects/Users-nate-Documents-development-website-ain-actuallyitsnathaniel-audio/canvases/centinel-vs-autotune.canvas.tsx)
 · [`centinel-pipeline.canvas.tsx`](/Users/nate/.cursor/projects/Users-nate-Documents-development-website-ain-actuallyitsnathaniel-audio/canvases/centinel-pipeline.canvas.tsx).
 
+> **Dec 2026:** the live implementation is now Rust — `dsp/crates/ain-centinel`, a faithful port
+> of build `g6l-cutfix`'s live path, bit-exact to the JS on identical math
+> (`npm run dsp:lockstep`). The JS processor is the fallback. The port reproduces two JS bugs on
+> purpose, to be fixed in their own PRs: the correction-mode harmonic re-seed reads `E/H` at a
+> fractional lag (`H` = NaN → it never fires at 450–520 Hz, always above 520), and the ±cycle
+> phase alignment compares reads at the fractional splice delay (NaN → almost never aligns).
+
 ## Strategy (locked in)
 
 **[US5973252A](https://patents.google.com/patent/US5973252A/en) is expired** (term ended ~2018; public domain). Implement the preferred embodiment as closely as the text allows — not Autotalent/Lent as a stand-in.

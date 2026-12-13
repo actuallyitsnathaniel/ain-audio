@@ -54,6 +54,9 @@ jobs:
       - run: cd dsp && cargo clippy --target wasm32-unknown-unknown -p ain-dsp-wasm --locked -- -D warnings
       # the committed src/daw/dsp/ain_dsp.wasm must be byte-identical to a fresh build of dsp/
       - run: npm run dsp:build -- --check
+      # centinel port fidelity: JS processor vs the committed .wasm in lockstep, identical math,
+      # bit-exact on every scenario (40 runs, ~1 min)
+      - run: npm run dsp:lockstep
 
   browser-checks:
     name: browser checks (real engine in Chromium)

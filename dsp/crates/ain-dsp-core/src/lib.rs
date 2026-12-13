@@ -21,6 +21,31 @@ pub mod m {
         if x - f >= 0.5 { f + 1.0 } else { f }
     }
 
+    /// V8's `Math.hypot(a, b)` (builtins/math.tq): scale by the larger magnitude, Kahan-sum the
+    /// squares, `sqrt(sum)·max`. Not the same rounding as `libm::hypot`; exact ports need this.
+    pub fn js_hypot(a: f64, b: f64) -> f64 {
+        let (x, y) = (a.abs(), b.abs());
+        if x.is_infinite() || y.is_infinite() {
+            return f64::INFINITY;
+        }
+        if x.is_nan() || y.is_nan() {
+            return f64::NAN;
+        }
+        let max = if x > y { x } else { y };
+        if max == 0.0 {
+            return 0.0;
+        }
+        let (mut sum, mut comp) = (0.0f64, 0.0f64);
+        for v in [x, y] {
+            let n = v / max;
+            let summand = n * n - comp;
+            let prelim = sum + summand;
+            comp = (prelim - sum) - summand;
+            sum = prelim;
+        }
+        sqrt(sum) * max
+    }
+
     /// `Math.max(a, b)` for non-NaN `a`. (A NaN `b` is returned, like JS; a NaN `a` is not.)
     #[inline]
     pub fn max(a: f64, b: f64) -> f64 {
@@ -79,6 +104,36 @@ mod tests {
         assert_eq!(m::js_round(-2.5), -2.0);
         assert_eq!(m::js_round(-2.6), -3.0);
         assert_eq!(m::js_round(0.0), 0.0);
+    }
+
+    /// `AIN_V8_MATH=/path` (from a node dump: a b hypot x exp y log m pow cos sin per line)
+    /// checks the replicas bit-for-bit against V8. Skipped without the file.
+    #[test]
+    fn math_matches_v8_dump() {
+        extern crate std;
+        let Some(path) = std::env::var_os("AIN_V8_MATH") else {
+            return;
+        };
+        let txt = std::fs::read_to_string(path).unwrap();
+        let mut bad = [0usize; 6];
+        for line in txt.lines() {
+            let v: std::vec::Vec<f64> = line.split(' ').map(|t| t.parse().unwrap()).collect();
+            let checks = [
+                (m::js_hypot(v[0], v[1]), v[2]),
+                (m::exp(v[3]), v[4]),
+                (m::log(v[5]), v[6]),
+                (m::pow(2.0, v[7] / 12.0), v[8]),
+                (m::cos(v[3]), v[9]),
+                (m::sin(v[3]), v[10]),
+            ];
+            for (i, (got, want)) in checks.iter().enumerate() {
+                if got.to_bits() != want.to_bits() {
+                    bad[i] += 1;
+                }
+            }
+        }
+        std::println!("mismatches hypot/exp/log/pow/cos/sin: {bad:?}");
+        assert_eq!(bad, [0; 6]);
     }
 
     #[test]

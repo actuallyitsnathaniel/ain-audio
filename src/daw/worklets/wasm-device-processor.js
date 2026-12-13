@@ -14,7 +14,7 @@
 // are copied to build/ unbundled, so they can't import shared code. `npm run dsp:null`
 // fails if a descriptor list drifts from the JS processor's.
 
-const ABI_VERSION = 4;
+const ABI_VERSION = 5;
 const QUANTUM = 128; // max frames per ain_process call; longer render quanta are chunked
 const VIZ_POST_EVERY = 4; // quanta (≈ 86 Hz at 44.1 kHz: above display rate)
 const FLAG_ON = 0;
@@ -22,15 +22,32 @@ const FLAG_VIZ = 1;
 const FLAG_KEY = 2;
 const FLAG_SCALE = 3;
 const FLAG_MODE = 4;
+const FLAG_MIDI_FOLLOW = 5;
+const FLAG_INPUT_TYPE = 6;
+const FLAG_RESET = 7;
 const PROC_STEREO_OUT = 1;
+const CENTINEL_SCALES = { major: 0, minor: 1, dorian: 2, chromatic: 3, custom: 4 };
+const CENTINEL_INPUT = { soprano: 0, altoTenor: 1, lowMale: 2, instrument: 3, bassInst: 4 };
+
+/** Write numbers into the f64 staging area (ain_curves_ptr) and return how many were written. */
+function stageF64(proc, values) {
+  const ex = proc._ex;
+  const cap = ex.ain_max_curves() * 6;
+  const n = Math.min(values.length, cap);
+  const f = new Float64Array(ex.memory.buffer, ex.ain_curves_ptr(), cap);
+  for (let i = 0; i < n; i++) f[i] = Number(values[i]);
+  return n;
+}
 const IMPARTIALER_SCALES = { major: 0, minor: 1, dorian: 2, chromatic: 3 };
 const IMPARTIALER_MODES = { off: 0, snap: 1, remap: 2 };
 
 // Per device: `id` (DEVICE_* in dsp/wasm), `params` (the JS processor's descriptors, same
 // order as the Rust Params), optional `option(processorOptions)` → ain_init's option,
 // optional `config(data, processor)` for device-specific port messages (runs in onmessage),
-// and optional `vizExtra`: more viz buffers as `[field, ain_viz_ptr index, length]` (length
-// "cap" = ain_viz_cap()), with `vizCount: [countField, sourceField]` = entries ≥ 0 in source.
+// optional `vizExtra`: more viz buffers as `[field, ain_viz_ptr index, length]` (length
+// "cap" = ain_viz_cap()), with `vizCount: [countField, sourceField]` = entries ≥ 0 in source,
+// optional `message(data, processor)` for non-config port messages, and `initConfig: true` to
+// apply processorOptions through `config` once after init (offline renders pass key/scale there).
 const DEVICES = {
   "ain-cliplim-wasm": {
     id: 1,
@@ -115,6 +132,38 @@ const DEVICES = {
     ],
     vizCount: ["f0N", "f0"],
   },
+  "ain-centinel-wasm": {
+    id: 4,
+    params: [
+      { name: "mix", defaultValue: 1, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "amount", defaultValue: 1, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "speed", defaultValue: 25, minValue: 0, maxValue: 400, automationRate: "k-rate" },
+      { name: "flex", defaultValue: 0, minValue: 0, maxValue: 100, automationRate: "k-rate" },
+      { name: "humanize", defaultValue: 0, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "vibrato", defaultValue: 0, minValue: -1, maxValue: 1, automationRate: "k-rate" },
+      { name: "tracking", defaultValue: 1, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "formant", defaultValue: 0, minValue: 0, maxValue: 1, automationRate: "k-rate" },
+      { name: "transpose", defaultValue: 0, minValue: -12, maxValue: 12, automationRate: "k-rate" },
+    ],
+    initConfig: true,
+    // JS processor semantics: key wraps to 0–11; any scale string (unknown → major); customPcs
+    // filtered to 0–11 on the Rust side; inputType only when known.
+    config(d, proc) {
+      const ex = proc._ex;
+      if (typeof d.key === "number") ex.ain_set_flag(FLAG_KEY, (((d.key | 0) % 12) + 12) % 12);
+      if (typeof d.scale === "string") ex.ain_set_flag(FLAG_SCALE, CENTINEL_SCALES[d.scale] ?? 0);
+      if (Array.isArray(d.customPcs)) ex.ain_set_custom_pcs(stageF64(proc, d.customPcs));
+      if (typeof d.midiFollow === "boolean") ex.ain_set_flag(FLAG_MIDI_FOLLOW, d.midiFollow ? 1 : 0);
+      if (typeof d.inputType === "string" && d.inputType in CENTINEL_INPUT) {
+        ex.ain_set_flag(FLAG_INPUT_TYPE, CENTINEL_INPUT[d.inputType]);
+      }
+    },
+    message(d, proc) {
+      if (d.type === "midi") proc._ex.ain_set_midi_notes(stageF64(proc, Array.isArray(d.notes) ? d.notes : []));
+      else if (d.type === "reset") proc._ex.ain_set_flag(FLAG_RESET, 1);
+    },
+    vizExtra: [["xa", 2, "cap"]],
+  },
 };
 
 class WasmDeviceProcessor extends AudioWorkletProcessor {
@@ -162,6 +211,10 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
       });
       this._zeros = new Float32Array(QUANTUM);
       this._ok = true;
+      if (device.initConfig && device.config && opts) {
+        if (typeof opts.on === "boolean") ex.ain_set_flag(FLAG_ON, opts.on ? 1 : 0);
+        device.config(opts, this);
+      }
     } catch (e) {
       this.port.postMessage({ type: "error", where: "init", message: String(e) });
     }
@@ -173,7 +226,11 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
         this._disposed = true;
         return;
       }
-      if (d.type !== "config" || !this._ok) return;
+      if (!this._ok) return;
+      if (d.type !== "config") {
+        if (this._device.message) this._device.message(d, this);
+        return;
+      }
       if (typeof d.on === "boolean") this._ex.ain_set_flag(FLAG_ON, d.on ? 1 : 0);
       if (typeof d.viz === "boolean") {
         this._viz = d.viz;

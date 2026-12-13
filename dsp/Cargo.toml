@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ain-dsp-core", "crates/ain-spectral", "crates/ain-cliplim", "crates/ain-speccomp", "crates/ain-impartialer", "wasm"]
+members = ["crates/ain-dsp-core", "crates/ain-spectral", "crates/ain-cliplim", "crates/ain-speccomp", "crates/ain-impartialer", "crates/ain-centinel", "wasm", "tools/libm-shim"]
 
 [workspace.package]
 edition = "2024"
@@ -13,6 +13,7 @@ ain-spectral = { path = "crates/ain-spectral" }
 ain-cliplim = { path = "crates/ain-cliplim" }
 ain-speccomp = { path = "crates/ain-speccomp" }
 ain-impartialer = { path = "crates/ain-impartialer" }
+ain-centinel = { path = "crates/ain-centinel" }
 # Pure-Rust libm (musl port). Used on every target so native tests and the
 # wasm build run the same exp/tanh/pow code.
 libm = "0.2.16"
