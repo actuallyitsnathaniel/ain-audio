@@ -10,7 +10,8 @@ device is ported.
 | --- | --- | --- | --- |
 | cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | **rebuilt** (4× oversampled ADAA clipper, true-peak limiter), **default WASM** |
 | speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` real FFT, smooth bands (static curve ≤ 0.12 dB anywhere), bit-perfect transparency, 3.5–4.4× faster than JS; default WASM |
-| impartialer, centinel | — | `*-processor.js` | Phase 2 |
+| impartialer | `crates/ain-impartialer` | `impartialer-processor.js` | **redesigned** (peak-locked phase vocoder, per-partial exact shift, harmonic-sieve F0s, mid-spectrum decisions), default WASM — SPECTRAL.md §4.3 |
+| centinel | — | `centinel-processor.js` | Phase 2 |
 
 ## Layout
 
@@ -22,8 +23,9 @@ dsp/
     ain-dsp-core/         # no_std helpers: libm math, JS-exact rounding, denormal flush, f64 Hann/OLA
     ain-spectral/         # f64 real-input FFT (realfft/rustfft, WASM SIMD), planned at init
     ain-cliplim/          # one crate per device: no_std + alloc, `new()` allocates, `process()` never does
-    ain-speccomp/         #   tests/precision.rs: specs vs the math · examples/bench.rs: native ×realtime
+    ain-speccomp/         #   tests/precision.rs: specs vs the math · examples/<device>_bench.rs: native ×realtime
                           #   examples/tune.rs: sweeps the smooth-band constants against the specs
+    ain-impartialer/
   wasm/                   # cdylib `ain_dsp`: flat C ABI over all devices, init-only allocator
 ```
 

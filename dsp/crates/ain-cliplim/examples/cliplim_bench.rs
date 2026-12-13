@@ -1,4 +1,4 @@
-//! `cargo run --release -p ain-cliplim --example bench` — native ×realtime.
+//! `cargo run --release -p ain-cliplim --example cliplim_bench` — native ×realtime.
 use ain_cliplim::{Cliplim, Params};
 use std::time::Instant;
 fn main() {

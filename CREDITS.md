@@ -112,6 +112,15 @@ Implemented from scratch, following these published techniques:
   only, our own closed-form antiderivative and code.
 - **ITU-R BS.1770** (true-peak measurement by oversampled interpolation) — the method behind
   `cliplim`'s true-peak detector. Technique only.
+- **Peak-locked phase vocoder** — J. Laroche, M. Dolson,
+  ["New Phase-Vocoder Techniques for Pitch-Shifting, Harmonizing and Other Exotic Effects"](https://www.ee.columbia.edu/~dpwe/papers/LaroD99-pvoc.pdf)
+  (WASPAA 1999; JAES 47(11), 1999): peak regions shifted with one phase rotation each — the core
+  of `impartialer` (`dsp/crates/ain-impartialer`). Technique only, our own code; the related
+  patent (US6549884, filed 1999) has expired.
+- **Harmonic sieve** — H. Duifhuis, L. F. Willems, R. J. Sluyter, "Measurement of pitch in
+  speech: an implementation of Goldstein's theory of pitch perception", JASA 71(6), 1982 — the
+  idea behind `impartialer`'s F0 search (ours scores with 1/n harmonic weights and refits by
+  least squares). Technique only.
 
 ## Fonts
 

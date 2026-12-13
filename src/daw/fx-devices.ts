@@ -1014,6 +1014,7 @@ function buildImpartialer(ctx: AudioContext): FxDeviceNodes {
       });
     },
     (p) => (p as FxParams["impartialer"]).quality,
+    () => wasmProcessorFor("impartialer", ctx),
   );
 }
 

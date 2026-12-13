@@ -53,7 +53,7 @@ The live site is **`src/daw/`**. Almost everything is there.
 - **Rust/WASM DSP** (`dsp/`, [dsp/README.md](dsp/README.md)): the custom devices in Rust, one
   `ain_dsp.wasm`. **The Rust is the reference** ([ADR-0003](docs/adr/0003-precision-over-parity.md),
   precision over parity): `f64` throughout, an `f64` real FFT, judged by precision specs against the
-  math. `dsp-wasm.ts` holds each device's default (`DEFAULT_IMPL`: cliplim, speccomp → wasm), the
+  math. `dsp-wasm.ts` holds each device's default (`DEFAULT_IMPL`: cliplim, speccomp, impartialer → wasm), the
   `?dsp=js|wasm|auto` override (persisted; `auto` clears it), compiles once and falls back to the
   JS processor if WASM can't load; `worklets/wasm-device-processor.js` is the generic shim. JS
   processors are fallbacks only, retired once every device is ported. Audible design changes go

@@ -17,7 +17,7 @@ export type FxVizKind =
  * impartialer: `a`/`b` = dry / (adjusted×strength) mags (0..1);
  *              `xa`/`xb` = log-freq peak centers 0..1 for each bin (argmax inside the bin)
  *              so RTA can place dry vs wet at true frequencies — not the same column.
- *              `f0` / `f0N` = HPS fundamental markers (log-freq 0..1, up to 4).
+ *              `f0` / `f0N` = fundamental markers (log-freq 0..1, up to 4).
  * speccomp:    `a` = dry band envelope (−60..0 → 0..1), `b` = GR amount (0..1 ≈ 0..24 dB)
  * eq:          `a` = input spectrum (0..1 over analyser −90..−10);
  *              `b` = dyn engagement flash per bin (0..1);
@@ -38,7 +38,7 @@ export interface FxVizSlot {
   xa: Float32Array;
   /** Log-frequency 0..1 of the strongest FFT bin inside each viz column (wet). */
   xb: Float32Array;
-  /** HPS F0 log-freq markers 0..1 (impartialer). Unused slots = −1. */
+  /** F0 log-freq markers 0..1 (impartialer). Unused slots = −1. */
   f0: Float32Array;
   f0N: number;
   /** Band edges in Hz (speccomp): column `i` spans `e[i]..e[i+1]`. Valid when `nE === n + 1`. */
