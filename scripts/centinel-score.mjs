@@ -4,7 +4,8 @@
  *
  *   node scripts/centinel-score.mjs <dry.wav> <wet.wav> [goal.wav] [--json] [--latency-samp=1024]
  *
- * Prints center tightness, loose holds, shake, note-disagree vs goal, click steps.
+ * Prints center tightness, loose holds, shake, note-disagree vs goal, click steps, and (with a
+ * goal) the frame-by-frame pitch distance to the goal — the closest measure of "sounds like AT".
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -512,6 +513,7 @@ export function scoreCentinel({
   let goalLe15 = null;
   let goalLoose = null;
   let goalDisagree = null;
+  let vsGoal = null;
   if (goalT) {
     let gv = 0;
     let g15 = 0;
@@ -554,6 +556,22 @@ export function scoreCentinel({
     goalLe15 = gv ? (100 * g15) / gv : 0;
     goalLoose = { runs: gLoose, ms: gLooseMs };
     goalDisagree = voiced ? (100 * disagree) / voiced : 0;
+    // distance to the goal: |wet − goal| per voiced frame, octave errors of the tracker folded
+    const d = [];
+    for (let i = 0; i < n; i++) {
+      if (!mask[i]) continue;
+      let c = (mw[i] - mg[i]) * 100;
+      c -= 1200 * Math.round(c / 1200);
+      d.push(Math.abs(c));
+    }
+    d.sort((a, b) => a - b);
+    const q = (p) => (d.length ? d[Math.min(d.length - 1, Math.floor(p * d.length))] : 0);
+    vsGoal = {
+      median: q(0.5),
+      p90: q(0.9),
+      le10: d.length ? (100 * d.filter((x) => x <= 10).length) / d.length : 0,
+      frames: d.length,
+    };
   }
 
   const clicks = bigSteps(wet.subarray(0, nSamp), sr);
@@ -643,6 +661,7 @@ export function scoreCentinel({
       rate: shakeSteps ? shakeRev / shakeSteps : 0,
     },
     noteDisagreePct: goalDisagree,
+    vsGoal,
     noteDisagreeDryAtFrames: disagreeDryAt,
     disagreeFrames,
     disagreeRuns: goalT ? clusterDisagree(disagreeFrames, hop) : [],
@@ -688,6 +707,10 @@ function main() {
   );
   if (s.goalCenterLe15 != null)
     console.log(`goal ≤15¢=${s.goalCenterLe15.toFixed(1)}%`);
+  if (s.vsGoal)
+    console.log(
+      `\n=== wet vs goal pitch: med ${s.vsGoal.median.toFixed(1)}¢ p90 ${s.vsGoal.p90.toFixed(1)}¢ ≤10¢=${s.vsGoal.le10.toFixed(1)}% (${s.vsGoal.frames} frames) ===`,
+    );
   console.log("");
   console.log("=== loose holds 15–35¢ ≥80ms ===");
   console.log(`wet: ${s.loose.runs} runs, ${s.loose.ms.toFixed(0)}ms`);

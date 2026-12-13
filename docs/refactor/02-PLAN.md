@@ -118,7 +118,9 @@ the PSOLA/Fairbanks path never ran), bit-exact to the JS on identical math
 per-sample allocation. Profiling says the algorithm, not JS, is the cost (8 float32 FFTs per 512
 samples for the cepstral LPC, the LPC polynomial rebuilt twice per sample) — that and two
 reproduced JS bugs (NaN harmonic re-seed at 450–520 Hz, no-op ±cycle phase alignment) are the
-refinement PRs. Then 2.6: retire the JS processors.
+refinement PRs. Accuracy refinement **done ✅** (`g7a-align`: ratio from the period at the splice
+read position, 256-sample target delay, both bugs fixed) — median distance to the Auto-Tune
+reference 18 → 8¢. Next: cheaper formant analysis. Then 2.6: retire the JS processors.
 
 | # | Task | Done when |
 | --- | --- | --- |

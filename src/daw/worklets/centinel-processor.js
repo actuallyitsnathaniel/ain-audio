@@ -15,6 +15,11 @@
 // g6h: hop land keeps last R* through re-detect (no identity flash, no stale-period hold).
 // g6i–g6k: no-join + tight clamp while rate≠1 — rail jitter cut audio out (g6l).
 // g6l: !trackOk → splice rate=1 (no delay+=1-r vs hard clamp). Keep R* in state only.
+// g7a (Dec 2026, with the Rust port): read-position alignment — the ratio's denominator is the
+//      period measured at the audio the splice reads (~23 ms old), the want is the one decided
+//      WANT_DELAY ago (lookahead ≈ one Retune Speed). The newest input's period applied to old
+//      audio swung every transition the wrong way first. Period smoothed on every refine;
+//      harmonic re-seed and ±cycle alignment read integer lags (fractional reads were NaN).
 // g4b: LPC preserve — gain-match + slower gate so formant=100% doesn't snap/fade.
 // g4c: latch preserve through parks (8¢ off was every land); keep last poles on a miss.
 //      Ear: formant 100% better (Nathaniel). LPC frozen.
@@ -25,7 +30,7 @@
 // Splice re-arm: exit onset unity on ONSET_SPLICE_MS even when formant≥0.5 (LPC is a post, not a path).
 //
 // Build stamp — bump when diagnosing "did the worklet reload?" (AudioWorklets do NOT HMR).
-const CENTINEL_BUILD = "2026-09-15g6l-cutfix";
+const CENTINEL_BUILD = "2026-12-12g7a-align";
 
 const N = 2048;
 const N2 = N >> 1;
@@ -320,6 +325,8 @@ const BOUNDARY_FOLLOW_AMT = 0.55;
 const BOUNDARY_FOLLOW_SPAN = 0.4;
 /** Slow pitch center for Natural Vibrato extraction (ms). */
 const VIB_CENTER_MS = 110;
+/** g7a: want applied at the read position = the one decided this many samples ago. */
+const WANT_DELAY = DETECT_EVERY;
 /**
  * Pitch-velocity: season hold lightly; gate boundary-follow to gestures.
  */
@@ -664,6 +671,10 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     }
 
     this._rmsWin = new Float32Array(N2);
+    /** g7a: per-sample period (0 = no lock), sounding want, natural target — read at the splice. */
+    this._peRing = new Float64Array(N);
+    this._wantRing = new Float64Array(N).fill(60);
+    this._natRing = new Float64Array(N).fill(60);
     /** Patent E/H — downsampled detect + full-rate correction track. */
     this._ed = new Float32Array(EH_LMAX + 1);
     this._hd = new Float32Array(EH_LMAX + 1);
@@ -1364,7 +1375,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     if (prev > 1) {
       const rel = Math.abs(pe - prev) / prev;
       if (rel > EH_MAX_REL_STEP) return false;
-      if (this._inRun) {
+      {
         const dtMs = (EH_REFINE_EVERY / sampleRate) * 1000;
         const a = 1 - Math.exp(-dtMs / EH_RUN_PE_TAU_MS);
         pe = prev + (pe - prev) * a;
@@ -1384,7 +1395,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     const hz = sampleRate / pe;
     const hz2 = sampleRate / pe2;
     if (hz > 450 && pe2 >= peMin && pe2 <= peMax && hz2 >= 140) {
-      const b = this._ehSnapshot(pe2, this.cbiwr, this._ehMono);
+      const b = this._ehSnapshot(Math.round(pe2), this.cbiwr, this._ehMono);
       const cb = b.E > 1e-12 ? (b.E - 2 * b.H) / b.E : Infinity;
       if (cb <= EH_EPS_LOOSE || hz > 520) {
         this._ehEnterCorrection(pe2);
@@ -1560,9 +1571,11 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
       const cand = pe + k;
       if (cand < 8 || cand > N2 - 4) continue;
       let err = 0;
+      const dd = Math.round(delay);
+      const cc = Math.round(cand);
       for (let i = 0; i < nW; i++) {
-        const a = this._ringMono(wr - delay - i);
-        const b = this._ringMono(wr - (delay + dir * cand) - i);
+        const a = this._ringMono(wr - dd - i);
+        const b = this._ringMono(wr - (dd + dir * cc) - i);
         const d = a - b;
         err += d * d;
       }
@@ -2566,6 +2579,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
 
       // Patent E/H: detect/track every sample after the write (gated — see EH_LIVE).
       if (EH_LIVE) this._ehOnSample();
+      this._peRing[this.cbiwr] = this._trackOk ? this._periodSamp : 0;
 
       const dryIdx = (((this.cbiwr - N2) % N) + N) % N;
       const dryL = this.cbiL[dryIdx];
@@ -2616,14 +2630,25 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
         // audibleWant (that tore PSOLA at ~12 ms and read as muted clicks).
         // When E/H track is ok, denominator follows continuous period (not hop YIN).
         // Untracked: don't chase want off a dead period (consonant / reverb).
+        // g7a: read-position alignment (see header).
+        const rd = (((this.cbiwr - Math.round(this._spliceDelay)) % N) + N) % N;
+        const inHzRead =
+          this._peRing[rd] > 1 ? sampleRate / this._peRing[rd] : this.inphinc * sampleRate;
+        const detRead = hzToMidi(inHzRead);
         if (softPsola && !this._onsetUnity && this._trackOk) {
           this._audibleWant += (this._wantTgt - this._audibleWant) * wantAlpha;
-          const inHzA = Math.max(1e-12, this.inphinc * sampleRate);
-          let rA = midiToHz(this._soundingWant()) / inHzA;
+        }
+        this._wantRing[this.cbiwr] = this._soundingWant();
+        this._natRing[this.cbiwr] = this._naturalTgt;
+        const wd = (((this.cbiwr - WANT_DELAY) % N) + N) % N;
+        const wantRead = this._wantRing[wd];
+        const natRead = this._natRing[wd];
+        if (!this._onsetUnity && this._trackOk) {
+          let rA = midiToHz(wantRead) / Math.max(1e-12, inHzRead);
           if (rA < FACT_MIN) rA = FACT_MIN;
           if (rA > FACT_MAX) rA = FACT_MAX;
           this._rStar = rA;
-          this._corrMidi = this._soundingWant();
+          this._corrMidi = wantRead;
         }
 
         if (this._onsetUnity) {
@@ -2701,14 +2726,13 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
           if (this._hopLandActive() && softPsola) {
             // g6h: E/H re-detect on a hop land — chase R*, don't freeze outphinc.
             this.phincfact = this._rStar;
-            const inHzG = this.inphinc * sampleRate;
             this._phincSlew += (this.phincfact - this._phincSlew) * slewAlpha;
             this._phincSlew = this._guardRatio(
-              inHzG,
+              inHzRead,
               this._phincSlew,
-              this._lockedDet,
+              detRead,
               this._corrMidi,
-              this._naturalTgt,
+              natRead,
             );
             this.outphinc = this.inphinc * this._phincSlew;
           } else {
@@ -2729,21 +2753,20 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
           if ((this.phincfact - this._rStar) * (cur - this._rStar) < 0) {
             this.phincfact = this._rStar;
           }
-          const inHzG = this.inphinc * sampleRate;
           this.phincfact = this._guardRatio(
-            inHzG,
+            inHzRead,
             this.phincfact,
-            this._lockedDet,
+            detRead,
             this._corrMidi,
-            this._naturalTgt,
+            natRead,
           );
           this._phincSlew += (this.phincfact - this._phincSlew) * slewAlpha;
           this._phincSlew = this._guardRatio(
-            inHzG,
+            inHzRead,
             this._phincSlew,
-            this._lockedDet,
+            detRead,
             this._corrMidi,
-            this._naturalTgt,
+            natRead,
           );
           this.outphinc = this.inphinc * this._phincSlew;
         }
