@@ -30,7 +30,7 @@
 // Splice re-arm: exit onset unity on ONSET_SPLICE_MS even when formant≥0.5 (LPC is a post, not a path).
 //
 // Build stamp — bump when diagnosing "did the worklet reload?" (AudioWorklets do NOT HMR).
-const CENTINEL_BUILD = "2026-12-12g7a-align";
+const CENTINEL_BUILD = "2026-12-12g7b-voicing";
 
 const N = 2048;
 const N2 = N >> 1;
@@ -46,6 +46,16 @@ const EH_DS = 8;
 const EH_LMIN = 2;
 const EH_LMAX = 110;
 const EH_TRACK_N = 8;
+/** g7b voicing gate — see the Rust crate (`VOICE_*`): unvoiced audio passes untouched. */
+const VOICE_LP_HZ = 1500;
+const VOICE_SMOOTH_MS = 5;
+const VOICE_OFF = 0.2;
+const VOICE_ON = 0.35;
+const VOICE_LOOK = 220;
+const VOICE_GATE_MS = 3;
+const VOICE_SNAP = 5e-4;
+/** g7b: ratio only corrects audio within this of the target (leap in flight / stray lock → as sung). */
+const CORR_MAX_SEMI = 2;
 const EH_REFINE_EVERY = 5;
 const EH_EPS_TIGHT = 0.1;
 const EH_EPS_LOOSE = 0.4;
@@ -98,7 +108,7 @@ const MIDI_LO = 36;
 const MIDI_HI = 84;
 const VIZ_EVERY = 2;
 /** Hop confirm before arm — E/H correction-mode lock is the real gate. */
-const STABLE_NEED = 1;
+const STABLE_NEED = 2; // g7b: two agreeing detections arm a note
 const MAX_JUMP_SEMI = 7;
 /** G3: keep committed note until live is clearly closer (semitones). */
 const STICKY_HYST_SEMI = 0.4;
@@ -675,6 +685,20 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this._peRing = new Float64Array(N);
     this._wantRing = new Float64Array(N).fill(60);
     this._natRing = new Float64Array(N).fill(60);
+    /** g7b voicing: low-band share ring + filters + hysteresis + read-side gate. */
+    this._voLp1 = 0;
+    this._voLp2 = 0;
+    this._voElo = 0;
+    this._voEall = 0;
+    this._voLpA = Math.exp((-2 * Math.PI * VOICE_LP_HZ) / sampleRate);
+    this._voSmB = Math.exp(-1 / ((VOICE_SMOOTH_MS / 1000) * sampleRate));
+    this._voRing = new Float64Array(N).fill(1);
+    this._voNow = true;
+    this._voRead = true;
+    this._voGate = 1;
+    /** g7b: a leap past MAX_JUMP_SEMI waits for the next detection to agree. */
+    this._jumpPending = false;
+    this._jumpCand = 0;
     /** Patent E/H — downsampled detect + full-rate correction track. */
     this._ed = new Float32Array(EH_LMAX + 1);
     this._hd = new Float32Array(EH_LMAX + 1);
@@ -683,7 +707,9 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this._dsN = 0;
     this._dsAcc = 0;
     this._dsLpf = 0;
-    this._dsLpfCoeff = Math.exp((-2 * Math.PI * (0.45 * sampleRate) / EH_DS) / sampleRate);
+    this._dsLpfCoeff = Math.exp(
+      (-2 * Math.PI * (0.45 * sampleRate)) / EH_DS / sampleRate,
+    );
     /** Analysis-only DC block (~120 Hz). Splice still reads raw cbi. */
     this._ehHp = 0;
     this._ehHpPrev = 0;
@@ -776,8 +802,10 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this._lpcPreYL = 0;
     this._lpcPreYR = 0;
     this._lpcHave = false;
-    this._lpcKAlpha = 1 - Math.exp(-1 / Math.max(1, (LPC_K_TAU_MS / 1000) * sampleRate));
-    this._lpcGainA = 1 - Math.exp(-1 / Math.max(1, (LPC_GAIN_TAU_MS / 1000) * sampleRate));
+    this._lpcKAlpha =
+      1 - Math.exp(-1 / Math.max(1, (LPC_K_TAU_MS / 1000) * sampleRate));
+    this._lpcGainA =
+      1 - Math.exp(-1 / Math.max(1, (LPC_GAIN_TAU_MS / 1000) * sampleRate));
     this._lpcRmsS = 1e-6;
     this._lpcRmsY = 1e-6;
     this._formantAmt = 0;
@@ -980,6 +1008,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this._pendingHold = false;
     this._holdAccumMs = 0;
     this._stable = 0;
+    this._jumpPending = false;
     this._voiced = false;
     this._unvoicedN = 0;
     this._clarity = 0;
@@ -1022,7 +1051,13 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this.inphinc = 0;
     this.outphinc = 0;
     this._inphincTgt = 0;
-    this._resetCycleSplice();
+    if (clearRing) this._resetCycleSplice();
+    else {
+      // g7b: keep reading at the current delay (snap to N2 was an unfaded jump mid-consonant).
+      this._splicePeLast = 0;
+      this._splicePeHold = 0;
+      this._lpcReset();
+    }
     this._detMidi = 60;
     this._tgtMidi = 60;
     this._outMidi = 60;
@@ -1174,7 +1209,8 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     const half = EH_TRACK_N >> 1;
     let off = L0 - half;
     if (off < peMin) off = peMin;
-    if (off + EH_TRACK_N - 1 > peMax) off = Math.max(peMin, peMax - EH_TRACK_N + 1);
+    if (off + EH_TRACK_N - 1 > peMax)
+      off = Math.max(peMin, peMax - EH_TRACK_N + 1);
     this._ehOffset = off | 0;
     const wr = this.cbiwr;
     for (let k = 0; k < EH_TRACK_N; k++) {
@@ -1196,7 +1232,8 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     // was a YIN leftover that shifted a correct C#4 period back up to C#5.
     if (prevPe > 1) {
       const ratio = pe / prevPe;
-      const oct = (ratio > 1.8 && ratio < 2.3) || (ratio > 0.43 && ratio < 0.56);
+      const oct =
+        (ratio > 1.8 && ratio < 2.3) || (ratio > 0.43 && ratio < 0.56);
       if (oct) {
         const pm = this._periodMidi;
         this._lockedDet = pm;
@@ -1414,6 +1451,21 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
    * Per-sample patent path: DS detect updates + full-rate E/H track.
    * Call after writing cbi[cbiwr].
    */
+  /** g7b: low-band share of the HP'd input (`_ehHp`), smoothed, into `_voRing`; `_voNow` flag. */
+  _voicingOnSample() {
+    const x = this._ehHp;
+    const a = this._voLpA;
+    this._voLp1 = a * this._voLp1 + (1 - a) * x;
+    this._voLp2 = a * this._voLp2 + (1 - a) * this._voLp1;
+    const b = this._voSmB;
+    this._voElo = b * this._voElo + (1 - b) * (this._voLp2 * this._voLp2);
+    this._voEall = b * this._voEall + (1 - b) * (x * x);
+    const share = this._voEall > 1e-10 ? this._voElo / this._voEall : 1;
+    this._voRing[this.cbiwr] = share;
+    if (this._voNow && share < VOICE_OFF) this._voNow = false;
+    else if (!this._voNow && share > VOICE_ON) this._voNow = true;
+  }
+
   _ehOnSample() {
     const xRaw = this._ringMono(this.cbiwr);
     // Analysis HP (~120 Hz): drop LF room so E/H locks the glottal/body cycle.
@@ -1519,12 +1571,17 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     if (this._spliceDelay !== this._spliceDelay) this._spliceDelay = N2;
     if (this._spliceXf > 0) this._spliceXfDelay += 1 - r;
 
+    // g7b: unvoiced → no joins, delay creeps to a whole sample (exact cubic read).
+    if (!this._voRead && this._spliceXf <= 0) {
+      const e = Math.round(this._spliceDelay) - this._spliceDelay;
+      this._spliceDelay += Math.max(-VOICE_SNAP, Math.min(VOICE_SNAP, e));
+    }
     const minD = Math.max(pe * 0.35, N2 - pe);
     const maxD = Math.min(N - pe - 4, N2 + pe);
     const before = this._spliceDelay;
     // Patent: ± one Cycle_period. Do not start another join while a seam
     // is still fading — overlapping xfades warble on note runs (g6a).
-    const canJoin = this._spliceXf <= 0;
+    const canJoin = this._spliceXf <= 0 && this._voRead;
     if (canJoin && this._spliceDelay < minD)
       this._spliceDelay += this._alignedPe(this._spliceDelay, pe, 1);
     else if (canJoin && this._spliceDelay > maxD)
@@ -1561,7 +1618,8 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
    * Still one cycle — a few-sample phase hunt, not a second period estimate.
    */
   _alignedPe(delay, pe, dir) {
-    if (this._splicePeLast > 1 && Math.abs(pe - this._splicePeLast) < 4) return pe;
+    if (this._splicePeLast > 1 && Math.abs(pe - this._splicePeLast) < 4)
+      return pe;
     const span = Math.max(2, Math.min(14, (pe * 0.12) | 0));
     const nW = Math.max(8, Math.min(20, (pe * 0.18) | 0));
     const wr = this.cbiwr;
@@ -1682,14 +1740,22 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     const preL = sL - LPC_PRE * this._lpcPreXL;
     this._lpcPreXL = sL;
     let yL =
-      lpcShape(lpcWhiten(preL, this._lpcAWet, this._lpcZxL), this._lpcADry, this._lpcZyL) +
+      lpcShape(
+        lpcWhiten(preL, this._lpcAWet, this._lpcZxL),
+        this._lpcADry,
+        this._lpcZyL,
+      ) +
       LPC_PRE * this._lpcPreYL;
     this._lpcPreYL = yL;
 
     const preR = sR - LPC_PRE * this._lpcPreXR;
     this._lpcPreXR = sR;
     let yR =
-      lpcShape(lpcWhiten(preR, this._lpcAWet, this._lpcZxR), this._lpcADry, this._lpcZyR) +
+      lpcShape(
+        lpcWhiten(preR, this._lpcAWet, this._lpcZxR),
+        this._lpcADry,
+        this._lpcZyR,
+      ) +
       LPC_PRE * this._lpcPreYR;
     this._lpcPreYR = yR;
 
@@ -1697,8 +1763,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this._lpcRmsS += (sL * sL + sR * sR - this._lpcRmsS) * ga;
     this._lpcRmsY += (yL * yL + yR * yR - this._lpcRmsY) * ga;
     let g = 1;
-    if (this._lpcRmsY > 1e-8)
-      g = Math.sqrt(this._lpcRmsS / this._lpcRmsY);
+    if (this._lpcRmsY > 1e-8) g = Math.sqrt(this._lpcRmsS / this._lpcRmsY);
     if (g > 2) g = 2;
     else if (g < 0.5) g = 0.5;
     yL *= g;
@@ -1806,11 +1871,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     const landMs = Math.max(COMMIT_FAST_SPEED_MS, spd * frac);
     // First notes after silence use the knob — commit-fast on a cold attack
     // was 18ms unity then a 14ms snap (weirder phrase starts).
-    if (
-      !this._coldStart &&
-      this._noteAgeMs < COMMIT_FAST_MS &&
-      spd > landMs
-    ) {
+    if (!this._coldStart && this._noteAgeMs < COMMIT_FAST_MS && spd > landMs) {
       spd = landMs;
     }
     const scooping =
@@ -1895,8 +1956,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     // Directed scoop past the midpoint: flip now. Hyst stays for stationary
     // vibrato so A↔B doesn't chatter (g3b). This is the ~20s E→F# leftover.
     const scoopToward =
-      toward !== 0 &&
-      this._signedPitchVel * toward >= RETARGET_RAW_VEL_ST_S;
+      toward !== 0 && this._signedPitchVel * toward >= RETARGET_RAW_VEL_ST_S;
     if (scoopToward && dF < dS) return fresh;
     if (dF + STICKY_HYST_SEMI < dS) return fresh;
     return sticky;
@@ -1925,8 +1985,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
 
     const v = this._vibrato;
     const leave = VIB_LEAVE_SCALE;
-    const scale =
-      v >= 0 ? leave + v * (1 - leave) : leave * (1 + v);
+    const scale = v >= 0 ? leave + v * (1 - leave) : leave * (1 + v);
     this._vibOffset = resid * scale;
   }
 
@@ -2048,7 +2107,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     // Notes from patent E/H period (US5973252A).
     this._readMonoWindow(this._rmsWin);
     const peEh = this._periodSamp;
-    const f0 = this._trackOk && peEh > 1 ? sampleRate / peEh : 0;
+    let f0 = this._trackOk && peEh > 1 ? sampleRate / peEh : 0;
     const clarity = this._ehClarity;
     const ambiguous = false;
     this._clarity = clarity;
@@ -2064,6 +2123,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     this._confWetLowMs = 0;
 
     const loudEnough = this._analysisRms >= RMS_GATE;
+    if (!this._voNow) f0 = 0;
     // Phrase-end ring: wet stayed open until UNVOICED_DROP (~450 ms). Debounce
     // quiet so consonants don't flash dry, then force wantWet→0 in process().
     if (!loudEnough) {
@@ -2092,8 +2152,18 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
         const jump = Math.abs(midi - prev);
         if (jump >= 11 && jump <= 13) {
           // E/H period octave — follow. Do not snap back via octaveLock/MAX_JUMP.
+          this._jumpPending = false;
           this._stable++;
+        } else if (
+          jump > MAX_JUMP_SEMI &&
+          !(this._jumpPending && Math.abs(midi - this._jumpCand) <= 1.5)
+        ) {
+          // g7b: unconfirmed leap — hold the note one detection.
+          this._jumpPending = true;
+          this._jumpCand = midi;
+          midi = prev;
         } else if (jump > MAX_JUMP_SEMI) {
+          this._jumpPending = false;
           // Loop wrap / phrase cut: old MAX_JUMP pin kept the previous note and
           // R* retuned the new period onto it (very wrong note on pass 2).
           // Notes follow period; sticky recommits.
@@ -2104,6 +2174,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
           this._wantTgt = midi;
           this._stable = STABLE_NEED;
         } else {
+          this._jumpPending = false;
           this._stable++;
           midi = prev + (midi - prev) * 0.55;
         }
@@ -2399,9 +2470,11 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
       this._clarity < PSOLA_CLARITY_OFF ||
       !peMatchesLive
     ) {
-      if (
-        !(this._psolaWant && this._psolaHalf >= 8 && peRel <= PSOLA_PE_KEEP_REL)
-      ) {
+      if (!(
+        this._psolaWant &&
+        this._psolaHalf >= 8 &&
+        peRel <= PSOLA_PE_KEEP_REL
+      )) {
         this._psolaHalf = 0;
       }
       // else: keep last grain across the leap
@@ -2541,11 +2614,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
       let ms = WET_XFADE_MS;
       // Cold xfade is PSOLA-only (anti-staircase). On splice it was slower
       // than the 0.001 wetMix floor → mix stuck at 0 for COLD_START_MS (~20s).
-      if (
-        this._coldStart &&
-        this._softRatioChase() &&
-        this._formant >= 0.5
-      ) {
+      if (this._coldStart && this._softRatioChase() && this._formant >= 0.5) {
         ms = Math.max(ms, COLD_WET_XFADE_MS);
       }
       if (!this._confWetOpen || (this._wetMix > 0.02 && this._wetMix < 0.98)) {
@@ -2558,6 +2627,8 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
     const formantAlpha =
       1 - Math.exp(-1 / Math.max(1, (FORMANT_XFADE_MS / 1000) * sampleRate));
     const dtMs = 1000 / sampleRate;
+    const voAlpha =
+      1 - Math.exp(-1 / Math.max(1, (VOICE_GATE_MS / 1000) * sampleRate));
     const softPsola = this._softRatioChase();
     // Patent Decay: Retune Speed is the only chase tau.
     const wantChaseMs = spd;
@@ -2580,6 +2651,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
       // Patent E/H: detect/track every sample after the write (gated — see EH_LIVE).
       if (EH_LIVE) this._ehOnSample();
       this._peRing[this.cbiwr] = this._trackOk ? this._periodSamp : 0;
+      this._voicingOnSample();
 
       const dryIdx = (((this.cbiwr - N2) % N) + N) % N;
       const dryL = this.cbiL[dryIdx];
@@ -2633,7 +2705,9 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
         // g7a: read-position alignment (see header).
         const rd = (((this.cbiwr - Math.round(this._spliceDelay)) % N) + N) % N;
         const inHzRead =
-          this._peRing[rd] > 1 ? sampleRate / this._peRing[rd] : this.inphinc * sampleRate;
+          this._peRing[rd] > 1
+            ? sampleRate / this._peRing[rd]
+            : this.inphinc * sampleRate;
         const detRead = hzToMidi(inHzRead);
         if (softPsola && !this._onsetUnity && this._trackOk) {
           this._audibleWant += (this._wantTgt - this._audibleWant) * wantAlpha;
@@ -2644,7 +2718,10 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
         const wantRead = this._wantRing[wd];
         const natRead = this._natRing[wd];
         if (!this._onsetUnity && this._trackOk) {
-          let rA = midiToHz(wantRead) / Math.max(1e-12, inHzRead);
+          let rA =
+            Math.abs(detRead - wantRead) > CORR_MAX_SEMI
+              ? 1
+              : midiToHz(wantRead) / Math.max(1e-12, inHzRead);
           if (rA < FACT_MIN) rA = FACT_MIN;
           if (rA > FACT_MAX) rA = FACT_MAX;
           this._rStar = rA;
@@ -2675,8 +2752,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
           // is 0.85 (LPC post) so !formantOn never fired and we sat on rate=1
           // until ONSET_UNITY_MAX_MS (~260ms) — dry_2 @ ~20s wet≈dry.
           const spliceReady =
-            this._useCycleSplice() &&
-            this._onsetUnityMs >= ONSET_SPLICE_MS;
+            this._useCycleSplice() && this._onsetUnityMs >= ONSET_SPLICE_MS;
           const fairbanksReady =
             !formantOn &&
             !this._useCycleSplice() &&
@@ -2897,13 +2973,31 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
         // rate=1 while unity / unarmed / !trackOk → wet ≈ latency-dry.
         // g6l: do NOT keep rate≠1 on hop land without joins (g6i–k cutouts).
         const spliceRate =
-          !this._armed ||
-          this._onsetUnity ||
-          this._edgeQuiet ||
-          !this._trackOk
+          !this._armed || this._onsetUnity || this._edgeQuiet || !this._trackOk
             ? 1
             : this._phincSlew;
-        const pair = this._cycleSpliceSample(spliceRate);
+        // g7b voicing gate at the read position: unvoiced → rate 1, formant off.
+        const vrd =
+          (((this.cbiwr -
+            Math.round(this._spliceDelay) +
+            Math.min(VOICE_LOOK, Math.round(this._spliceDelay))) %
+            N) +
+            N) %
+          N;
+        const share = this._voRing[vrd];
+        if (this._voRead && share < VOICE_OFF) this._voRead = false;
+        else if (!this._voRead && share > VOICE_ON) this._voRead = true;
+        const gTgt = this._voRead ? 1 : 0;
+        this._voGate += (gTgt - this._voGate) * voAlpha;
+        if (this._voGate > 1 - 1e-6) this._voGate = 1;
+        else if (this._voGate < 1e-6) this._voGate = 0;
+        const gatedRate =
+          this._voGate >= 1 || spliceRate === 1
+            ? spliceRate
+            : this._voGate <= 0
+              ? 1
+              : Math.exp(this._voGate * Math.log(spliceRate));
+        const pair = this._cycleSpliceSample(gatedRate);
         let sL = pair[0];
         let sR = pair[1];
         // Envelope copy after splice. Mid-glide copy chewed (g2f) — close on
@@ -2912,15 +3006,10 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
           spliceRate > 1e-12
             ? Math.abs((1200 * Math.log(spliceRate)) / Math.LN2)
             : 0;
-        const settleC =
-          Math.abs(this._wantTgt - this._audibleWant) * 100;
-        const hardClose =
-          this._onsetUnity || this._edgeQuiet || !this._armed;
+        const settleC = Math.abs(this._wantTgt - this._audibleWant) * 100;
+        const hardClose = this._onsetUnity || this._edgeQuiet || !this._armed;
         const live =
-          this._trackOk &&
-          this._armed &&
-          !this._onsetUnity &&
-          !this._edgeQuiet;
+          this._trackOk && this._armed && !this._onsetUnity && !this._edgeQuiet;
         if (hardClose) {
           this._formantOpen = false;
           this._formantLiveHoldMs = 0;
@@ -2944,7 +3033,11 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
         const tgtAmt = this._formantOpen ? this._formant : 0;
         this._formantAmt += (tgtAmt - this._formantAmt) * formantAlpha;
         if (this._formantAmt < 1e-4) this._formantAmt = 0;
-        const env = this._formantRestore(sL, sR, this._formantAmt);
+        const env = this._formantRestore(
+          sL,
+          sR,
+          this._formantAmt * this._voGate,
+        );
         wetL = env[0];
         wetR = env[1];
         this.cboL[this.cbord] = 0;
