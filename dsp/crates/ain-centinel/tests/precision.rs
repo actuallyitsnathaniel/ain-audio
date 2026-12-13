@@ -214,3 +214,35 @@ fn vowel_after_a_consonant_lands_without_a_wobble() {
     println!("vowel after \"s\": worst {worst:.1}¢ from A3");
     assert!(worst < 35.0, "{worst}");
 }
+
+#[test]
+fn transpose_shifts_the_corrected_note() {
+    // A3 +30¢, transpose +5 and −7 → D4 and D3, still in tune
+    for (tr, want) in [(5.0f32, 62.0), (-7.0, 50.0)] {
+        let x = tone(2.0, |_| 57.3);
+        let mut d = Centinel::new(SR);
+        d.set_key(9.0);
+        let p = Params {
+            speed: 20.0,
+            humanize: 0.0,
+            formant: 0.0,
+            transpose: tr,
+            ..Params::default()
+        };
+        let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+        for c in 0..x.len() / 128 {
+            let o = c * 128;
+            d.process(
+                &x[o..o + 128],
+                &x[o..o + 128],
+                &mut l[o..o + 128],
+                Some(&mut r[o..o + 128]),
+                &p,
+            );
+        }
+        let c = track(&l, want, 1.2, 2.0);
+        let mean = c.iter().sum::<f64>() / c.len() as f64;
+        println!("transpose {tr:+}: mean {mean:+.2}¢ from {want}");
+        assert!(mean.abs() < 2.0, "{mean}");
+    }
+}

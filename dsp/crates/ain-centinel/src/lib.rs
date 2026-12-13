@@ -90,7 +90,8 @@ const VIZ_EVERY: u32 = 2;
 /// Agreeing detections (≤1.5 semitones apart) before a note arms: one stray onset detection
 /// used to commit a wrong note, which the Retune glide then dragged audibly into place.
 const STABLE_NEED: i32 = 2;
-/// The ratio only corrects audio whose measured pitch is within this of the target. Further
+/// The ratio only corrects audio whose measured pitch (plus Transpose) is within this of the
+/// target. Further
 /// apart is a leap still in flight (the target leads the audio) or a stray period lock — either
 /// way, bending that audio by the full gap is wrong, so it plays as sung until they meet.
 const CORR_MAX_SEMI: f64 = 2.0;
@@ -2341,7 +2342,7 @@ impl Centinel {
                 let wd = wrap_idx(self.cbiwr as i64 - WANT_DELAY as i64, N);
                 let (want_read, nat_read) = (self.want_ring[wd], self.nat_ring[wd]);
                 if !self.onset_unity && self.track_ok {
-                    let mut ra = if (det_read - want_read).abs() > CORR_MAX_SEMI {
+                    let mut ra = if (det_read + transpose - want_read).abs() > CORR_MAX_SEMI {
                         1.0
                     } else {
                         midi_to_hz(want_read) / js_max(1e-12, in_hz_read)

@@ -2719,7 +2719,7 @@ class AinCentinelProcessor extends AudioWorkletProcessor {
         const natRead = this._natRing[wd];
         if (!this._onsetUnity && this._trackOk) {
           let rA =
-            Math.abs(detRead - wantRead) > CORR_MAX_SEMI
+            Math.abs(detRead + transpose - wantRead) > CORR_MAX_SEMI
               ? 1
               : midiToHz(wantRead) / Math.max(1e-12, inHzRead);
           if (rA < FACT_MIN) rA = FACT_MIN;
