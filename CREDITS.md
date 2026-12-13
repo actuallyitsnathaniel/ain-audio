@@ -105,7 +105,13 @@ Implemented from scratch, following these published techniques:
   our `disperser` device is an original Web Audio allpass cascade, not their DSP.
 - **Au5** (transient / detail preservation technique) — clip, then restore
   highpassed(`dry − clipped`) into the limited signal; used by `cliplim`
-  (`src/daw/worklets/cliplim-processor.js`). Behavioral inspiration; original DSP.
+  (`src/daw/worklets/cliplim-processor.js`, `dsp/crates/ain-cliplim`). Behavioral inspiration; original DSP.
+- **Antiderivative anti-aliasing (ADAA)** — J. D. Parker, V. Zavalishin, E. Le Bivic,
+  ["Reducing the Aliasing of Nonlinear Waveshaping Using Continuous-Time Convolution"](https://www.dafx.de/paper-archive/2016/dafxpapers/20-DAFx-16_paper_41-PN.pdf)
+  (DAFx-16). First-order ADAA on `cliplim`'s soft clip (`dsp/crates/ain-cliplim`); technique
+  only, our own closed-form antiderivative and code.
+- **ITU-R BS.1770** (true-peak measurement by oversampled interpolation) — the method behind
+  `cliplim`'s true-peak detector. Technique only.
 
 ## Fonts
 

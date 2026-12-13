@@ -14,7 +14,7 @@ import {
   type FxVizKind,
   type FxVizSlot,
 } from "./spectral-viz";
-import { wasmProcessorFor } from "./dsp-wasm";
+import { implFor, wasmProcessorFor } from "./dsp-wasm";
 import type { EqBand, SpecCurve } from "./eq-curve";
 import { EQ_MAX_BANDS, defaultEqBand } from "./eq-curve";
 
@@ -1162,9 +1162,18 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
   };
 }
 
+/** Rust cliplim's fixed delays (dsp/crates/ain-cliplim: OS_DELAY, TP_DELAY, HOLD_GUARD). */
+const CLIPLIM_OS_DELAY = 36;
+const CLIPLIM_TP_DELAY = 18;
+const CLIPLIM_HOLD_GUARD = 4;
+
 function cliplimLatencySamples(params: unknown, sampleRate: number): number {
   const ms = Math.max(0, Math.min(20, (params as { lookahead?: number })?.lookahead ?? 0));
-  return Math.round((ms / 1000) * sampleRate);
+  const look = Math.round((ms / 1000) * sampleRate);
+  // JS fallback: lookahead only. Rust: 4× oversampling round trip always, plus the true-peak
+  // detector + hold guard when the lookahead stage is on.
+  if (implFor("cliplim") !== "wasm") return look;
+  return CLIPLIM_OS_DELAY + (look > 0 ? CLIPLIM_TP_DELAY + CLIPLIM_HOLD_GUARD + look : 0);
 }
 
 function buildCliplim(ctx: AudioContext): FxDeviceNodes {

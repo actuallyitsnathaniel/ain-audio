@@ -8,7 +8,7 @@ device is ported.
 
 | Device | Rust | JS (fallback) | Status |
 | --- | --- | --- | --- |
-| cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | ported, bit-exact — **default WASM** since 2026-12-12 |
+| cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | **rebuilt** (4× oversampled ADAA clipper, true-peak limiter), **default WASM** |
 | speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` real FFT, smooth bands (static curve ≤ 0.12 dB anywhere), bit-perfect transparency, 3.5–4.4× faster than JS; default WASM |
 | impartialer, centinel | — | `*-processor.js` | Phase 2 |
 
@@ -103,8 +103,17 @@ sequenceDiagram
   the module is ~424 KB raw / **~105 KB brotli**, loaded with the audio engine.
 - **Verification.** Native precision specs per device with explicit tolerances
   (`cargo test -p ain-<device> --test precision -- --nocapture` prints the measurements), and
-  `dsp:golden`, which renders every device on its **shipped** implementation. `dsp:null` (JS vs
-  WASM) only applies to ports still meant to be exact: cliplim.
+  `dsp:golden`, which renders every device on its **shipped** implementation. No port is meant to
+  match its JS any more, so `dsp:null` only checks that each shim's parameter descriptors still
+  match the JS processor's.
+- **cliplim.** Clipper: 4× polyphase oversampling (145-tap Kaiser), first-order ADAA on the soft
+  clip, and the *delta method* (only the clipped-off part is up/down-sampled and subtracted), so
+  anything under the ceiling passes **bit-exact**. Aliasing on a 6 kHz sine driven hard: −16 →
+  −68 dBc. Limiter: true-peak detection (145-tap 4× interpolator + parabolic peak pick), sliding
+  minimum + box average so gain ramps linearly into a peak, never overshoots. Holds the ceiling
+  within +0.03 dB for content to 20 kHz (+0.5 dB worst case full-band). Latency: 36 samples
+  clip-only, +22 + lookahead when limiting, reported to the mini-ADC. Quiet passages skip the
+  FIRs on exact bounds (no sample could reach the ceiling). ~118× realtime in the browser (JS 28×).
 - **Which implementation.** `DEFAULT_IMPL` in `dsp-wasm.ts`, per device. `?dsp=js` / `?dsp=wasm`
   overrides every port for A/B (remembered in localStorage); `?dsp=auto` clears that.
 - **Fallback.** Old browser, compile error, 404 → the JS processor is built instead. Never silence.
