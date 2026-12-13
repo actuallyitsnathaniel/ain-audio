@@ -22,6 +22,23 @@ Interactive companions (open beside chat):
 > now read at integer lags. Against the Auto-Tune reference on the two test phrases
 > (`centinel:score`, `wet vs goal pitch`): median distance 18.0 → 7.9¢ and 14.3 → 7.4¢;
 > frames within 10¢ of AT 31 → 60% and 35 → 62%. Specs: `tests/precision.rs`.
+>
+> **`g7b-voicing` (consonants):** "s"/"sh" used to warble. Three causes, all fixed:
+> - **No voicing decision.** A low-band share (energy under ~1.5 kHz ÷ total, ~5 ms smoothing,
+>   hysteresis 0.20/0.35) now gates the read position: unvoiced audio plays at rate 1 with the
+>   formant filter off (3 ms gate), takes no cycle joins, and its delay creeps to a whole sample
+>   so the cubic read is exact. Decisions ignore detections on unvoiced input.
+> - **Stray locks committed notes.** One detection at a consonant→vowel edge (a fifth off) used
+>   to commit a note the Retune glide then dragged into place — the "wobble for a sec". A note
+>   now arms on two agreeing detections, a leap past 7 semitones waits for the next detection to
+>   confirm, and the ratio leaves audio alone whose measured pitch is over 2 semitones from the
+>   target (a leap still in flight or a stray lock).
+> - **Phrase reset snapped the splice** back to `N/2` with no fade, ~230 ms into a long
+>   consonant. The delay is now kept.
+>
+> Spec: `consonants_pass_through_untouched` (output = input, correlation 1.000) and
+> `vowel_after_a_consonant_lands_without_a_wobble`. The vs-AT pitch scores are unchanged or
+> slightly better (p90 25.6 → 24.5¢, 25.0 → 23.6¢).
 
 ## Strategy (locked in)
 

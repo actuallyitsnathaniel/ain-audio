@@ -46,6 +46,18 @@ const EH_DS: usize = 8;
 const EH_LMIN: usize = 2;
 const EH_LMAX: usize = 110;
 const EH_TRACK_N: usize = 8;
+/// Voicing (fricative) gate. Sibilants and other unvoiced consonants carry almost no energy
+/// below ~1.5 kHz; vowels and voiced consonants carry most of theirs there. The low-band share of
+/// the (HP'd) input, smoothed over ~5 ms, decides it, with hysteresis. Unvoiced audio is passed
+/// through untouched — no retune, no formant filter — the way Auto-Tune treats consonants.
+const VOICE_LP_HZ: f64 = 1500.0;
+const VOICE_SMOOTH_MS: f64 = 5.0;
+const VOICE_OFF: f64 = 0.2;
+const VOICE_ON: f64 = 0.35;
+/// The smoothed share lags the audio by about this much, so the read side looks this far ahead.
+const VOICE_LOOK: usize = 220;
+const VOICE_GATE_MS: f64 = 3.0;
+const VOICE_SNAP: f64 = 5e-4;
 const EH_REFINE_EVERY: u32 = 5;
 const EH_EPS_TIGHT: f64 = 0.1;
 const EH_EPS_LOOSE: f64 = 0.4;
@@ -75,7 +87,13 @@ const AREF: f64 = 440.0;
 const MIDI_LO: f64 = 36.0;
 const MIDI_HI: f64 = 84.0;
 const VIZ_EVERY: u32 = 2;
-const STABLE_NEED: i32 = 1;
+/// Agreeing detections (≤1.5 semitones apart) before a note arms: one stray onset detection
+/// used to commit a wrong note, which the Retune glide then dragged audibly into place.
+const STABLE_NEED: i32 = 2;
+/// The ratio only corrects audio whose measured pitch is within this of the target. Further
+/// apart is a leap still in flight (the target leads the audio) or a stray period lock — either
+/// way, bending that audio by the full gap is wrong, so it plays as sung until they meet.
+const CORR_MAX_SEMI: f64 = 2.0;
 const MAX_JUMP_SEMI: f64 = 7.0;
 const STICKY_HYST_SEMI: f64 = 0.4;
 const FACT_MIN: f64 = 0.5;
@@ -719,6 +737,22 @@ pub struct Centinel {
     pe_ring: Vec<f64>,
     want_ring: Vec<f64>,
     nat_ring: Vec<f64>,
+    /// Voicing: two-pole low-pass state, smoothed low-band / total energies, the per-sample
+    /// low-band share ring, hysteresis flags (newest input for decisions, read position for the
+    /// audio) and the read-side gate (1 = voiced, retune; 0 = pass through).
+    vo_lp1: f64,
+    vo_lp2: f64,
+    vo_elo: f64,
+    vo_eall: f64,
+    vo_lp_a: f64,
+    vo_sm_b: f64,
+    vo_ring: Vec<f64>,
+    vo_now: bool,
+    vo_read: bool,
+    vo_gate: f64,
+    /// A leap past `MAX_JUMP_SEMI` waits for the next detection to agree before it commits.
+    jump_pending: bool,
+    jump_cand: f64,
 }
 
 impl Centinel {
@@ -872,6 +906,18 @@ impl Centinel {
             pe_ring: vec![0.0; N],
             want_ring: vec![60.0; N],
             nat_ring: vec![60.0; N],
+            vo_lp1: 0.0,
+            vo_lp2: 0.0,
+            vo_elo: 0.0,
+            vo_eall: 0.0,
+            vo_lp_a: m::exp((-2.0 * PI * VOICE_LP_HZ) / sr),
+            vo_sm_b: m::exp(-1.0 / ((VOICE_SMOOTH_MS / 1000.0) * sr)),
+            vo_ring: vec![1.0; N],
+            vo_now: true,
+            vo_read: true,
+            vo_gate: 1.0,
+            jump_pending: false,
+            jump_cand: 0.0,
         }
     }
 
@@ -975,6 +1021,7 @@ impl Centinel {
         self.armed = false;
         self.have_pitch = false;
         self.stable = 0;
+        self.jump_pending = false;
         self.voiced = false;
         self.unvoiced_n = 0;
         self.ever_locked = false;
@@ -995,7 +1042,14 @@ impl Centinel {
         self.r_star = 1.0;
         self.inphinc = 0.0;
         self.inphinc_tgt = 0.0;
-        self.reset_cycle_splice();
+        if clear_ring {
+            self.reset_cycle_splice();
+        } else {
+            // Phrase reset with audio still flowing (a long "sss", a breath): keep reading at the
+            // current delay — snapping it back to `N/2` was an unfaded jump mid-consonant.
+            self.splice_pe_last = 0.0;
+            self.lpc_reset();
+        }
         self.det_midi = 60.0;
         self.tgt_midi = 60.0;
         self.out_midi = 60.0;
@@ -1402,6 +1456,29 @@ impl Centinel {
         true
     }
 
+    /// Low-band share of the HP'd input (`eh_hp`, set by `eh_on_sample`), smoothed, into
+    /// `vo_ring`; `vo_now` is its hysteresis flag for decisions on the newest input.
+    fn voicing_on_sample(&mut self) {
+        let x = self.eh_hp;
+        let a = self.vo_lp_a;
+        self.vo_lp1 = a * self.vo_lp1 + (1.0 - a) * x;
+        self.vo_lp2 = a * self.vo_lp2 + (1.0 - a) * self.vo_lp1;
+        let b = self.vo_sm_b;
+        self.vo_elo = b * self.vo_elo + (1.0 - b) * (self.vo_lp2 * self.vo_lp2);
+        self.vo_eall = b * self.vo_eall + (1.0 - b) * (x * x);
+        let share = if self.vo_eall > 1e-10 {
+            self.vo_elo / self.vo_eall
+        } else {
+            1.0
+        };
+        self.vo_ring[self.cbiwr] = share;
+        if self.vo_now && share < VOICE_OFF {
+            self.vo_now = false;
+        } else if !self.vo_now && share > VOICE_ON {
+            self.vo_now = true;
+        }
+    }
+
     fn eh_on_sample(&mut self) {
         let w = self.cbiwr;
         let x_raw = 0.5 * (self.cbi_l[w] as f64 + self.cbi_r[w] as f64);
@@ -1552,10 +1629,17 @@ impl Centinel {
         if self.splice_xf > 0.0 {
             self.splice_xf_delay += 1.0 - r;
         }
+        // Unvoiced (consonant) audio passes untouched: no cycle joins (a join in noise is a
+        // click), and the delay creeps (≤0.5 sample per 1000 — a fraction of a cent) to a whole
+        // sample, where the cubic read is exact and the "s" keeps its top end.
+        if !self.vo_read && self.splice_xf <= 0.0 {
+            let e = m::js_round(self.splice_delay) - self.splice_delay;
+            self.splice_delay += js_max(-VOICE_SNAP, js_min(VOICE_SNAP, e));
+        }
         let min_d = js_max(pe * 0.35, N2 as f64 - pe);
         let max_d = js_min(N as f64 - pe - 4.0, N2 as f64 + pe);
         let before = self.splice_delay;
-        let can_join = self.splice_xf <= 0.0;
+        let can_join = self.splice_xf <= 0.0 && self.vo_read;
         if can_join && self.splice_delay < min_d {
             let d = self.splice_delay;
             self.splice_delay += self.aligned_pe(d, pe, 1.0);
@@ -2029,6 +2113,7 @@ impl Centinel {
             0.0
         };
         let loud_enough = self.analysis_rms >= RMS_GATE;
+        let f0 = if self.vo_now { f0 } else { 0.0 };
         if !loud_enough {
             self.edge_quiet_ms += self.detect_dt * 1000.0;
             if self.edge_quiet_ms >= EDGE_QUIET_MS {
@@ -2051,8 +2136,17 @@ impl Centinel {
                 let prev = ain_dsp_core::js_or(self.locked_det, self.det_midi);
                 let jump = (midi - prev).abs();
                 if (11.0..=13.0).contains(&jump) {
+                    self.jump_pending = false;
                     self.stable += 1;
+                } else if jump > MAX_JUMP_SEMI
+                    && !(self.jump_pending && (midi - self.jump_cand).abs() <= 1.5)
+                {
+                    // Unconfirmed leap: hold the note one detection.
+                    self.jump_pending = true;
+                    self.jump_cand = midi;
+                    midi = prev;
                 } else if jump > MAX_JUMP_SEMI {
+                    self.jump_pending = false;
                     self.locked_det = midi;
                     self.det_midi = midi;
                     self.commit_want(midi, amount, transpose);
@@ -2060,6 +2154,7 @@ impl Centinel {
                     self.want_tgt = midi;
                     self.stable = STABLE_NEED;
                 } else {
+                    self.jump_pending = false;
                     self.stable += 1;
                     midi = prev + (midi - prev) * 0.55;
                 }
@@ -2190,6 +2285,7 @@ impl Centinel {
         let slew_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, 0.0005 * sr));
         let formant_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, (FORMANT_XFADE_MS / 1000.0) * sr));
         let dt_ms = 1000.0 / sr;
+        let vo_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, (VOICE_GATE_MS / 1000.0) * sr));
         let soft = self.soft_ratio_chase();
         let want_alpha = if soft && spd >= 0.5 {
             1.0 - m::exp(-1.0 / js_max(1.0, (spd / 1000.0) * sr))
@@ -2207,6 +2303,7 @@ impl Centinel {
             }
             self.eh_on_sample();
             self.pe_ring[self.cbiwr] = if self.track_ok { self.period_samp } else { 0.0 };
+            self.voicing_on_sample();
 
             let dry_idx = wrap_idx(self.cbiwr as i64 - N2 as i64, N);
             let dry_l = self.cbi_l[dry_idx] as f64;
@@ -2244,7 +2341,11 @@ impl Centinel {
                 let wd = wrap_idx(self.cbiwr as i64 - WANT_DELAY as i64, N);
                 let (want_read, nat_read) = (self.want_ring[wd], self.nat_ring[wd]);
                 if !self.onset_unity && self.track_ok {
-                    let mut ra = midi_to_hz(want_read) / js_max(1e-12, in_hz_read);
+                    let mut ra = if (det_read - want_read).abs() > CORR_MAX_SEMI {
+                        1.0
+                    } else {
+                        midi_to_hz(want_read) / js_max(1e-12, in_hz_read)
+                    };
                     if ra < FACT_MIN {
                         ra = FACT_MIN;
                     }
@@ -2349,6 +2450,31 @@ impl Centinel {
                     } else {
                         self.phinc_slew
                     };
+                let rd = wrap_idx(
+                    self.cbiwr as i64 - m::js_round(self.splice_delay) as i64
+                        + js_min(VOICE_LOOK as f64, m::js_round(self.splice_delay)) as i64,
+                    N,
+                );
+                let share = self.vo_ring[rd];
+                if self.vo_read && share < VOICE_OFF {
+                    self.vo_read = false;
+                } else if !self.vo_read && share > VOICE_ON {
+                    self.vo_read = true;
+                }
+                let g_tgt = if self.vo_read { 1.0 } else { 0.0 };
+                self.vo_gate += (g_tgt - self.vo_gate) * vo_alpha;
+                if self.vo_gate > 1.0 - 1e-6 {
+                    self.vo_gate = 1.0;
+                } else if self.vo_gate < 1e-6 {
+                    self.vo_gate = 0.0;
+                }
+                let splice_rate = if self.vo_gate >= 1.0 || splice_rate == 1.0 {
+                    splice_rate
+                } else if self.vo_gate <= 0.0 {
+                    1.0
+                } else {
+                    m::exp(self.vo_gate * m::log(splice_rate))
+                };
                 let (s_l, s_r) = self.cycle_splice_sample(splice_rate);
                 let shift_cents = if splice_rate > 1e-12 {
                     ((1200.0 * m::log(splice_rate)) / LN_2).abs()
@@ -2382,7 +2508,8 @@ impl Centinel {
                 if self.formant_amt < 1e-4 {
                     self.formant_amt = 0.0;
                 }
-                let (mut wet_l, mut wet_r) = self.formant_restore(s_l, s_r, self.formant_amt);
+                let f_amt = self.formant_amt * self.vo_gate;
+                let (mut wet_l, mut wet_r) = self.formant_restore(s_l, s_r, f_amt);
                 wet_l = wet_l.clamp(-1.5, 1.5);
                 wet_r = wet_r.clamp(-1.5, 1.5);
                 let mix = mix0;

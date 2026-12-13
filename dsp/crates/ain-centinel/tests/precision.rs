@@ -126,3 +126,91 @@ fn transitions_never_swing_the_wrong_way() {
     assert!(lo > -15.0, "dipped below A3: {lo}");
     assert!(hi < 215.0, "overshot B3: {hi}");
 }
+
+/// Vowel (A3 +30¢) – "s" (high-passed noise, vowel off) – vowel.
+fn vowel_s_vowel() -> (Vec<f32>, usize, usize) {
+    let v = tone(2.0, |_| 57.3);
+    let (s0, s1) = ((0.8 * SR) as usize, (1.1 * SR) as usize);
+    let mut seed = 0x9e3779b97f4a7c15u64;
+    let (mut hp, mut prev) = (0.0f64, 0.0f64);
+    let x = v
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            if (s0..s1).contains(&i) {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let w = (seed as f64 / u64::MAX as f64) * 2.0 - 1.0;
+                hp = 0.6 * (hp + w - prev);
+                prev = w;
+                (0.12 * hp) as f32
+            } else {
+                s
+            }
+        })
+        .collect();
+    (x, s0, s1)
+}
+
+#[test]
+fn consonants_pass_through_untouched() {
+    let (x, s0, s1) = vowel_s_vowel();
+    let mut d = Centinel::new(SR);
+    d.set_key(9.0);
+    let p = Params {
+        speed: 20.0,
+        humanize: 0.18,
+        formant: 0.85,
+        ..Params::default()
+    };
+    let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+    for c in 0..x.len() / 128 {
+        let o = c * 128;
+        d.process(
+            &x[o..o + 128],
+            &x[o..o + 128],
+            &mut l[o..o + 128],
+            Some(&mut r[o..o + 128]),
+            &p,
+        );
+    }
+    // the middle of the "s", 1024 samples at a time: the output should be the input, delayed
+    let w = 1024;
+    let mut worst = 1.0f64;
+    let mut s = s0 + 2048;
+    while s + w + 2048 < s1 + 1024 {
+        let a = &x[s..s + w];
+        let best = (600..1500)
+            .map(|lag| {
+                let b = &l[s + lag..s + lag + w];
+                let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+                for k in 0..w {
+                    ab += a[k] as f64 * b[k] as f64;
+                    aa += (a[k] as f64).powi(2);
+                    bb += (b[k] as f64).powi(2);
+                }
+                ab / (aa * bb).sqrt().max(1e-12)
+            })
+            .fold(0.0, f64::max);
+        if std::env::var("PDBG").is_ok() {
+            println!("win {:.3}s best {best:.3}", s as f64 / SR);
+        }
+        worst = worst.min(best);
+        s += 512;
+    }
+    println!("\"s\" passthrough: worst correlation with the input {worst:.4}");
+    assert!(worst > 0.99, "{worst}");
+}
+
+#[test]
+fn vowel_after_a_consonant_lands_without_a_wobble() {
+    let (x, _, s1) = vowel_s_vowel();
+    let y = run(&x, 20.0);
+    // from 60 ms after the vowel comes back: no stray retune, straight onto A3
+    let t0 = s1 as f64 / SR + 0.06;
+    let c = track(&y, 57.0, t0, t0 + 0.5);
+    let worst = c.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    println!("vowel after \"s\": worst {worst:.1}¢ from A3");
+    assert!(worst < 35.0, "{worst}");
+}
