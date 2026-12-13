@@ -412,7 +412,7 @@ module loading. A device rendering at N× realtime uses roughly 1/N of one core 
           }
         const drms = Math.abs(g.rms - cur.rms);
         if (worst > TOL_BAND_DB || drms > TOL_RMS_DB)
-          fails.push(`${k}: drift — worst band Δ ${worst.toFixed(2)} dB (${where}), RMS Δ ${drms.toFixed(2)} dB`);
+          fails.push(`${k}: drift — worst band Δ ${worst.toFixed(2)} dB (${where}), RMS ${g.rms.toFixed(2)} → ${cur.rms.toFixed(2)} dB`);
         else if (flag("--verbose"))
           console.log(`  ~ ${k}: within tolerance — worst band Δ ${worst.toFixed(3)} dB (${where}), RMS Δ ${drms.toFixed(4)} dB`);
       }

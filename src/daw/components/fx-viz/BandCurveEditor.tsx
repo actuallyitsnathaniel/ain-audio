@@ -220,11 +220,20 @@ export function BandCurveEditor({
       if (slot && slot.n > 0 && (slot.kind === mode || (mode === "eq" && slot.kind === "eq"))) {
         const n = slot.n;
         const gap = 1;
-        const bw = Math.max(1, (plotW - gap * (n + 1)) / n);
+        const evenW = Math.max(1, (plotW - gap * (n + 1)) / n);
+        // speccomp sends band edges (Hz): draw each band over its real span on the log axis
+        const spans = slot.nE === n + 1;
         for (let i = 0; i < n; i++) {
           const env = slot.a[i] ?? 0;
           const gr = slot.b[i] ?? 0;
-          const x = padL + gap + i * (bw + gap);
+          let x = padL + gap + i * (evenW + gap);
+          let bw = evenW;
+          if (spans) {
+            const x0 = Math.max(0, freqToX(Math.max(FREQ_MIN, slot.e[i]), plotW));
+            const x1 = Math.min(plotW, freqToX(Math.min(FREQ_MAX, slot.e[i + 1]), plotW));
+            x = padL + x0 + gap / 2;
+            bw = Math.max(1, x1 - x0 - gap);
+          }
           if (mode === "eq") {
             // SpecComp-parity metering: silhouette from plot bottom (analyser 0..1)
             const barH = Math.max(1, env * plotH * 0.92);

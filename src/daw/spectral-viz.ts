@@ -41,6 +41,9 @@ export interface FxVizSlot {
   /** HPS F0 log-freq markers 0..1 (impartialer). Unused slots = −1. */
   f0: Float32Array;
   f0N: number;
+  /** Band edges in Hz (speccomp): column `i` spans `e[i]..e[i+1]`. Valid when `nE === n + 1`. */
+  e: Float32Array;
+  nE: number;
   gen: number;
 }
 
@@ -54,11 +57,13 @@ export function createFxVizSlot(kind: FxVizKind, bins = SPECTRAL_VIZ_BINS): FxVi
     xb: new Float32Array(bins),
     f0: new Float32Array(4),
     f0N: 0,
+    e: new Float32Array(bins + 1),
+    nE: 0,
     gen: 0,
   };
 }
 
-/** Apply a worklet `{ type:"viz", n, a, b, xa?, xb?, f0?, f0N? }` message into a slot. */
+/** Apply a worklet `{ type:"viz", n, a, b, xa?, xb?, f0?, f0N?, e? }` message into a slot. */
 export function ingestFxVizMessage(
   slot: FxVizSlot,
   data: {
@@ -69,6 +74,7 @@ export function ingestFxVizMessage(
     xb?: ArrayLike<number>;
     f0?: ArrayLike<number>;
     f0N?: number;
+    e?: ArrayLike<number>;
   },
 ): void {
   const n = Math.max(0, Math.min(slot.a.length, data.n ?? 0));
@@ -82,6 +88,10 @@ export function ingestFxVizMessage(
     slot.xb[i] = data.xb ? (data.xb[i] ?? fallback) : fallback;
   }
   slot.n = n;
+  // band edges (Hz) when the worklet sends them; otherwise columns are evenly spaced
+  const nE = data.e && data.e.length === n + 1 && n + 1 <= slot.e.length ? n + 1 : 0;
+  for (let i = 0; i < nE; i++) slot.e[i] = data.e![i] ?? 0;
+  slot.nE = nE;
   const f0N = Math.max(0, Math.min(slot.f0.length, data.f0N ?? 0));
   slot.f0N = f0N;
   for (let i = 0; i < slot.f0.length; i++) {

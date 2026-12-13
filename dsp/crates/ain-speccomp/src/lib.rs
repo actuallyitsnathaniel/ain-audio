@@ -7,10 +7,26 @@
 //! (`tests/precision.rs`), not by parity with the JS.
 //!
 //! Signal path per channel (SPECTRAL.md §5): Hann STFT (2048/512 low, 4096/1024 high) →
-//! per-band RMS (Parseval-calibrated, so `threshold` is dBFS) → attack/release envelope →
-//! soft-knee gain, pulled toward the user's "dynamic nodes" (bell-weighted curves) and capped
-//! by their range → gains on the bins → ISTFT / OLA (`hop/Σw²`). Dry/wet against a dry delay
-//! of `fftSize` samples (the device latency), so blends don't comb.
+//! per-band RMS over **overlapping** detection windows (Parseval-calibrated, so `threshold` is
+//! dBFS for a tone anywhere in the spectrum) → attack/release envelope → soft-knee gain, pulled
+//! toward the user's "dynamic nodes" (bell-weighted curves) and capped by their range → gains
+//! **interpolated per bin** in dB between band centres → ISTFT / OLA (`hop/Σw²`). Dry/wet
+//! against a dry delay of `fftSize` samples (the device latency), so blends don't comb.
+//!
+//! ## Smooth bands (audit A9)
+//! Hard band partitions split a tone on a band edge between two bands; each read ~3 dB low and
+//! the tone was under-compressed by up to 3.1 dB. Now, in log-frequency between adjacent band
+//! centres `c_b … c_{b+1}` (position `s ∈ [0,1]`):
+//! - **detection**: band `b` sees the bin with weight `taper(s)` and band `b+1` with
+//!   `taper(1−s)`, where `taper` is 1 up to `s = DETECT_FLAT` (0.75) and a raised cosine to 0 at
+//!   the neighbour's centre. A tone between two centres is seen fully by whichever band governs
+//!   it; a tone *on* a neighbour's centre isn't seen at all (no coupling there, as before).
+//! - **gain**: `g_dB = (1 − a)·g_b + a·g_{b+1}` with `a = smoothstep(s)`, applied per bin — no
+//!   gain steps at band edges, and the bands that might under-read a tone carry ~no weight where
+//!   they would.
+//!
+//! Measured (`tests/precision.rs`): static-curve error ≤ 0.2 dB at every position, band centre
+//! exact, transparency bit-perfect.
 use ain_dsp_core::stft::{make_hann, ola_gain, sum_sq};
 use ain_dsp_core::{flush_denormal, js_or, js_or_zero, m};
 use ain_spectral::{Complex64, RealFft};
@@ -132,7 +148,9 @@ struct Channel {
     /// `fft_size/2 + 1` bins.
     spec: Vec<Complex64>,
     env: [f64; MAX_BANDS],
-    band_gain: [f64; MAX_BANDS],
+    /// Detected power per band this frame (scratch).
+    power: [f64; MAX_BANDS],
+    /// Gain reduction per band in dB (positive = reduction).
     gr_db: [f64; MAX_BANDS],
 }
 
@@ -151,7 +169,7 @@ impl Channel {
             time: vec![0.0; fft_size],
             spec: vec![Complex64::default(); fft_size / 2 + 1],
             env: [0.0; MAX_BANDS],
-            band_gain: [0.0; MAX_BANDS],
+            power: [0.0; MAX_BANDS],
             gr_db: [0.0; MAX_BANDS],
         }
     }
@@ -177,10 +195,172 @@ struct Shared {
     /// Hann, held in `f64` (computed in `f64`, not rounded through `f32`).
     window: Vec<f64>,
     ola_gain: f64,
+    /// Bands laid out (≤ requested; see `build_band_map`).
     n_bands: usize,
+    /// Bands `focus` asked for.
+    n_req: usize,
+    tuning: Tuning,
     edges: [u16; MAX_BANDS + 1],
+    /// Per-bin band map (`fft_size/2 + 1` entries), rebuilt when the band count changes.
+    map: BandMap,
     curves: [Curve; MAX_CURVES],
     n_curves: usize,
+}
+
+/// Where each bin sits between two band centres: the lower band, how much each of the two
+/// bands *detects* it, and how much of the upper band's gain it *gets*.
+struct BandMap {
+    /// log2(k) for every bin (k = 0 unused), computed once.
+    log2k: Vec<f64>,
+    lo: Vec<u16>,
+    det_lo: Vec<f64>,
+    det_hi: Vec<f64>,
+    gain_hi: Vec<f64>,
+    /// Band centres in Hz (geometric centre of the band's bins).
+    centre_hz: [f64; MAX_BANDS],
+}
+
+/// Band-layout / weighting constants (see the module docs). `Tuning::default()` is what ships;
+/// the fields are public for the tuning sweep in `examples/tune.rs`.
+///
+/// The detection/gain shapes are derived **per pair of adjacent bands from their spacing in
+/// bins**, because the window's main lobe (~±2 bins) is a fixed size in bins while band widths
+/// range from a dozen bins to hundreds.
+#[derive(Clone, Copy, Debug)]
+pub struct Tuning {
+    /// Narrowest band, in FFT bins (of whichever frame size is running).
+    pub min_width_bins: f64,
+    /// A band's detection reaches 0 this many bins before a neighbour's centre, so a loud tone
+    /// sitting on that centre (main lobe ±2 bins) isn't seen at all.
+    pub guard_bins: f64,
+    /// Length of the detection taper (raised cosine), in bins.
+    pub taper_bins: f64,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            min_width_bins: 10.0,
+            guard_bins: 2.5,
+            taper_bins: 2.0,
+        }
+    }
+}
+
+/// Shape for one pair of adjacent bands, in `s ∈ [0,1]` from the lower centre to the upper one.
+#[derive(Clone, Copy, Debug, Default)]
+struct PairShape {
+    /// Detection weight is 1 up to `flat`, raised cosine to 0 at `end` (mirrored for the
+    /// upper band).
+    flat: f64,
+    end: f64,
+    /// The gain crossfade (smoothstep) spans `[0.5 − w/2, 0.5 + w/2]`: only where *both* bands
+    /// still detect at full weight, a main lobe's width (`guard`) clear of the taper.
+    w: f64,
+}
+
+impl PairShape {
+    fn new(t: &Tuning, spacing_bins: f64) -> Self {
+        let sp = spacing_bins.max(1.0);
+        let end = (1.0 - t.guard_bins / sp).clamp(0.5, 1.0);
+        let flat = (end - t.taper_bins / sp).clamp(0.5, end);
+        let w = (2.0 * (flat - t.guard_bins / sp - 0.5)).clamp(0.0, 1.0);
+        Self { flat, end, w }
+    }
+
+    #[inline]
+    fn detect(&self, x: f64) -> f64 {
+        if x <= self.flat {
+            1.0
+        } else if x >= self.end {
+            0.0
+        } else {
+            0.5 * (1.0 + m::cos(core::f64::consts::PI * (x - self.flat) / (self.end - self.flat)))
+        }
+    }
+
+    #[inline]
+    fn gain_hi(&self, s: f64) -> f64 {
+        if self.w <= 0.0 {
+            return if s < 0.5 {
+                0.0
+            } else if s > 0.5 {
+                1.0
+            } else {
+                0.5
+            };
+        }
+        let x = ((s - 0.5) / self.w + 0.5).clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    }
+}
+
+impl BandMap {
+    fn new(bins: usize) -> Self {
+        let log2k = (0..bins)
+            .map(|k| {
+                if k == 0 {
+                    0.0
+                } else {
+                    m::log(k as f64) / core::f64::consts::LN_2
+                }
+            })
+            .collect();
+        Self {
+            log2k,
+            lo: vec![0; bins],
+            det_lo: vec![0.0; bins],
+            det_hi: vec![0.0; bins],
+            gain_hi: vec![0.0; bins],
+            centre_hz: [0.0; MAX_BANDS],
+        }
+    }
+
+    /// Rebuild from band edges (bins). No allocation.
+    fn build(
+        &mut self,
+        t: &Tuning,
+        edges: &[u16; MAX_BANDS + 1],
+        n_bands: usize,
+        sr: f64,
+        fft_size: usize,
+    ) {
+        let mut c = [0.0f64; MAX_BANDS];
+        for (b, cb) in c.iter_mut().enumerate().take(n_bands) {
+            let (e0, e1) = (edges[b] as usize, edges[b + 1] as usize);
+            *cb = 0.5 * (self.log2k[e0] + self.log2k[e1]);
+            self.centre_hz[b] = m::pow(2.0, *cb) * sr / fft_size as f64;
+        }
+        // per adjacent pair: spacing between centres in bins → detection/gain shape
+        let mut shape = [PairShape::default(); MAX_BANDS];
+        for b in 0..n_bands.saturating_sub(1) {
+            shape[b] = PairShape::new(t, m::pow(2.0, c[b + 1]) - m::pow(2.0, c[b]));
+        }
+        let half = self.lo.len() - 1;
+        let mut b = 0usize;
+        for k in 0..=half {
+            let u = self.log2k[k];
+            let (lo, dl, dh, gh) = if k == 0 || k == half {
+                // DC / Nyquist: follow the end bands, don't drive detection
+                (if k == 0 { 0 } else { n_bands - 1 }, 0.0, 0.0, 0.0)
+            } else if u <= c[0] {
+                (0, 1.0, 0.0, 0.0)
+            } else if u >= c[n_bands - 1] {
+                (n_bands - 1, 1.0, 0.0, 0.0)
+            } else {
+                while u >= c[b + 1] {
+                    b += 1;
+                }
+                let s = (u - c[b]) / (c[b + 1] - c[b]);
+                let sh = &shape[b];
+                (b, sh.detect(s), sh.detect(1.0 - s), sh.gain_hi(s))
+            };
+            self.lo[k] = lo as u16;
+            self.det_lo[k] = dl;
+            self.det_hi[k] = dh;
+            self.gain_hi[k] = gh;
+        }
+    }
 }
 
 pub struct Speccomp {
@@ -197,13 +377,11 @@ pub struct Speccomp {
     viz_countdown: i32,
     viz_env: [f32; MAX_BANDS],
     viz_gr: [f32; MAX_BANDS],
+    /// Band edges in Hz for the last viz update (`viz_n + 1` valid): the UI draws each band
+    /// over its true span instead of assuming even spacing.
+    viz_edges: [f32; MAX_BANDS + 1],
     viz_n: usize,
     viz_seq: u32,
-}
-
-#[inline]
-fn db2lin(db: f64) -> f64 {
-    m::pow(10.0, db / 20.0)
 }
 
 #[inline]
@@ -233,25 +411,43 @@ fn comp_gain_db(level_db: f64, thresh_db: f64, ratio: f64, knee_db: f64) -> f64 
     ((1.0 / ratio - 1.0) * x * x) / (2.0 * knee_db)
 }
 
-/// Log-spaced band edges in bin indices `[1 .. fft_size/2]` (JS `buildBandMap`).
-fn build_band_map(edges: &mut [u16; MAX_BANDS + 1], fft_size: usize, sr: f64, n_bands: usize) {
-    let half = (fft_size / 2) as f64;
+/// Log-spaced band edges in bin indices `[1 .. fft_size/2]`, `n_req` bands requested, none
+/// narrower than `min_w` bins. Returns the band count actually laid out (≤ `n_req`: bands the
+/// FFT can't resolve at the low end merge instead of pretending).
+fn build_band_map(
+    edges: &mut [u16; MAX_BANDS + 1],
+    fft_size: usize,
+    sr: f64,
+    n_req: usize,
+    min_w: usize,
+) -> usize {
+    let half = fft_size / 2;
     let f_min = 40.0;
     let f_max = sr * 0.45;
     edges[0] = 1;
-    for b in 1..=n_bands {
-        let t = b as f64 / n_bands as f64;
+    let mut b = 0usize;
+    for i in 1..=n_req {
+        let t = i as f64 / n_req as f64;
         let hz = f_min * m::pow(f_max / f_min, t);
-        let e = m::min(
-            half,
-            m::max(
-                edges[b - 1] as f64 + 1.0,
-                m::js_round((hz * fft_size as f64) / sr),
-            ),
-        );
+        let target = m::js_round((hz * fft_size as f64) / sr) as usize;
+        let e = (edges[b] as usize + min_w).max(target);
+        b += 1;
+        if e + min_w / 2 >= half || i == n_req {
+            edges[b] = half as u16;
+            break;
+        }
         edges[b] = e as u16;
     }
-    edges[n_bands] = half as u16;
+    b
+}
+
+/// Where a frequency sits for `tilt`: −1 at 20 Hz … +1 at 20 kHz, log-spaced — the same axis the
+/// editor draws the threshold line on, so the line *is* the threshold applied. (The JS used the
+/// band index, which only matched while bands were evenly log-spaced from 40 Hz.)
+#[inline]
+pub fn tilt_position(hz: f64) -> f64 {
+    const LN_SPAN: f64 = 6.907_755_278_982_137; // ln(20 000 / 20)
+    (2.0 * m::log(hz / 20.0) / LN_SPAN - 1.0).clamp(-1.0, 1.0)
 }
 
 #[inline]
@@ -313,63 +509,74 @@ fn analyse(ch: &mut Channel, s: &Shared, fft: &mut RealFft) {
     fft.forward(&mut ch.time, &mut ch.spec);
 }
 
-/// Band RMS (Parseval) → envelope, for band `b`. Returns nothing; updates `env[b]`.
+/// Band powers over the overlapping detection windows → envelopes.
 #[inline]
-fn track_band(ch: &mut Channel, i0: usize, i1: usize, b: usize, atk: f64, rel: f64) {
-    let mut sum = 0.0f64;
-    for c in &ch.spec[i0..i1] {
-        sum += c.norm_sqr();
+fn detect(ch: &mut Channel, s: &Shared, atk: f64, rel: f64) {
+    let nb = s.n_bands;
+    let mp = &s.map;
+    ch.power[..nb].fill(0.0);
+    for (k, c) in ch.spec.iter().enumerate() {
+        let p = c.norm_sqr();
+        let lo = mp.lo[k] as usize;
+        ch.power[lo] += mp.det_lo[k] * p;
+        let dh = mp.det_hi[k];
+        if dh > 0.0 {
+            ch.power[lo + 1] += dh * p;
+        }
     }
-    let rms = m::sqrt(sum * ch.level_scale);
-    let env = ch.env[b];
-    let coef = if rms > env { atk } else { rel };
-    ch.env[b] = flush_denormal(coef * env + (1.0 - coef) * rms);
+    for b in 0..nb {
+        let rms = m::sqrt(ch.power[b] * ch.level_scale);
+        let env = ch.env[b];
+        let coef = if rms > env { atk } else { rel };
+        ch.env[b] = flush_denormal(coef * env + (1.0 - coef) * rms);
+    }
 }
 
 fn process_frame(ch: &mut Channel, s: &Shared, fft: &mut RealFft, f: &Frame) {
-    let n = s.fft_size;
     let nb = s.n_bands;
     analyse(ch, s, fft);
 
     let atk = m::exp(-f.hop_sec / m::max(0.001, f.attack));
     let rel = m::exp(-f.hop_sec / m::max(0.001, f.release));
-    let makeup_lin = db2lin(f.makeup);
+    detect(ch, s, atk, rel);
 
     for b in 0..nb {
-        let i0 = s.edges[b] as usize;
-        let i1 = s.edges[b + 1] as usize;
-        track_band(ch, i0, i1, b, atk, rel);
-
-        let band_t = if nb <= 1 {
-            0.0
-        } else {
-            (b as f64 / (nb - 1) as f64) * 2.0 - 1.0
-        };
-        let mid_bin = (i0 + i1) as f64 * 0.5;
-        let freq_hz = (mid_bin * s.sr) / n as f64;
-        let (thr, ratio, range_cap) = curve_at(s, freq_hz, f.threshold, f.tilt, band_t, f.ratio);
+        let fc = s.map.centre_hz[b];
+        let (thr, ratio, range_cap) =
+            curve_at(s, fc, f.threshold, f.tilt, tilt_position(fc), f.ratio);
         let mut g_db = comp_gain_db(lin2db(ch.env[b]), thr, ratio, f.knee);
         if range_cap > 0.0 && g_db < -range_cap {
             g_db = -range_cap;
         }
         ch.gr_db[b] = -g_db;
-        ch.band_gain[b] = db2lin(g_db) * makeup_lin;
     }
 
+    // per-bin gain: dB-interpolated between band centres (+ makeup), no steps at band edges.
+    // Most bins sit wholly in one band (a = 0 or 1): reuse that band's linear gain and only
+    // evaluate exp() inside the crossfades.
+    const DB_TO_LN: f64 = core::f64::consts::LN_10 / 20.0;
     for b in 0..nb {
-        let g = ch.band_gain[b];
-        for c in &mut ch.spec[s.edges[b] as usize..s.edges[b + 1] as usize] {
-            *c *= g;
-        }
+        ch.power[b] = m::exp((f.makeup - ch.gr_db[b]) * DB_TO_LN); // reuse scratch: linear gain
     }
-    // DC + Nyquist lightly follow first/last band (their imaginary parts are 0 for real input)
-    ch.spec[0] *= ch.band_gain[0];
-    ch.spec[n / 2] *= ch.band_gain[nb - 1];
+    let mp = &s.map;
+    for (k, c) in ch.spec.iter_mut().enumerate() {
+        let lo = mp.lo[k] as usize;
+        let a = mp.gain_hi[k];
+        let g = if a <= 0.0 {
+            ch.power[lo]
+        } else if a >= 1.0 {
+            ch.power[lo + 1]
+        } else {
+            let g_db = -ch.gr_db[lo] + a * (ch.gr_db[lo] - ch.gr_db[lo + 1]);
+            m::exp((g_db + f.makeup) * DB_TO_LN)
+        };
+        *c *= g;
+    }
 
     fft.inverse(&mut ch.spec, &mut ch.time);
 
-    for i in 0..n {
-        ch.out_fifo[i] += ch.time[i] * s.window[i];
+    for (o, (t, w)) in ch.out_fifo.iter_mut().zip(ch.time.iter().zip(&s.window)) {
+        *o += t * w;
     }
 }
 
@@ -384,16 +591,24 @@ fn measure_env_only(ch: &mut Channel, s: &Shared, fft: &mut RealFft, f: &Frame) 
     analyse(ch, s, fft);
     let atk = m::exp(-f.hop_sec / m::max(0.001, f.attack));
     let rel = m::exp(-f.hop_sec / m::max(0.001, f.release));
-    for b in 0..s.n_bands {
-        track_band(
-            ch,
-            s.edges[b] as usize,
-            s.edges[b + 1] as usize,
-            b,
-            atk,
-            rel,
+    detect(ch, s, atk, rel);
+    ch.gr_db[..s.n_bands].fill(0.0);
+}
+
+impl Shared {
+    /// Lay out bands for `n_req` and rebuild the per-bin map. No allocation.
+    fn relayout(&mut self) {
+        // in bins of *this* frame: the window's main lobe is ~4 bins wide at any frame size, so
+        // high quality (4096) resolves bands half as wide in Hz
+        let min_w = m::js_round(self.tuning.min_width_bins).max(1.0) as usize;
+        self.n_bands = build_band_map(&mut self.edges, self.fft_size, self.sr, self.n_req, min_w);
+        self.map.build(
+            &self.tuning,
+            &self.edges,
+            self.n_bands,
+            self.sr,
+            self.fft_size,
         );
-        ch.gr_db[b] = 0.0;
     }
 }
 
@@ -414,11 +629,14 @@ impl Speccomp {
             ola_gain: ola_gain(&window, hop),
             window,
             n_bands: 24,
+            n_req: 24,
+            tuning: Tuning::default(),
             edges: [0; MAX_BANDS + 1],
+            map: BandMap::new(fft_size / 2 + 1),
             curves: [Curve::OFF; MAX_CURVES],
             n_curves: 0,
         };
-        build_band_map(&mut s.edges, fft_size, sample_rate, s.n_bands);
+        s.relayout();
         Self {
             fft: RealFft::new(fft_size),
             l: Channel::new(fft_size, hop, level_scale),
@@ -429,6 +647,7 @@ impl Speccomp {
             viz_countdown: 0,
             viz_env: [0.0; MAX_BANDS],
             viz_gr: [0.0; MAX_BANDS],
+            viz_edges: [0.0; MAX_BANDS + 1],
             viz_n: 0,
             viz_seq: 0,
         }
@@ -449,11 +668,18 @@ impl Speccomp {
 
     fn ensure_bands(&mut self, focus: f64) {
         let n = m::max(12.0, m::min(48.0, 12.0 + m::js_round(focus * 36.0))) as usize;
-        if n == self.s.n_bands {
+        if n == self.s.n_req {
             return;
         }
-        self.s.n_bands = n;
-        build_band_map(&mut self.s.edges, self.s.fft_size, self.s.sr, n);
+        self.s.n_req = n;
+        self.s.relayout();
+    }
+
+    /// Replace the layout/weighting constants (tuning sweeps and tests). Allocation-free.
+    #[doc(hidden)]
+    pub fn set_tuning(&mut self, t: Tuning) {
+        self.s.tuning = t;
+        self.s.relayout();
     }
 
     /// One block. `in_r` may alias `in_l`; `out_r == None` is a mono output (right channel
@@ -537,6 +763,10 @@ impl Speccomp {
                             m::min(1.0, if gr.is_nan() || gr == 0.0 { 0.0 } else { gr } / 24.0)
                                 as f32;
                     }
+                    let bin_hz = s.sr / s.fft_size as f64;
+                    for (e, &k) in self.viz_edges.iter_mut().zip(&s.edges).take(nb + 1) {
+                        *e = (k as f64 * bin_hz) as f32;
+                    }
                     self.viz_n = nb;
                     self.viz_seq = self.viz_seq.wrapping_add(1);
                 }
@@ -565,6 +795,10 @@ impl Speccomp {
     pub fn viz_gr(&self) -> &[f32; MAX_BANDS] {
         &self.viz_gr
     }
+    /// Band edges in Hz (first `viz_len() + 1` valid).
+    pub fn viz_edges(&self) -> &[f32; MAX_BANDS + 1] {
+        &self.viz_edges
+    }
     /// Bands in the last viz update.
     pub fn viz_len(&self) -> usize {
         self.viz_n
@@ -581,9 +815,9 @@ impl Speccomp {
         self.s.edges[b] as f64 * self.s.sr / self.s.fft_size as f64
     }
 
-    /// Centre of band `b` in Hz (the frequency its dynamic-node weighting uses).
+    /// Centre of band `b` in Hz: the geometric centre of its bins, where it alone sets the gain
+    /// (and the frequency its dynamic-node weighting uses).
     pub fn band_center_hz(&self, b: usize) -> f64 {
-        (self.s.edges[b] as f64 + self.s.edges[b + 1] as f64) * 0.5 * self.s.sr
-            / self.s.fft_size as f64
+        self.s.map.centre_hz[b]
     }
 }
