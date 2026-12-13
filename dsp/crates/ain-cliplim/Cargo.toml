@@ -11,3 +11,5 @@ ain-dsp-core.workspace = true
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
+# precision specs: spectrum analysis of the output
+ain-spectral.workspace = true

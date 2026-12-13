@@ -83,10 +83,15 @@ const RENDERS = [
 ].filter((r) => !only || only.includes(r.device));
 const SIGNALS = ["vox", "drums", "sweep"];
 // Devices with a Rust/WASM port (src/daw/dsp-wasm.ts WASM_PROCESSORS): JS name → WASM name.
-// Only ports still meant to match their JS exactly are null-tested; refined devices (ADR-0003:
-// speccomp) are pinned by goldens + native precision specs instead. PERF_PAIRS are timed on both.
-const PORTED = {
+// Only ports still meant to match their JS exactly are null-tested — none since cliplim and
+// speccomp were refined (ADR-0003); they're pinned by goldens + native precision specs.
+// PERF_PAIRS are timed on both implementations.
+const PORTED = {};
+// Every device the WASM shim hosts: its parameter descriptors must match the JS processor's
+// (fx-devices drives both by name). Checked by --null regardless of PORTED.
+const SHIM_DEVICES = {
   cliplim: ["ain-cliplim", "ain-cliplim-wasm"],
+  speccomp: ["ain-speccomp", "ain-speccomp-wasm"],
 };
 const PERF_PAIRS = ["cliplim", "speccomp"];
 // Extra variants for the null test only (code paths the golden variants miss). Empty since
@@ -290,13 +295,13 @@ async function renderInPage({ device, params, signal, seconds, fingerprint, impl
 /** WASM shim descriptors must equal the JS processor's (names, defaults, ranges, order). */
 async function descriptorDrift() {
   return page.evaluate(
-    async ({ base, PORTED }) => {
+    async ({ base, SHIM_DEVICES }) => {
       const dw = await import(base + "/src/daw/dsp-wasm.ts");
       const mod = await dw.loadDspModule();
       if (!mod) return ["ain_dsp.wasm failed to load"];
       const off = new OfflineAudioContext(2, 128, 44100);
       const out = [];
-      for (const [dev, [jsName, wasmName]] of Object.entries(PORTED)) {
+      for (const [dev, [jsName, wasmName]] of Object.entries(SHIM_DEVICES)) {
         await off.audioWorklet.addModule(base + `/src/daw/worklets/${dev}-processor.js`);
         dw.setDspImpl("wasm");
         if (!(await dw.ensureWasmDsp(off))) return ["WASM shim failed to load"];
@@ -308,7 +313,7 @@ async function descriptorDrift() {
       }
       return out;
     },
-    { base, PORTED },
+    { base, SHIM_DEVICES },
   );
 }
 

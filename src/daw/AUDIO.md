@@ -52,7 +52,7 @@ blob into it (ramped via `setTargetAtTime`, click-safe). Adding a new effect = o
 | `eq` | Native biquad cascade | Pro-Q–style parametric EQ: up to 12 bands, shapes (bell/LS/HS/LC/HC/notch/BP/tilt), drag/Q editor, solo, per-band **dyn**, accurate response curve (incl. live dyn), input RTA, **ST/M/S**. Shared `BandCurveEditor` with speccomp. |
 | `impartialer` | AudioWorklet (STFT) | …musical gate, residual = aperiodic, **<100 Hz keyed harmonic lock** (F0 + n·F0′; sine fallback; sub always wet). See [SPECTRAL.md](SPECTRAL.md). |
 | `centinel` | AudioWorklet (E/H + cycle splice) | Expired US5973252A: recursive E/H period → rate convert + ±1 `Cycle_period` + Decay. **Input type** sets E/H fMin–fMax. LPC formant preserve after splice (settled `|R*|`). Presets: **pop** · nat · soft · robot. |
-| `cliplim` | AudioWorklet | Lookahead clip-limiter + Au5-style **preserve** (highpassed delta restore). Ceiling / soft / look / rel / mix. Reports lookahead latency; mini-ADC aligned. Peak-scope viz. |
+| `cliplim` | AudioWorklet | 4× oversampled (ADAA) soft clipper + true-peak lookahead limiter + Au5-style **preserve** (highpassed delta restore). Ceiling / soft / look / rel / mix. Reports lookahead latency; mini-ADC aligned. Peak-scope viz. |
 | `speccomp` | AudioWorklet (STFT) | Per-band spectral compressor (magnitude gains, phase intact). Thresh / ratio / tilt / focus / quality. See [SPECTRAL.md](SPECTRAL.md). |
 
 **Centinel control law** — `R* = hz(soundingWant)/hz(Cycle_period)` where
@@ -158,7 +158,8 @@ decision layers; see [SPECTRAL.md](SPECTRAL.md)). Never a monolith engine rewrit
 **Latency:** `FxDeviceDef` may declare optional `latencySamples` (`number` or
 `(params, sampleRate) => number`). Native devices omit it (treat as 0). Spectral
 devices report FFT size; `centinel` reports `N/2` (1024 @ N=2048); `cliplim`
-reports lookahead samples. **Mini-ADC is wired:** each track strip has a post-FX
+reports `36` (oversampling) plus `22 + lookahead` when limiting (WASM; the JS fallback reports
+lookahead only). **Mini-ADC is wired:** each track strip has a post-FX
 `DelayNode` that pads shorter tracks up to the longest peer latency at the sum bus
 (`engine.refreshTrackAdc`). Devices that keep delay when bypassed (STFT / centinel /
 cliplim) still count toward the sum. They also mix dry/wet against a matching

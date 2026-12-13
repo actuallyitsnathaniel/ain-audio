@@ -20,7 +20,7 @@ The findings below are the snapshot as audited; this table is where their status
 | A8 | ✅ #43: impartialer OLA gain `hop/Σw²` |
 | H1 | ✅ #44: dead components, orphaned video, unused `react-router@8` removed |
 | P3 | ✅ #45: production builds ship the worklets again; `check:build-assets` |
-| A4 | 🔧 cliplim + speccomp on Rust/WASM by default; speccomp refined (`f64` FFT, ADR-0003); impartialer, centinel next |
+| A4 | 🔧 cliplim + speccomp on Rust/WASM by default; speccomp refined (`f64` FFT, ADR-0003), cliplim rebuilt (oversampled, true peak); impartialer, centinel next |
 | A9 | ✅ smooth bands: boundary error 3.1 → 0.06 dB, ≤ 0.12 dB anywhere (Rust speccomp) |
 | A1–A3, A6 | ⏳ Phase 2 (spectral ports + SAB channels) |
 | T1–T3, R5, U1, U2 | ⏳ Phases 3–4 |

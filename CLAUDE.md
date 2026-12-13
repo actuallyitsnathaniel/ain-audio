@@ -23,7 +23,7 @@ npm run dsp:golden    # / dsp:golden:update / dsp:perf
 # Rust DSP (dsp/ → src/daw/dsp/ain_dsp.wasm, committed). See dsp/README.md.
 npm run dsp:test      # native cargo test (alloc guard, denormal tail, precision specs) + clippy
 npm run dsp:build     # rebuild + commit the .wasm with ANY dsp/ change (CI byte-compares)
-npm run dsp:null      # JS vs WASM null test for ports still meant to be exact (cliplim)
+npm run dsp:null      # shim vs JS parameter-descriptor drift (no port is meant to be exact any more)
 npm run check:dsp-wasm-live   # ?dsp=wasm live path + fallback (needs dev server)
 
 # browser checks: real engine in Chromium, against a running `npm run dev`

@@ -1,7 +1,7 @@
 //! Real-time safety tests: no heap allocation in `process`, and no denormal tail.
-//! (Output equivalence with the JS processor is the browser null test, `npm run dsp:null`.)
+//! Precision against the math: `tests/precision.rs`.
 
-use ain_cliplim::{Cliplim, Params};
+use ain_cliplim::{Cliplim, HOLD_GUARD, OS_DELAY, Params, TP_DELAY};
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 
 #[global_allocator]
@@ -103,21 +103,14 @@ fn output_respects_ceiling_with_lookahead_and_no_soft_knee() {
 }
 
 #[test]
-fn latency_is_lookahead_samples() {
-    let mut dev = Cliplim::new(SR);
-    let p = Params {
-        lookahead: 2.0,
-        mix: 0.0,
-        ..Params::default()
-    }; // mix 0: pure delay
-    let mut imp = vec![0.0f32; 512];
-    imp[0] = 0.5;
-    let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
-    run_blocks(&mut dev, &imp, &p, &mut l, &mut r);
-    let lat = dev.latency_samples(2.0);
-    assert_eq!(lat, 88); // round(44100 * 2 / 1000) = round(88.2)
-    assert_eq!(l[lat], 0.5);
-    assert!(l.iter().enumerate().all(|(i, &x)| i == lat || x == 0.0));
+fn latency_is_oversampling_plus_detector_plus_lookahead() {
+    let dev = Cliplim::new(SR);
+    // clip-only: the 4× round trip; limiting: + true-peak detector + hold guard + lookahead
+    assert_eq!(dev.latency_samples(0.0), OS_DELAY);
+    assert_eq!(
+        dev.latency_samples(2.0),
+        OS_DELAY + TP_DELAY + HOLD_GUARD + 88
+    ); // round(88.2)
 }
 
 #[test]
