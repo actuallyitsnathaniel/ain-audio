@@ -268,20 +268,16 @@ export interface FxParams {
     speed: number;
     /** 0..1 how far to pull toward the target. */
     amount: number;
-    /** Cents dead-zone — leave human detune alone inside this window. */
+    /** Flex-Tune, Pro 11 units 0..100 (0 = correct everything, 100 = leave held notes alone). */
     flex: number;
-    /**
-     * Auto-Tune–style Humanize (0..1): keep Retune Speed on short notes;
-     * stretch it on sustains so long notes don’t sound statically locked.
-     */
+    /** Humanize 0..1 (shown 0–100): slower retune on steady sustains only. */
     humanize: number;
-    /**
-     * Natural Vibrato (−1..1): scale vibrato already in the performance.
-     * 0 = leave (partial AC residual) · negative = flatten · positive = amplify.
-     */
+    /** Natural Vibrato, Pro 11 units −12..+12: scales the vibrato left after the retune. */
     vibrato: number;
-    /** 0..1 pitch tracking (1 = grabby / commercial “100%”; 0 = picky gate). */
+    /** Tracking, Pro 11 units 1..100 (100 = relaxed, 1 = choosy; default 50). */
     tracking: number;
+    /** Params schema version: 2 = Pro 11 units (Dec 2026). Older saves are converted on load. */
+    pv?: number;
     /** 0 = formants ride pitch · 1 = LPC-copy dry envelope onto splice. */
     formant: number;
     mix: number;
@@ -1751,12 +1747,13 @@ export const FX_DEVICES: Record<FxDeviceType, FxDeviceDef> = {
         customPcs: DEFAULT_CENTINEL_CUSTOM_PCS.slice(),
         midiFollow: false,
         inputType: "altoTenor",
-        speed: 30,
+        speed: 20,
         amount: 1,
         flex: 0,
         humanize: 0,
         vibrato: 0,
-        tracking: 1,
+        tracking: 50,
+        pv: 2,
         formant: 0.85,
         mix: 1,
         transpose: 0,
@@ -1980,8 +1977,21 @@ export function migrateFxDeviceStates(states: FxDeviceStateLike[]): FxDeviceStat
             amount: typeof prev.amount === "number" ? prev.amount : defs.amount,
             flex: typeof prev.flex === "number" ? prev.flex : defs.flex,
             humanize: typeof prev.humanize === "number" ? prev.humanize : defs.humanize,
-            vibrato: typeof prev.vibrato === "number" ? prev.vibrato : defs.vibrato,
-            tracking: typeof prev.tracking === "number" ? prev.tracking : defs.tracking,
+            // pre-Pro-11-units saves (no pv): tracking 0..1 (1 = tight) → 1..100 (50 = that
+            // tight default); vibrato −1..1 → ±12; flex keeps its number (0 still = off)
+            vibrato:
+              typeof prev.vibrato === "number"
+                ? prev.pv === 2
+                  ? prev.vibrato
+                  : Math.max(-12, Math.min(12, prev.vibrato * 12))
+                : defs.vibrato,
+            tracking:
+              typeof prev.tracking === "number"
+                ? prev.pv === 2
+                  ? prev.tracking
+                  : Math.round(100 - 50 * Math.max(0, Math.min(1, prev.tracking)))
+                : defs.tracking,
+            pv: 2,
             formant: typeof prev.formant === "number" ? prev.formant : defs.formant,
             mix: typeof prev.mix === "number" ? prev.mix : defs.mix,
             transpose: typeof prev.transpose === "number" ? prev.transpose : 0,

@@ -30,6 +30,17 @@ import {
 import type { FxDeviceState } from "../fx-chain";
 import type { FxVizSlot } from "../spectral-viz";
 import { Knob } from "./Knob";
+
+// Pro 11's knob layouts: Retune Speed runs 400 → 0 ms left to right on a cubic curve (50 at
+// 12 o'clock); Tracking runs 100 → 1.
+const RETUNE_TAPER = {
+  toNorm: (v: number) => 1 - Math.cbrt(Math.min(400, Math.max(0, v)) / 400),
+  fromNorm: (n: number) => 400 * (1 - n) ** 3,
+};
+const TRACKING_TAPER = {
+  toNorm: (v: number) => (100 - Math.min(100, Math.max(1, v))) / 99,
+  fromNorm: (n: number) => 100 - 99 * n,
+};
 import { DeviceShell } from "./DeviceShell";
 import { openContextMenu } from "./context-menu-bus";
 import { ImpartialerHeatmap } from "./fx-viz/ImpartialerHeatmap";
@@ -1190,12 +1201,13 @@ function DevicePanel({
             value={p.speed}
             min={0}
             max={400}
-            defaultValue={25}
-            onChange={(v) => set({ speed: v })}
-            label="speed"
+            defaultValue={20}
+            taper={RETUNE_TAPER}
+            onChange={(v) => set({ speed: Math.round(v) })}
+            label="retune"
             disabled={!p.on}
-            fmt={(v) => (v < 0.5 ? "lock" : Math.round(v) + "ms")}
-            tip="Retune speed (ms) — Decay on cycle-splice. 0 = robot snap. Pop/soft glide to the sticky note."
+            fmt={(v) => (v < 0.5 ? "0 · hard" : Math.round(v) + "ms")}
+            tip="Retune Speed, as Auto-Tune Pro 11: 400 ms at the left, 0 (the hard effect) at the right, 50 at 12 o'clock. How fast a note is pulled to pitch; slower speeds let more of the vibrato through."
           />
           <Knob
             value={p.amount}
@@ -1216,34 +1228,31 @@ function DevicePanel({
             onChange={(v) => set({ flex: v })}
             label="flex"
             disabled={!p.on}
-            fmt={(v) => Math.round(v) + "¢"}
-            tip="Flex-Tune — correction only near the target note. 0 = always pull (hard). Higher = smaller correction island, more scoop/gesture pass-through"
+            fmt={(v) => String(Math.round(v))}
+            tip="Flex-Tune, as Auto-Tune Pro 11 (0–100): higher leaves notes that are further off alone. 0 corrects everything; 50 fully corrects within ~20¢ and leaves 50¢-off notes; 100 corrects nothing held. Scoops pass through the same way."
           />
           <Knob
             value={p.humanize}
             min={0}
             max={1}
             defaultValue={0}
-            onChange={(v) => set({ humanize: v })}
+            onChange={(v) => set({ humanize: Math.round(v * 100) / 100 })}
             label="human"
             disabled={!p.on}
-            fmt={(v) => Math.round(v * 100) + "%"}
-            tip="Humanize — keep Retune Speed on short notes; stretch it on sustains so long notes don’t sound statically locked (Auto-Tune–style)"
+            fmt={(v) => String(Math.round(v * 100))}
+            tip="Humanize, as Auto-Tune Pro 11 (0–100): slows the retune on steady sustained notes only, so long notes don't sound locked. Short notes and vibrato keep the Retune Speed."
           />
           <Knob
             value={p.vibrato ?? 0}
-            min={-1}
-            max={1}
+            min={-12}
+            max={12}
             defaultValue={0}
             bipolar
-            onChange={(v) => set({ vibrato: v })}
+            onChange={(v) => set({ vibrato: Math.round(v * 10) / 10 })}
             label="nat vib"
             disabled={!p.on}
-            fmt={(v) => {
-              const n = Math.round(v * 100);
-              return (n > 0 ? "+" : "") + n + "%";
-            }}
-            tip="Natural Vibrato — scale vibrato already in the performance. 0 = leave (partial residual) · left = flatten · right = amplify"
+            fmt={(v) => (v > 0 ? "+" : "") + v.toFixed(1)}
+            tip="Natural Vibrato, as Auto-Tune Pro 11 (−12 to +12): shrinks or exaggerates the vibrato left after the retune. 0 = untouched."
           />
           <Knob
             value={formant}
@@ -1258,14 +1267,15 @@ function DevicePanel({
           />
           <Knob
             value={p.tracking}
-            min={0}
-            max={1}
-            defaultValue={1}
-            onChange={(v) => set({ tracking: v })}
+            min={1}
+            max={100}
+            defaultValue={50}
+            taper={TRACKING_TAPER}
+            onChange={(v) => set({ tracking: Math.round(v) })}
             label="track"
             disabled={!p.on}
-            fmt={(v) => Math.round(v * 100) + "%"}
-            tip="Pitch tracking — 100% = grabby (follow quieter/faster moves); lower = pickier (ignore tails/noise)"
+            fmt={(v) => String(Math.round(v))}
+            tip="Tracking, as Auto-Tune Pro 11: 100 (relaxed) at the left, 1 (choosy) at the right, 50 default. Relax it for breathy or rough voices; tighten it if noise gets corrected."
           />
           <Knob
             value={p.mix}

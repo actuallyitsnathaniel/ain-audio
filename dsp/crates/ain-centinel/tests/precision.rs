@@ -394,3 +394,113 @@ fn formant_filter_is_transparent_when_nothing_moves() {
     println!("in-tune vowel: Formant 1 vs Formant 0 differ by {db:.1} dB");
     assert!(db < -100.0, "{db}");
 }
+
+// ── Auto-Tune Pro 11 behaviour (fitted to its renders; docs/CENTINEL-vs-SOURCES.md g7d) ──
+
+fn run_with(x: &[f32], p: &Params) -> Vec<f32> {
+    let mut d = Centinel::new(SR);
+    d.set_key(9.0); // A major
+    let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+    for c in 0..x.len() / 128 {
+        let o = c * 128;
+        d.process(
+            &x[o..o + 128],
+            &x[o..o + 128],
+            &mut l[o..o + 128],
+            Some(&mut r[o..o + 128]),
+            p,
+        );
+    }
+    l
+}
+
+/// Amplitude (cents) of the 5.5 Hz component of a pitch track (10 ms hop), least squares.
+fn vib_depth(c: &[f64]) -> f64 {
+    let w = 2.0 * PI * 5.5 * 0.01;
+    let (mut ss, mut sc, mut cc, mut ys, mut yc) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let mean = c.iter().sum::<f64>() / c.len() as f64;
+    for (i, &v) in c.iter().enumerate() {
+        let (s, k) = ((w * i as f64).sin(), (w * i as f64).cos());
+        ss += s * s;
+        sc += s * k;
+        cc += k * k;
+        ys += (v - mean) * s;
+        yc += (v - mean) * k;
+    }
+    let det = ss * cc - sc * sc;
+    let (a, b) = ((ys * cc - yc * sc) / det, (yc * ss - ys * sc) / det);
+    (a * a + b * b).sqrt()
+}
+
+#[test]
+fn vibrato_passes_as_through_pro11s_retune_filter() {
+    // C#4 in tune with 5.5 Hz ±40¢ vibrato. Pro 11's Retune is a one-pole on the correction,
+    // τ = 1.68 × Retune Speed, so the vibrato left is |jωτ / (1 + jωτ)| of what was sung.
+    let x = tone(3.0, |t| 61.0 + 0.4 * (2.0 * PI * 5.5 * t).sin());
+    let sung = vib_depth(&track(&x, 61.0, 1.0, 2.8));
+    // (Retune 0 leaves ~7%: the period is measured over a window, so it lags a fast vibrato a little.)
+    for (speed, lo, hi) in [(0.0f32, 0.0, 0.10), (20.0, 0.70, 0.82), (50.0, 0.90, 0.99)] {
+        let y = run_with(
+            &x,
+            &Params {
+                speed,
+                humanize: 0.0,
+                formant: 0.0,
+                ..Params::default()
+            },
+        );
+        let left = vib_depth(&track(&y, 61.0, 1.0, 2.8)) / sung;
+        let wt = 2.0 * PI * 5.5 * 1.68 * speed as f64 / 1000.0;
+        println!(
+            "Retune {speed}: vibrato left ×{left:.3} (one-pole model ×{:.3})",
+            wt / (1.0 + wt * wt).sqrt()
+        );
+        assert!(left > lo && left < hi, "{left}");
+    }
+}
+
+#[test]
+fn flex_window_matches_pro11() {
+    // a held note 30¢ sharp: Flex 20 corrects it fully, 50 leaves about 11¢ (Pro 11: +11),
+    // 100 leaves it alone
+    let x = tone(2.0, |_| 61.3);
+    for (flex, lo, hi) in [(20.0f32, -1.0, 1.0), (50.0, 7.0, 14.0), (100.0, 29.0, 31.0)] {
+        let y = run_with(
+            &x,
+            &Params {
+                speed: 20.0,
+                flex,
+                humanize: 0.0,
+                formant: 0.0,
+                ..Params::default()
+            },
+        );
+        let c = track(&y, 61.0, 1.2, 1.9);
+        let left = c.iter().sum::<f64>() / c.len() as f64;
+        println!("Flex {flex}: a +30¢ note comes out {left:+.1}¢");
+        assert!(left > lo && left < hi, "{left}");
+    }
+}
+
+#[test]
+fn natural_vibrato_shrinks_and_exaggerates() {
+    let x = tone(3.0, |t| 61.0 + 0.3 * (2.0 * PI * 5.5 * t).sin());
+    let depth = |nv: f32| {
+        let y = run_with(
+            &x,
+            &Params {
+                speed: 20.0,
+                vibrato: nv,
+                humanize: 0.0,
+                formant: 0.0,
+                ..Params::default()
+            },
+        );
+        vib_depth(&track(&y, 61.0, 1.0, 2.8))
+    };
+    let (minus, zero, plus) = (depth(-12.0), depth(0.0), depth(12.0));
+    println!("Natural Vibrato −12 / 0 / +12 dB: {minus:.1} / {zero:.1} / {plus:.1}¢");
+    // ±12 dB = ×0.25 / ×4 of the vibrato the retune leaves
+    assert!(minus < 0.35 * zero, "{minus} vs {zero}");
+    assert!(plus > 3.0 * zero && plus < 5.0 * zero, "{plus} vs {zero}");
+}

@@ -28,6 +28,7 @@ export function Knob({
   bipolar = false,
   disabled = false,
   tip = null,
+  taper = null,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -41,8 +42,14 @@ export function Knob({
   disabled?: boolean;
   /** Hover-info / tips text (`data-tip`). */
   tip?: string | null;
+  /**
+   * Knob position ↔ value, for a curved or reversed knob (e.g. Retune Speed: 400 ms at the left,
+   * 0 at the right, 50 at 12 o'clock). Default: linear, `min` at the left.
+   */
+  taper?: { toNorm: (v: number) => number; fromNorm: (n: number) => number } | null;
 }) {
-  const norm = (value - min) / (max - min);
+  const norm = taper ? taper.toNorm(value) : (value - min) / (max - min);
+  const fromNorm = (n: number) => (taper ? taper.fromNorm(n) : min + n * (max - min));
   const drag = useRef<{ y: number; norm: number } | null>(null);
   // click the readout to type an exact value (edits in the knob's own [min,max] domain)
   const [editing, setEditing] = useState(false);
@@ -69,7 +76,7 @@ export function Knob({
     if (!drag.current) return;
     const dy = (drag.current.y - e.clientY) / (e.shiftKey ? 600 : 150);
     const n = Math.min(1, Math.max(0, drag.current.norm + dy));
-    onChange(min + n * (max - min));
+    onChange(fromNorm(n));
   };
   const onPointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
     drag.current = null;
