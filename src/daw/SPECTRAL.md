@@ -197,7 +197,7 @@ residual 1, floor 0.08, lo/mid 1, hi 0.4, hits 0.75.
 
 ### 4.3. Implementation — Rust reference (`dsp/crates/ain-impartialer`)
 
-Redesigned in Rust for precision (ADR-0003); the JS processor is only the fallback. Same params,
+Redesigned in Rust for precision (ADR-0003); the only implementation since the JS was retired (plan 2.6). Same params,
 config messages and viz. The design (details in the crate docs, specs in
 `tests/precision.rs`):
 
@@ -234,7 +234,7 @@ leakage — not a demixer). 82× vs 16× realtime in the browser.
 
 ### 4.4. Worklet surface
 
-- Processor names: `ain-impartialer-wasm` (default), `ain-impartialer` (JS fallback)
+- Processor name: `ain-impartialer-wasm` (the JS `ain-impartialer` was retired in plan 2.6)
 - **AudioParams:** `strength`, `transpose`, `maxShift` (kept, ignored: out-of-key always
   locks), `residual`, `floor`, `bandLo`, `bandMid`, `bandHi`, `hits` (k-rate)
 - **port messages:** `{ type: "config", on, key, scale, mode, viz }`; quality rebuilds the node
@@ -317,15 +317,14 @@ decision; defer).
 the band-limited signal, from the raw FFT power with Parseval and the analysis window:
 \( \text{level}_b = \sqrt{ \tfrac{2}{N \sum w^2} \sum_{k \in b} |X_k|^2 } \) — summed over the
 band's bins, not averaged. A 0.3-amplitude sine reads −13.5 dB in either quality preset, and the
-band levels add up to the total power (`levelScaleFor()` in `speccomp-processor.js`). The OLA gain
+band levels add up to the total power (`levelScaleFor()` in the retired `speccomp-processor.js`; the Rust keeps the calibration). The OLA gain
 is `hop / Σw²` (Hann analysis × Hann synthesis), so `ratio: 1` is transparent. Until Dec 2026 the
 level was the mean of raw bin magnitudes (~54 dB hot at 2048, ~60 dB at 4096) and the OLA gain
 was `2·hop/N` (−2.5 dB), so the threshold acted ~54 dB lower and most material hit the 48 dB range
 cap. `npm run dsp:golden` pins the calibrated behaviour.
 
 **Rust implementation (the reference since ADR-0003).** `dsp/crates/ain-speccomp`: `f64` pipeline on
-an `f64` real FFT, default in the app; this JS processor is only the fallback (it keeps the old hard
-bands and index-based tilt). Precision specs: `dsp/crates/ain-speccomp/tests/precision.rs`.
+an `f64` real FFT, the only implementation since the JS processor was retired (plan 2.6). Precision specs: `dsp/crates/ain-speccomp/tests/precision.rs`.
 
 **Smooth bands (Rust, 2026-12-12; fixes audit A9).** The hard partitions split a tone on a band edge
 between two bands (each read ~3 dB low → up to 3.1 dB under-compression). Now:
@@ -516,7 +515,7 @@ shift path on the same analyze/synthesize spine.
 **Status:** architecture pinned, not shipped as a rack device yet.
 **Code seed:** [`docs/archive/spectral-smear-processor.js`](../../docs/archive/spectral-smear-processor.js)
 (archived former Centinel — **not** registered, kept out of `worklets/` so nothing treats it as
-live; do not confuse with [`worklets/centinel-processor.js`](worklets/centinel-processor.js)).
+live; do not confuse with the live centinel, [`dsp/crates/ain-centinel`](../../dsp/crates/ain-centinel)).
 
 Live **centinel** is US5973252A: recursive E/H detect/track → cycle splice
 (rate + ±1 `Cycle_period`) + Decay. LPC formant preserve is a post after splice.

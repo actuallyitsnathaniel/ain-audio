@@ -120,7 +120,7 @@ samples for the cepstral LPC, the LPC polynomial rebuilt twice per sample) — t
 reproduced JS bugs (NaN harmonic re-seed at 450–520 Hz, no-op ±cycle phase alignment) are the
 refinement PRs. Accuracy refinement **done ✅** (`g7a-align`: ratio from the period at the splice
 read position, 256-sample target delay, both bugs fixed) — median distance to the Auto-Tune
-reference 18 → 8¢. Consonant pass-through **done ✅** (`g7b-voicing`: unvoiced gate, confirmed onsets/leaps). Formant path **redesigned ✅** (`g7c-formant`: f64 real FFT, pitch-tied lifter, wet envelope = dry warped by the splice rate, lattice filters) — formants held to ±0.7% under ±4 st (were ×1.39 at +4), 10.9× → 19.8× realtime; lockstep now runs Formant 0 (the JS keeps the old path). Then 2.6: retire the JS processors.
+reference 18 → 8¢. Consonant pass-through **done ✅** (`g7b-voicing`: unvoiced gate, confirmed onsets/leaps). Formant path **redesigned ✅** (`g7c-formant`: f64 real FFT, pitch-tied lifter, wet envelope = dry warped by the splice rate, lattice filters) — formants held to ±0.7% under ±4 st (were ×1.39 at +4), 10.9× → 19.8× realtime; then 2.6 retired the JS processors (done ✅).
 
 | # | Task | Done when |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ reference 18 → 8¢. Consonant pass-through **done ✅** (`g7b-voicing`: unvoic
 | 2.3 | **Site-wide cross-origin isolation** (D3, ADR-0002). `vercel.json` + Vite dev/preview server send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on every document. Audit every cross-origin load first: Sanity CDN images/API (`crossorigin="anonymous"` + verify CORS), Google Fonts (if any), analytics. **YouTube iframes can't load under `require-corp`**, and Safari has no `credentialless`, so `YoutubeFacade` opens the video on youtube.com in a new tab instead of inlining it. Ship behind a report-only header first (`Cross-Origin-Embedder-Policy-Report-Only`) for a week to catch breakage. | `crossOriginIsolated === true` site-wide in Chrome, Firefox and Safari; no COEP violation reports; facade works everywhere |
 | 2.4 | SAB **telemetry** ring (audio → UI): device viz, GR meters, centinel pitch. Replaces `port.postMessage` from processors. UI reads in its rAF loop. Fallback to `postMessage` when not isolated. | Zero `postMessage` from processors in isolated mode |
 | 2.5 | SAB **capture** ring for recording: the capture processor writes into a preallocated SPSC ring; a Worker drains it into chunks/IndexedDB. Fixes A3. | Capture processor has no allocations; long takes don't grow main-thread memory |
-| 2.6 | Delete the JS processors once their WASM ports are signed off | `src/daw/worklets/` holds only shims |
+| 2.6 | Delete the JS processors once their WASM ports are signed off — **done ✅** (Dec 2026): cliplim/speccomp/impartialer/centinel JS processors, `?dsp=`, `dsp:null`, `dsp:lockstep` and the libm shim removed; a load failure → passthrough + `DspUnavailableBanner` | `src/daw/worklets/` holds only shims |
 
 **Exit gate:** all custom DSP in WASM · golden + ear sign-off for each · telemetry and capture
 over SAB on /studio.

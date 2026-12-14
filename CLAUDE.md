@@ -23,9 +23,7 @@ npm run dsp:golden    # / dsp:golden:update / dsp:perf
 # Rust DSP (dsp/ → src/daw/dsp/ain_dsp.wasm, committed). See dsp/README.md.
 npm run dsp:test      # native cargo test (alloc guard, denormal tail, precision specs) + clippy
 npm run dsp:build     # rebuild + commit the .wasm with ANY dsp/ change (CI byte-compares)
-npm run dsp:null      # shim vs JS parameter-descriptor drift
-npm run dsp:lockstep  # centinel port: JS vs .wasm in node on identical math, bit-exact (CI)
-npm run check:dsp-wasm-live   # ?dsp=wasm live path + fallback (needs dev server)
+npm run check:dsp-wasm-live   # WASM devices live + the 404 → passthrough + notice path (needs dev server)
 
 # browser checks: real engine in Chromium, against a running `npm run dev`
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
@@ -54,11 +52,11 @@ The live site is **`src/daw/`**. Almost everything is there.
 - **Rust/WASM DSP** (`dsp/`, [dsp/README.md](dsp/README.md)): the custom devices in Rust, one
   `ain_dsp.wasm`. **The Rust is the reference** ([ADR-0003](docs/adr/0003-precision-over-parity.md),
   precision over parity): `f64` throughout, an `f64` real FFT, judged by precision specs against the
-  math. `dsp-wasm.ts` holds each device's default (`DEFAULT_IMPL`: cliplim, speccomp, impartialer, centinel → wasm), the
-  `?dsp=js|wasm|auto` override (persisted; `auto` clears it), compiles once and falls back to the
-  JS processor if WASM can't load; `worklets/wasm-device-processor.js` is the generic shim. JS
-  processors are fallbacks only, retired once every device is ported. Audible design changes go
-  in their own PRs with an ear check.
+  math. cliplim, speccomp, impartialer and centinel exist **only** in Rust (the JS processors
+  were retired, plan 2.6). `dsp-wasm.ts` compiles the module once and registers
+  `worklets/wasm-device-processor.js` (the generic shim) per AudioContext; if it can't load, the
+  devices pass audio through and `DspUnavailableBanner` (top of the studio) says so. Audible design
+  changes go in their own PRs with an ear check.
 - **Hooks** (`src/daw/hooks/`): `useEngine(events?)` (subscribe + re-render), `useRafLoop(fn)`
   (rAF loop with a stall fallback), `useMediaQuery(q)`.
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)

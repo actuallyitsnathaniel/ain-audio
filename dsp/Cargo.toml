@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ain-dsp-core", "crates/ain-spectral", "crates/ain-cliplim", "crates/ain-speccomp", "crates/ain-impartialer", "crates/ain-centinel", "wasm", "tools/libm-shim"]
+members = ["crates/ain-dsp-core", "crates/ain-spectral", "crates/ain-cliplim", "crates/ain-speccomp", "crates/ain-impartialer", "crates/ain-centinel", "wasm"]
 
 [workspace.package]
 edition = "2024"

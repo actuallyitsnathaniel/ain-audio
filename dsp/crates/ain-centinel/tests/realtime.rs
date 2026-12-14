@@ -1,4 +1,4 @@
-//! Real-time safety. Fidelity to the JS: `scripts/centinel-lockstep.mjs` (bit-exact).
+//! Real-time safety. Accuracy: `tests/precision.rs`.
 
 use ain_centinel::{Centinel, InputType, Params, Scale};
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};

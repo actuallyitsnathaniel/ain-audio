@@ -3372,22 +3372,18 @@ class AudioEngine {
   }
 
   private _spectralWorkletsReady: Promise<boolean> | null = null;
-  /** Warm impartialer + speccomp STFT worklets so FxChain can construct nodes sync. */
+  /**
+   * Load the Rust/WASM DSP (ain_dsp.wasm + its worklet shim) so FxChain can construct the
+   * custom devices synchronously. False when it can't load: those devices then pass audio
+   * through and dsp-wasm.ts records why (the UI shows it); a later call retries.
+   */
   ensureSpectralWorklets(): Promise<boolean> {
     if (this._spectralWorkletsReady) return this._spectralWorkletsReady;
     this._spectralWorkletsReady = (async () => {
       try {
-        const c = this.ensureCtx();
-        // AudioWorklet modules stick to the AudioContext — HMR never replaces them.
-        // Dev URLs are cache-busted (see workletModuleUrl); prod Vite hashes the asset.
-        await Promise.all([
-          c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/impartialer-processor.js", import.meta.url))),
-          c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/speccomp-processor.js", import.meta.url))),
-          c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/centinel-processor.js", import.meta.url))),
-          c.audioWorklet.addModule(workletModuleUrl(new URL("./worklets/cliplim-processor.js", import.meta.url))),
-        ]);
-        await ensureWasmDsp(c); // ?dsp=wasm only; on failure ported devices stay on JS
-        return true;
+        const ok = await ensureWasmDsp(this.ensureCtx());
+        if (!ok) this._spectralWorkletsReady = null;
+        return ok;
       } catch {
         this._spectralWorkletsReady = null;
         return false;
@@ -8871,17 +8867,8 @@ if (import.meta.env.DEV) {
 // Editing a worklet without a full reload silently keeps the old DSP running.
 if (import.meta.hot) {
   const reload = (file: string) => reloadAudioWorklets(file);
-  import.meta.hot.accept("./worklets/centinel-processor.js", () =>
-    reload("centinel-processor.js"),
-  );
-  import.meta.hot.accept("./worklets/impartialer-processor.js", () =>
-    reload("impartialer-processor.js"),
-  );
-  import.meta.hot.accept("./worklets/speccomp-processor.js", () =>
-    reload("speccomp-processor.js"),
-  );
-  import.meta.hot.accept("./worklets/cliplim-processor.js", () =>
-    reload("cliplim-processor.js"),
+  import.meta.hot.accept("./worklets/wasm-device-processor.js", () =>
+    reload("wasm-device-processor.js"),
   );
   import.meta.hot.accept("./worklets/input-capture-processor.js", () =>
     reload("input-capture-processor.js"),

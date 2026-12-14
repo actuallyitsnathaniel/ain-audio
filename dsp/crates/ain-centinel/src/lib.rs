@@ -24,8 +24,9 @@
 //! hard-wires `CYCLE_SPLICE = true`, so it never runs. Neither is the offline `ehValidate`
 //! telemetry.
 //!
-//! Lockstep-verified against the JS processor (`scripts/centinel-lockstep.mjs`: same inputs, the
-//! JS's transcendental `Math` functions bound to the same libm, bit-exact output).
+//! The port was lockstep-verified bit-exact against the JS (Dec 2026, #53). Since then the
+//! refinements (g7a–g7c) and the JS's retirement (plan 2.6) made this the only implementation:
+//! it's judged by `tests/precision.rs`, not by parity.
 
 // JS-faithful NaN guards: `!(x > y)` is true for NaN, which `x <= y` is not.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::manual_clamp)]

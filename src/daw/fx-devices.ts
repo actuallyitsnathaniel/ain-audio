@@ -14,7 +14,7 @@ import {
   type FxVizKind,
   type FxVizSlot,
 } from "./spectral-viz";
-import { implFor, wasmProcessorFor } from "./dsp-wasm";
+import { wasmProcessorFor } from "./dsp-wasm";
 import type { EqBand, SpecCurve } from "./eq-curve";
 import { EQ_MAX_BANDS, defaultEqBand } from "./eq-curve";
 
@@ -100,7 +100,7 @@ export const delayDivLabels = DELAY_DIVS.map((d) => d.label);
 export const DEFAULT_DELAY_DIV = 1; // 1/8
 export const DELAY_FEEL_MULT: Record<DelayFeel, number> = { straight: 1, dotted: 1.5, triplet: 2 / 3 };
 
-/** STFT presets — keep in sync with worklets/impartialer-processor.js + speccomp-processor.js */
+/** STFT presets — keep in sync with the Rust devices (dsp/crates/ain-impartialer, ain-speccomp) */
 export const SPECTRAL_QUALITY: Record<SpectralQuality, { fftSize: number; hop: number }> = {
   low: { fftSize: 2048, hop: 512 },
   high: { fftSize: 4096, hop: 1024 },
@@ -892,15 +892,17 @@ function spectralLatencySamples(params: unknown): number {
   return SPECTRAL_QUALITY[q]?.fftSize ?? SPECTRAL_QUALITY.low.fftSize;
 }
 
-/** Shared AudioWorklet mount for spectral FX (passthrough fallback + quality rebuild). */
+/**
+ * Shared AudioWorklet mount for the Rust/WASM devices (quality rebuild; passthrough when the
+ * DSP module isn't available — dsp-wasm.ts records that and the UI shows it).
+ */
 function buildSpectralWorklet(
   ctx: AudioContext,
-  processorName: string,
   vizKind: FxVizKind,
   applyNode: (node: AudioWorkletNode, params: unknown, t: number) => void,
   qualityOf: (params: unknown) => SpectralQuality,
-  /** Rust/WASM port, when selected and loaded (dsp-wasm.ts); null → the JS processor. */
-  pickWasm?: () => ReturnType<typeof wasmProcessorFor>,
+  /** The device's WASM processor (dsp-wasm.ts), or null when the module isn't loaded. */
+  pickWasm: () => ReturnType<typeof wasmProcessorFor>,
 ): FxDeviceNodes {
   const inGain = ctx.createGain();
   const outGain = ctx.createGain();
@@ -930,13 +932,14 @@ function buildSpectralWorklet(
       node = null;
     }
     try {
-      const wasm = pickWasm?.() ?? null;
-      node = new AudioWorkletNode(ctx, wasm?.name ?? processorName, {
+      const wasm = pickWasm();
+      if (!wasm) throw new Error("DSP module not loaded");
+      node = new AudioWorkletNode(ctx, wasm.name, {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [2],
         channelCount: 2,
-        processorOptions: { quality: q, ...wasm?.processorOptions },
+        processorOptions: { quality: q, ...wasm.processorOptions },
       });
       bindPort(node);
       if (passthrough) {
@@ -991,7 +994,6 @@ function buildSpectralWorklet(
 function buildImpartialer(ctx: AudioContext): FxDeviceNodes {
   return buildSpectralWorklet(
     ctx,
-    "ain-impartialer",
     "impartialer",
     (node, p, t) => {
       const fx = p as FxParams["impartialer"];
@@ -1021,7 +1023,6 @@ function buildImpartialer(ctx: AudioContext): FxDeviceNodes {
 function buildSpeccomp(ctx: AudioContext): FxDeviceNodes {
   return buildSpectralWorklet(
     ctx,
-    "ain-speccomp",
     "speccomp",
     (node, p, t) => {
       const fx = p as FxParams["speccomp"];
@@ -1073,12 +1074,13 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
     if (node) return true;
     try {
       const wasm = wasmProcessorFor("centinel", ctx);
-      node = new AudioWorkletNode(ctx, wasm?.name ?? "ain-centinel", {
+      if (!wasm) throw new Error("DSP module not loaded");
+      node = new AudioWorkletNode(ctx, wasm.name, {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [2],
         channelCount: 2,
-        ...(wasm ? { processorOptions: wasm.processorOptions } : {}),
+        processorOptions: wasm.processorOptions,
       });
       node.port.onmessage = (ev) => {
         const d = ev.data;
@@ -1173,16 +1175,14 @@ const CLIPLIM_HOLD_GUARD = 4;
 function cliplimLatencySamples(params: unknown, sampleRate: number): number {
   const ms = Math.max(0, Math.min(20, (params as { lookahead?: number })?.lookahead ?? 0));
   const look = Math.round((ms / 1000) * sampleRate);
-  // JS fallback: lookahead only. Rust: 4× oversampling round trip always, plus the true-peak
-  // detector + hold guard when the lookahead stage is on.
-  if (implFor("cliplim") !== "wasm") return look;
+  // 4× oversampling round trip always, plus the true-peak detector + hold guard when the
+  // lookahead stage is on.
   return CLIPLIM_OS_DELAY + (look > 0 ? CLIPLIM_TP_DELAY + CLIPLIM_HOLD_GUARD + look : 0);
 }
 
 function buildCliplim(ctx: AudioContext): FxDeviceNodes {
   return buildSpectralWorklet(
     ctx,
-    "ain-cliplim",
     "cliplim",
     (node, p, t) => {
       const fx = p as FxParams["cliplim"];

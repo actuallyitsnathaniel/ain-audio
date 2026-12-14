@@ -1,7 +1,7 @@
 //! Cliplim: true-peak lookahead limiter + anti-aliased soft clipper + detail preserve.
 //!
 //! The reference implementation (ADR-0003). Rebuilt from the bit-exact port of
-//! `cliplim-processor.js`; the JS remains only as the fallback.
+//! `cliplim-processor.js` (retired in plan 2.6).
 //!
 //! Signal flow (stereo-linked):
 //! 1. **True-peak lookahead gain** (`lookahead > 0`): peaks are detected on a 4× interpolated
