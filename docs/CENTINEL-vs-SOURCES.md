@@ -39,6 +39,9 @@ Interactive companions (open beside chat):
 > Spec: `consonants_pass_through_untouched` (output = input, correlation 1.000) and
 > `vowel_after_a_consonant_lands_without_a_wobble`. The vs-AT pitch scores are unchanged or
 > slightly better (p90 25.6 → 24.5¢, 25.0 → 23.6¢).
+>
+> **`g7c-formant`:** formant preserve redesigned in the Rust (see G4) — not mirrored in the JS
+> fallback; `dsp:lockstep` runs with Formant 0.
 
 ## Strategy (locked in)
 
@@ -92,6 +95,16 @@ Freeze this core. Do **not** open another detector/slew/ε cut unless a listen s
 - [x] **Envelope post** (`g4a-env`) — LPC preserve after splice; settled `|R*|` + voiced only. Knob is amount. IIR stays warm at amt=0.
 - [x] **LPC level + gate** (`g4b-lpc`) — formant=100% was 0↔1 snaps (12ms xfade on an 8¢ chatter) plus all-pole drain (no gain match). Hysteresis + 40ms xfade + RMS match to splice.
 - [x] **LPC latch** (`g4c-lpc`) — stay open through the park (8¢ off was every land). Failed hop kept last poles (identity flash). Slower k/gain, hop 512. Nathaniel: formant 100% better. LPC frozen.
+- [x] **`g7c-formant` (Rust; the JS keeps g4c):** g4c didn't preserve — measured on a synthetic
+  /a/ at +4 st the formants moved ×1.39 with Formant 1 (×1.25 with it off). Its fixed 30-sample
+  lifter smoothed at ~1.5 kHz, erasing F1/F2, and the wet envelope was fit separately from audio
+  with different harmonics; the f32 chain also failed Levinson on most hops at higher orders.
+  Now: f64 real FFT; lifter 0.6 × pitch period (24–120); envelope floored 60 dB under its peak;
+  LPC order 32; the wet envelope is **the dry one warped by the hop's mean splice rate**, so both
+  filters come from one envelope (rate 1 → identity); FIR-lattice whiten → IIR-lattice shape,
+  reflection coefficients interpolated by Formant amount (always stable, no dry/wet crossfade).
+  ±4 st: formants at ×1.007 / ×1.004. 5 FFTs per hop instead of 8 and no per-sample polynomial
+  rebuilds: 10.9× → 19.8× realtime in Chrome.
 - [ ] Optional formant *shift* (raise/lower independently) — later
 
 ### G3 — Sticky / DC finish (on G1 core, not the old YIN stack)
@@ -110,6 +123,16 @@ Freeze this core. Do **not** open another detector/slew/ε cut unless a listen s
 ### G4 — Formant post / stay away
 - [x] Do not merge Smuts phase vocoder into live Centinel
 - [x] **LPC preserve** (`g4a-env` → `g4c-lpc`) — after splice, settled `|R*|` only. Not a second shifter. g4c latches through parks and keeps last poles so amt=1 doesn't snap/fade. Ear: better at 100%. Frozen.
+- [x] **`g7c-formant` (Rust; the JS keeps g4c):** g4c didn't preserve — measured on a synthetic
+  /a/ at +4 st the formants moved ×1.39 with Formant 1 (×1.25 with it off). Its fixed 30-sample
+  lifter smoothed at ~1.5 kHz, erasing F1/F2, and the wet envelope was fit separately from audio
+  with different harmonics; the f32 chain also failed Levinson on most hops at higher orders.
+  Now: f64 real FFT; lifter 0.6 × pitch period (24–120); envelope floored 60 dB under its peak;
+  LPC order 32; the wet envelope is **the dry one warped by the hop's mean splice rate**, so both
+  filters come from one envelope (rate 1 → identity); FIR-lattice whiten → IIR-lattice shape,
+  reflection coefficients interpolated by Formant amount (always stable, no dry/wet crossfade).
+  ±4 st: formants at ×1.007 / ×1.004. 5 FFTs per hop instead of 8 and no per-sample polynomial
+  rebuilds: 10.9× → 19.8× realtime in Chrome.
 - [ ] Optional formant *shift* (`1/R` pole warp / throat) — after preserve does not chew
 - [ ] **Later — Lent-adjacent cleanup audit:** do **not** gut Fairbanks/PSOLA now.
   Pop/AT path already demoted them (`CYCLE_SPLICE`). Revisit whether Fairbanks

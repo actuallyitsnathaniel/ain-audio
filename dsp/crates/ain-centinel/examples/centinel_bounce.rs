@@ -1,5 +1,5 @@
 //! Dev: bounce a 16-bit WAV through the Rust centinel natively (fast iteration with
-//! scripts/centinel-score.mjs). `centinel_bounce in.wav out.wav [speed] [humanize] [formant]`
+//! scripts/centinel-score.mjs). `centinel_bounce in.wav out.wav [speed] [humanize] [formant] [transpose]`
 use ain_centinel::{Centinel, Params};
 use std::fs;
 fn main() {
@@ -29,6 +29,7 @@ fn main() {
         speed: arg(3, 20.0),
         humanize: arg(4, 0.18),
         formant: arg(5, 0.85),
+        transpose: arg(6, 0.0),
         ..Params::default()
     };
     let mut d = Centinel::new(sr as f64);

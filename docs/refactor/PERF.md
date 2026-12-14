@@ -20,6 +20,7 @@ from the same run. Each port must at least match its JS row (plan §2 Phase 1.6 
 | impartialer (wasm) | 246 | 81.3× |
 | centinel (js) | 4236 | 4.7× |
 | centinel (wasm) | 1828 | 10.9× |
+| centinel (wasm, g7c formant) | 1010 | 19.8× |
 
 Includes the device's native-node wrapper and one OfflineAudioContext graph; excludes worklet
 module loading. A device rendering at N× realtime uses roughly 1/N of one core when live.

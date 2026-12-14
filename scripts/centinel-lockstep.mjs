@@ -11,6 +11,11 @@
  *   node scripts/centinel-lockstep.mjs [--wav=a.wav,b.wav] [--only=name] [--verbose]
  *
  * Builds the libm shim with cargo (wasm32) on first run.
+ *
+ * Formant is forced to 0 everywhere: since g7c the Rust formant path is a redesign (f64 real
+ * FFT, pitch-tied lifter, warped wet envelope, lattice filters), judged by its precision specs
+ * (`dsp/crates/ain-centinel/tests/precision.rs`), not by parity with the JS fallback's. With
+ * Formant 0 both return the splice output untouched, so everything else stays bit-exact.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -174,14 +179,14 @@ for (const w of wavs) {
 }
 
 // ── scenarios: params + config + mid-run events ──
-const pop = { mix: 1, amount: 1, speed: 30, flex: 0, humanize: 0, vibrato: 0, tracking: 1, formant: 0.85, transpose: 0 };
+const pop = { mix: 1, amount: 1, speed: 30, flex: 0, humanize: 0, vibrato: 0, tracking: 1, formant: 0, transpose: 0 };
 const cfg = { on: true, key: 9, scale: "major", inputType: "altoTenor", viz: true, midiFollow: false };
 const scenarios = [
   ["pop", pop, cfg],
-  ["robot", { ...pop, speed: 0, formant: 0 }, cfg],
+  ["robot", { ...pop, speed: 0 }, cfg],
   ["slow-humanize", { ...pop, speed: 120, humanize: 0.7, vibrato: 0.6 }, { ...cfg, key: 2, scale: "minor" }],
   ["flex-flatvib", { ...pop, speed: 18, flex: 45, vibrato: -0.6, amount: 0.7 }, { ...cfg, scale: "dorian", key: 5 }],
-  ["loose-transpose-mix", { ...pop, tracking: 0.3, transpose: 3, mix: 0.6, formant: 1 }, { ...cfg, scale: "chromatic" }],
+  ["loose-transpose-mix", { ...pop, tracking: 0.3, transpose: 3, mix: 0.6 }, { ...cfg, scale: "chromatic" }],
   ["custom-low", { ...pop, speed: 40 }, { ...cfg, scale: "custom", customPcs: [0, 3, 5, 7, 10, 2.5, 13, -1], inputType: "lowMale" }],
   ["midi-soprano", { ...pop, speed: 10 }, { ...cfg, midiFollow: true, inputType: "soprano" }, { midi: [60, 64, 67, 71] }],
   ["toggle-reset", pop, cfg, { events: true }],

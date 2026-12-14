@@ -11,7 +11,7 @@ device is ported.
 | cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | **rebuilt** (4× oversampled ADAA clipper, true-peak limiter), **default WASM** |
 | speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` real FFT, smooth bands (static curve ≤ 0.12 dB anywhere), bit-perfect transparency, 3.5–4.4× faster than JS; default WASM |
 | impartialer | `crates/ain-impartialer` | `impartialer-processor.js` | **redesigned** (peak-locked phase vocoder, per-partial exact shift, harmonic-sieve F0s, mid-spectrum decisions), default WASM — SPECTRAL.md §4.3 |
-| centinel | `crates/ain-centinel` | `centinel-processor.js` | **faithful port** of the live path (E/H detect, cycle splice, note law, LPC formant), bit-exact to the JS on identical math (`npm run dsp:lockstep`); 2.3× faster, no GC; default WASM. `g7a-align` accuracy pass: read-aligned ratio, ~8¢ median from Auto-Tune (was 18); `g7b-voicing`: consonants pass through untouched, no onset wobble; precision specs in `tests/precision.rs` |
+| centinel | `crates/ain-centinel` | `centinel-processor.js` | **faithful port** of the live path (E/H detect, cycle splice, note law, LPC formant), bit-exact to the JS on identical math (`npm run dsp:lockstep`); 2.3× faster, no GC; default WASM. `g7a-align` accuracy pass: read-aligned ratio, ~8¢ median from Auto-Tune (was 18); `g7b-voicing`: consonants pass through untouched, no onset wobble; `g7c-formant`: redesigned formant preserve (±0.7% under ±4 st), 19.8× realtime — not mirrored in the JS, lockstep runs Formant 0; precision specs in `tests/precision.rs` |
 
 ## Layout
 

@@ -246,3 +246,151 @@ fn transpose_shifts_the_corrected_note() {
         assert!(mean.abs() < 2.0, "{mean}");
     }
 }
+
+/// Vowel /a/ (F1 700, F2 1220, F3 2600 Hz): harmonics of `midi` weighted by a three-resonance
+/// envelope, so the formants are fixed whatever the pitch.
+fn vowel(secs: f64, midi: f64) -> Vec<f32> {
+    let f0 = midi_hz(midi);
+    let env = |f: f64| {
+        [(700.0, 80.0), (1220.0, 90.0), (2600.0, 120.0)]
+            .iter()
+            .map(|&(fc, bw): &(f64, f64)| {
+                let (a, b) = ((f * f - fc * fc) / (bw * fc), f / fc);
+                1.0 / (a * a + b * b).sqrt().max(1e-3)
+            })
+            .sum::<f64>()
+    };
+    let nh = (5000.0 / f0) as usize;
+    let amps: Vec<f64> = (1..=nh).map(|h| env(h as f64 * f0) / h as f64).collect();
+    let norm = 0.3 / amps.iter().sum::<f64>();
+    (0..(secs * SR) as usize)
+        .map(|i| {
+            let t = i as f64 / SR;
+            let mut v = 0.0;
+            for (h, a) in amps.iter().enumerate() {
+                v += a * (2.0 * PI * f0 * (h + 1) as f64 * t + h as f64 * 0.7).sin();
+            }
+            (v * norm) as f32
+        })
+        .collect()
+}
+
+/// LPC envelope (order 24, Hann, 2048 samples) in dB at `freqs`.
+fn envelope_db(x: &[f32], freqs: &[f64]) -> Vec<f64> {
+    let n = x.len();
+    let w: Vec<f64> = (0..n)
+        .map(|i| x[i] as f64 * (0.5 - 0.5 * (2.0 * PI * i as f64 / n as f64).cos()))
+        .collect();
+    let p = 24;
+    let r: Vec<f64> = (0..=p)
+        .map(|l| (l..n).map(|i| w[i] * w[i - l]).sum())
+        .collect();
+    let mut a = vec![0.0; p + 1];
+    a[0] = 1.0;
+    let mut e = r[0] * (1.0 + 1e-9);
+    for m in 1..=p {
+        let k = -(r[m] + (1..m).map(|j| a[j] * r[m - j]).sum::<f64>()) / e;
+        let prev = a.clone();
+        for j in 1..m {
+            a[j] = prev[j] + k * prev[m - j];
+        }
+        a[m] = k;
+        e *= 1.0 - k * k;
+    }
+    freqs
+        .iter()
+        .map(|&f| {
+            let (mut re, mut im) = (0.0, 0.0);
+            for (j, aj) in a.iter().enumerate() {
+                let ph = -2.0 * PI * f * j as f64 / SR;
+                re += aj * ph.cos();
+                im += aj * ph.sin();
+            }
+            -10.0 * (re * re + im * im).log10()
+        })
+        .collect()
+}
+
+/// How far the output's formants moved: the warp α (output envelope(f) ≈ input envelope(f/α))
+/// that best matches, 300–3500 Hz, mean-removed dB.
+fn formant_warp(x: &[f32], y: &[f32]) -> f64 {
+    let grid: Vec<f64> = (0..120)
+        .map(|i| 300.0 * (3500.0f64 / 300.0).powf(i as f64 / 119.0))
+        .collect();
+    let ey = envelope_db(y, &grid);
+    let my = ey.iter().sum::<f64>() / ey.len() as f64;
+    let (mut best, mut be) = (1.0, f64::MAX);
+    for s in 0..=200 {
+        let alpha = 0.7 * (1.45f64 / 0.7).powf(s as f64 / 200.0);
+        let src: Vec<f64> = grid.iter().map(|f| f / alpha).collect();
+        let ex = envelope_db(x, &src);
+        let mx = ex.iter().sum::<f64>() / ex.len() as f64;
+        let err: f64 = ex
+            .iter()
+            .zip(&ey)
+            .map(|(a, b)| ((a - mx) - (b - my)).powi(2))
+            .sum();
+        if err < be {
+            be = err;
+            best = alpha;
+        }
+    }
+    best
+}
+
+fn run_vowel(x: &[f32], formant: f32, transpose: f32) -> Vec<f32> {
+    let mut d = Centinel::new(SR);
+    d.set_key(9.0);
+    let p = Params {
+        speed: 20.0,
+        humanize: 0.0,
+        formant,
+        transpose,
+        ..Params::default()
+    };
+    let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+    for c in 0..x.len() / 128 {
+        let o = c * 128;
+        d.process(
+            &x[o..o + 128],
+            &x[o..o + 128],
+            &mut l[o..o + 128],
+            Some(&mut r[o..o + 128]),
+            &p,
+        );
+    }
+    l
+}
+
+#[test]
+fn formants_stay_put_when_the_pitch_moves() {
+    let x = vowel(2.0, 57.0);
+    let seg = |v: &[f32]| v[(1.3 * SR) as usize..(1.3 * SR) as usize + 2048].to_vec();
+    for tr in [4.0f32, -4.0] {
+        let shift = 2f64.powf(tr as f64 / 12.0);
+        let off = formant_warp(&seg(&x), &seg(&run_vowel(&x, 0.0, tr)));
+        let on = formant_warp(&seg(&x), &seg(&run_vowel(&x, 1.0, tr)));
+        println!(
+            "transpose {tr:+}: formants moved ×{off:.3} with Formant 0 (pitch ×{shift:.3}), ×{on:.3} with Formant 1"
+        );
+        assert!((on - 1.0).abs() < 0.015, "{on}");
+        assert!((off - shift).abs() < 0.02, "{off}");
+    }
+}
+
+#[test]
+fn formant_filter_is_transparent_when_nothing_moves() {
+    // an in-tune vowel: no shift, so Formant 1 must leave it exactly as Formant 0 does (the gate
+    // stays shut; when open at rate 1 the lattice pair is an identity — unit test in lib.rs)
+    let x = vowel(1.5, 57.0);
+    let (on, off) = (run_vowel(&x, 1.0, 0.0), run_vowel(&x, 0.0, 0.0));
+    let s = (0.5 * SR) as usize;
+    let (mut err, mut sig) = (0.0f64, 0.0f64);
+    for k in s..x.len() - 256 {
+        err += (on[k] as f64 - off[k] as f64).powi(2);
+        sig += (off[k] as f64).powi(2);
+    }
+    let db = 10.0 * (err / sig).max(1e-30).log10();
+    println!("in-tune vowel: Formant 1 vs Formant 0 differ by {db:.1} dB");
+    assert!(db < -100.0, "{db}");
+}
