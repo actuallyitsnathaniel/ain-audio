@@ -534,6 +534,63 @@ fn detune_moves_the_tuning_grid() {
     }
 }
 
+/// The [`vowel`] /a/ with its pitch following `pitch(t)` (MIDI).
+fn vowel_moving(secs: f64, pitch: impl Fn(f64) -> f64) -> Vec<f32> {
+    let env = |f: f64| {
+        [(700.0, 80.0), (1220.0, 90.0), (2600.0, 120.0)]
+            .iter()
+            .map(|&(fc, bw): &(f64, f64)| {
+                let (a, b) = ((f * f - fc * fc) / (bw * fc), f / fc);
+                1.0 / (a * a + b * b).sqrt().max(1e-3)
+            })
+            .sum::<f64>()
+    };
+    let mut ph = 0.0f64;
+    (0..(secs * SR) as usize)
+        .map(|i| {
+            let f0 = midi_hz(pitch(i as f64 / SR));
+            ph += 2.0 * PI * f0 / SR;
+            let nh = (5000.0 / f0) as usize;
+            let (mut v, mut norm) = (0.0, 0.0);
+            for h in 1..=nh {
+                let a = env(h as f64 * f0) / h as f64;
+                norm += a;
+                v += a * (h as f64 * ph + (h - 1) as f64 * 0.7).sin();
+            }
+            (0.3 * v / norm) as f32
+        })
+        .collect()
+}
+
+#[test]
+fn throat_length_holds_through_vibrato() {
+    // Throat moves formants whether or not formant preserve is engaged: with vibrato the
+    // preserve gate opens and closes, and the throat move must not come and go with it (that
+    // flicker sounded like a phaser). Formant 0 here: Throat alone.
+    let x = vowel_moving(2.5, |t| 57.0 + 0.4 * (2.0 * PI * 5.5 * t).sin());
+    let y = run_with(
+        &x,
+        &Params {
+            speed: 20.0,
+            formant: 0.0,
+            throat: 80.0,
+            humanize: 0.0,
+            ..Params::default()
+        },
+    );
+    let ks: Vec<f64> = (0..14)
+        .map(|i| {
+            let s = ((0.9 + 0.1 * i as f64) * SR) as usize;
+            formant_warp(&x[s..s + 2048], &y[s..s + 2048])
+        })
+        .collect();
+    let m = ks.iter().sum::<f64>() / ks.len() as f64;
+    let lo = ks.iter().cloned().fold(f64::MAX, f64::min);
+    println!("Throat 80 under vibrato: ×{m:.3} (want ×1.25), lowest slice ×{lo:.3}");
+    assert!((m - 1.25).abs() < 0.1, "mean {m}");
+    assert!(lo > 1.15, "a slice fell back toward ×1: {lo}");
+}
+
 #[test]
 fn throat_length_scales_formants() {
     // in-tune /a/ with Formant 1: Throat 120 → formants ×100/120, Throat 80 → ×100/80

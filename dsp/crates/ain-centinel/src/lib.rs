@@ -605,6 +605,11 @@ pub struct Centinel {
     lpc_k_wet_tgt: [f64; LPC_P],
     lpc_k_fit: [f64; LPC_P],
     lpc_k_fit2: [f64; LPC_P],
+    /// Throat Length: the wet envelope with the throat's formant move (`lpc_k_wt`), what the
+    /// shaping fades from when preserve is off — so the move never depends on the gate
+    lpc_k_wt: [f64; LPC_P],
+    lpc_k_wt_tgt: [f64; LPC_P],
+    lpc_k_fit3: [f64; LPC_P],
     lpc_k_shape: [f64; LPC_P],
     /// Smoothed log envelope of the dry audio at the read position (`CEP_N/2 + 1` bins).
     lpc_env: Vec<f64>,
@@ -793,6 +798,9 @@ impl Centinel {
             lpc_k_wet_tgt: [0.0; LPC_P],
             lpc_k_fit: [0.0; LPC_P],
             lpc_k_fit2: [0.0; LPC_P],
+            lpc_k_wt: [0.0; LPC_P],
+            lpc_k_wt_tgt: [0.0; LPC_P],
+            lpc_k_fit3: [0.0; LPC_P],
             lpc_k_shape: [0.0; LPC_P],
             lpc_env: vec![0.0; CEP_N / 2 + 1],
             lat_w_l: [0.0; LPC_P],
@@ -1088,6 +1096,8 @@ impl Centinel {
         self.lpc_k_wet.fill(0.0);
         self.lpc_k_dry_tgt.fill(0.0);
         self.lpc_k_wet_tgt.fill(0.0);
+        self.lpc_k_wt.fill(0.0);
+        self.lpc_k_wt_tgt.fill(0.0);
         self.lpc_k_shape.fill(0.0);
         self.lat_w_l.fill(0.0);
         self.lat_w_r.fill(0.0);
@@ -1690,11 +1700,17 @@ impl Centinel {
         }
         // dry, then wet (warped): power spectrum → autocorrelation → Levinson. Commit only if
         // both fit, so the pair always comes from the same envelope.
-        // pass 0: the shaping envelope — the dry one, formants scaled by 100 / Throat Length;
-        // pass 1: the wet one, warped by the splice rate
+        // pass 0: the preserve target — the dry one, formants scaled by 100 / Throat Length;
+        // pass 1: the wet one, warped by the splice rate (what the splice output is whitened by);
+        // pass 2 (Throat ≠ 100 only): the wet one with the throat's move too
         let throat_k = 100.0 / self.throat;
-        for pass in 0..2 {
-            let warp = if pass == 0 { throat_k } else { rate };
+        let passes = if throat_k == 1.0 { 2 } else { 3 };
+        for pass in 0..passes {
+            let warp = match pass {
+                0 => throat_k,
+                1 => rate,
+                _ => rate * throat_k,
+            };
             for k in 0..=half {
                 let lg = if warp == 1.0 {
                     self.lpc_env[k]
@@ -1711,10 +1727,10 @@ impl Centinel {
                 self.cep_spec[k] = Complex64::new(m::exp(2.0 * lg), 0.0);
             }
             self.cep_fft.inverse(&mut self.cep_spec, &mut self.cep_x);
-            let out = if pass == 0 {
-                &mut self.lpc_k_fit
-            } else {
-                &mut self.lpc_k_fit2
+            let out = match pass {
+                0 => &mut self.lpc_k_fit,
+                1 => &mut self.lpc_k_fit2,
+                _ => &mut self.lpc_k_fit3,
             };
             if !lpc_levinson(
                 &self.cep_x[..=LPC_P],
@@ -1727,6 +1743,11 @@ impl Centinel {
         }
         self.lpc_k_dry_tgt = self.lpc_k_fit;
         self.lpc_k_wet_tgt = self.lpc_k_fit2;
+        self.lpc_k_wt_tgt = if passes == 3 {
+            self.lpc_k_fit3
+        } else {
+            self.lpc_k_fit2
+        };
         true
     }
 
@@ -1734,7 +1755,8 @@ impl Centinel {
     /// warped part-way back by `amt` (IIR lattice, reflection coefficients interpolated — always
     /// stable, and `amt = 0` is the same filter twice: identity). `rate` is the splice rate used.
     fn formant_restore(&mut self, s_l: f64, s_r: f64, amt: f64, rate: f64) -> (f64, f64) {
-        if !(self.formant > 0.0) && self.formant_amt == 0.0 {
+        let throat_on = (self.throat - 100.0).abs() > 0.5;
+        if !(self.formant > 0.0) && self.formant_amt == 0.0 && !throat_on {
             self.lpc_hop = 0;
             self.lpc_rate_sum = 0.0;
             self.lpc_have = false;
@@ -1750,6 +1772,7 @@ impl Centinel {
                 if !self.lpc_have {
                     self.lpc_k_dry = self.lpc_k_dry_tgt;
                     self.lpc_k_wet = self.lpc_k_wet_tgt;
+                    self.lpc_k_wt = self.lpc_k_wt_tgt;
                 }
                 self.lpc_have = true;
             }
@@ -1762,7 +1785,8 @@ impl Centinel {
         for i in 0..LPC_P {
             self.lpc_k_dry[i] += (self.lpc_k_dry_tgt[i] - self.lpc_k_dry[i]) * ka;
             self.lpc_k_wet[i] += (self.lpc_k_wet_tgt[i] - self.lpc_k_wet[i]) * ka;
-            self.lpc_k_shape[i] = self.lpc_k_wet[i] + (self.lpc_k_dry[i] - self.lpc_k_wet[i]) * a;
+            self.lpc_k_wt[i] += (self.lpc_k_wt_tgt[i] - self.lpc_k_wt[i]) * ka;
+            self.lpc_k_shape[i] = self.lpc_k_wt[i] + (self.lpc_k_dry[i] - self.lpc_k_wt[i]) * a;
         }
 
         let pre_l = s_l - LPC_PRE * self.lpc_pre_xl;
@@ -1791,7 +1815,8 @@ impl Centinel {
         } else if g < 0.5 {
             g = 0.5;
         }
-        if a == 0.0 {
+        // preserve off and Throat at 100: the filter pair is the identity, pass the input
+        if a == 0.0 && !throat_on {
             return (s_l, s_r);
         }
         y_l *= g;
@@ -2414,7 +2439,6 @@ impl Centinel {
                     0.0
                 };
                 let settle_c = self.rt_settle_c;
-                let throat_on = (self.throat - 100.0).abs() > 0.5;
                 let hard_close = self.onset_unity || self.edge_quiet || !self.armed;
                 let live = self.track_ok && self.armed && !self.onset_unity && !self.edge_quiet;
                 if hard_close {
@@ -2422,7 +2446,7 @@ impl Centinel {
                     self.formant_live_hold_ms = 0.0;
                 } else if live
                     && settle_c < FORMANT_SETTLE_CENTS
-                    && (self.formant_open || shift_cents >= FORMANT_SHIFT_MIN_CENTS || throat_on)
+                    && (self.formant_open || shift_cents >= FORMANT_SHIFT_MIN_CENTS)
                 {
                     self.formant_open = true;
                     self.formant_live_hold_ms = FORMANT_LIVE_HOLD_MS;
