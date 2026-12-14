@@ -282,6 +282,10 @@ export interface FxParams {
     formant: number;
     mix: number;
     transpose: number;
+    /** Throat Length, Pro 11 units 50..180 (100 = natural): formants ×100/throat, with Formant up. */
+    throat: number;
+    /** Detune: the A the scale is tuned to, Hz (415.3..466.2, 440 = standard). */
+    detune: number;
     viz: boolean;
   };
   /**
@@ -1149,6 +1153,8 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
       node.parameters.get("tracking")?.setTargetAtTime(fx.tracking, t, 0.03);
       node.parameters.get("formant")?.setTargetAtTime(fx.formant ?? 0, t, 0.03);
       node.parameters.get("transpose")?.setTargetAtTime(fx.transpose, t, 0.03);
+      node.parameters.get("throat")?.setTargetAtTime(fx.throat ?? 100, t, 0.03);
+      node.parameters.get("detune")?.setTargetAtTime(fx.detune ?? 440, t, 0.03);
       node.port.postMessage({
         type: "config",
         on: fx.on,
@@ -1757,6 +1763,8 @@ export const FX_DEVICES: Record<FxDeviceType, FxDeviceDef> = {
         formant: 0.85,
         mix: 1,
         transpose: 0,
+        throat: 100,
+        detune: 440,
         viz: true,
       }) as FxParams["centinel"],
     latencySamples: () => centinelLatencySamples(),
@@ -1995,6 +2003,8 @@ export function migrateFxDeviceStates(states: FxDeviceStateLike[]): FxDeviceStat
             formant: typeof prev.formant === "number" ? prev.formant : defs.formant,
             mix: typeof prev.mix === "number" ? prev.mix : defs.mix,
             transpose: typeof prev.transpose === "number" ? prev.transpose : 0,
+            throat: typeof prev.throat === "number" ? prev.throat : defs.throat,
+            detune: typeof prev.detune === "number" ? prev.detune : defs.detune,
             viz: prev.viz !== false,
           },
         };

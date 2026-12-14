@@ -77,10 +77,24 @@ const READ_LOOK: usize = 512;
 /// cents, f = Flex/100 (Flex 50 → W 50¢; 20 → 128¢, i.e. everything; 100 → nothing).
 const FLEX_W0: f64 = 200.0;
 const FLEX_INNER: f64 = 0.4;
-/// Natural Vibrato: the vibrato left after the retune (tuned pitch minus its ~150 ms centre)
-/// scaled by 10^(dB/20); 0 dB = untouched. Re-centres on note changes. Not yet calibrated
-/// against Pro 11 renders (its knob is in the same ±12 units).
+/// Natural Vibrato: a gain on the *sung* vibrato (pitch minus its ~150 ms centre), before the
+/// retune filter; re-centres on note changes. Calibrated on Pro 11 renders (C#4, ±25/±40 ¢,
+/// Retune 20): its knob is lopsided — +12 deepens the vibrato ×2.11, −12 only to ×0.92
+/// (`NAT_VIB_DB_PER_UNIT_UP` / `_DOWN` dB per knob unit), 0 = untouched.
 const NAT_VIB_CENTER_MS: f64 = 150.0;
+const NAT_VIB_DB_PER_UNIT_UP: f64 = 6.49 / 12.0;
+const NAT_VIB_DB_PER_UNIT_DOWN: f64 = 0.72 / 12.0;
+
+/// Natural Vibrato knob (±12, Pro 11 units) → gain on the sung vibrato.
+fn nat_vib_gain(v: f64) -> f64 {
+    let v = js_max(-12.0, js_min(12.0, v));
+    let db = if v >= 0.0 {
+        v * NAT_VIB_DB_PER_UNIT_UP
+    } else {
+        v * NAT_VIB_DB_PER_UNIT_DOWN
+    };
+    m::pow(10.0, db / 20.0)
+}
 const EH_REFINE_EVERY: u32 = 5;
 const EH_EPS_TIGHT: f64 = 0.1;
 const EH_EPS_LOOSE: f64 = 0.4;
@@ -237,10 +251,15 @@ pub struct Params {
     pub tracking: f32,
     pub formant: f32,
     pub transpose: f32,
+    /// Throat Length, Pro 11 units (50–180, 100 = natural): formants scale by 100 / throat,
+    /// through the formant path (so only while Formant is up).
+    pub throat: f32,
+    /// Detune: the A the scale is tuned to, Hz (Pro 11: 415.3–466.2, ±100 ¢ around 440).
+    pub detune: f32,
 }
 
 impl Params {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 11;
     pub fn from_slice(p: &[f32]) -> Self {
         Self {
             mix: p[0],
@@ -252,6 +271,8 @@ impl Params {
             tracking: p[6],
             formant: p[7],
             transpose: p[8],
+            throat: p[9],
+            detune: p[10],
         }
     }
 }
@@ -269,6 +290,8 @@ impl Default for Params {
             tracking: 50.0,
             formant: 0.0,
             transpose: 0.0,
+            throat: 100.0,
+            detune: 440.0,
         }
     }
 }
@@ -684,8 +707,16 @@ pub struct Centinel {
     nv_center: f64,
     nv_have: bool,
     nv_alpha: f64,
+    /// `nat_vib_gain(vibrato)`, refreshed only when the knob moves (it's a `pow`).
+    nv_gain: f64,
+    nv_gain_for: f64,
     /// The shift (semitones) the last sample applied, for the pitch viz.
     rt_shift: f64,
+    /// How far (¢) the retune's low-pass still is from its target: the formant gate waits for it.
+    rt_settle_c: f64,
+    /// Throat Length (50–180) and the scale's offset from A = 440 Hz, semitones (Detune).
+    throat: f64,
+    detune_st: f64,
 }
 
 impl Centinel {
@@ -849,7 +880,12 @@ impl Centinel {
             nv_center: 0.0,
             nv_have: false,
             nv_alpha: 1.0 - m::exp(-1.0 / ((NAT_VIB_CENTER_MS / 1000.0) * sr)),
+            nv_gain: 1.0,
+            nv_gain_for: 0.0,
             rt_shift: 0.0,
+            rt_settle_c: 0.0,
+            throat: 100.0,
+            detune_st: 0.0,
         }
     }
 
@@ -1654,12 +1690,16 @@ impl Centinel {
         }
         // dry, then wet (warped): power spectrum → autocorrelation → Levinson. Commit only if
         // both fit, so the pair always comes from the same envelope.
+        // pass 0: the shaping envelope — the dry one, formants scaled by 100 / Throat Length;
+        // pass 1: the wet one, warped by the splice rate
+        let throat_k = 100.0 / self.throat;
         for pass in 0..2 {
+            let warp = if pass == 0 { throat_k } else { rate };
             for k in 0..=half {
-                let lg = if pass == 0 {
+                let lg = if warp == 1.0 {
                     self.lpc_env[k]
                 } else {
-                    let src = k as f64 / rate;
+                    let src = k as f64 / warp;
                     if src >= half as f64 {
                         self.lpc_env[half]
                     } else {
@@ -1840,22 +1880,25 @@ impl Centinel {
             self.inphinc * self.sr
         };
         let det = hz_to_midi(in_hz);
-        let note_err = self.nearest_tgt(det, transpose, None) - transpose - det;
+        // Natural Vibrato acts on the *sung* vibrato (pitch minus its slow centre), before the
+        // retune filter, as Pro 11's does
+        let mut vib = 0.0;
+        if self.vibrato != 0.0 {
+            if !self.nv_have || (det - self.nv_center).abs() > 1.0 {
+                self.nv_center = det;
+                self.nv_have = true;
+            }
+            self.nv_center += (det - self.nv_center) * self.nv_alpha;
+            vib = (self.nv_gain - 1.0) * (det - self.nv_center);
+        }
+        let sung = det + vib;
+        // the target comes from the pitch as sung; only the error sees the boosted vibrato
+        let note_err = self.nearest_tgt(det, transpose, None) - transpose - sung;
         if note_err.abs() <= CORR_MAX_SEMI {
             let g =
                 flex_window(100.0 * note_err.abs(), self.flex) * js_max(0.0, js_min(1.0, amount));
             self.rt_c += (note_err * g - self.rt_c) * alpha;
-        }
-        let mut vib = 0.0;
-        if self.vibrato != 0.0 {
-            // scale the vibrato that comes *out* of the retune (its pitch minus its slow centre)
-            let tuned = det + self.rt_c;
-            if !self.nv_have || (tuned - self.nv_center).abs() > 1.0 {
-                self.nv_center = tuned;
-                self.nv_have = true;
-            }
-            self.nv_center += (tuned - self.nv_center) * self.nv_alpha;
-            vib = (m::pow(10.0, self.vibrato / 20.0) - 1.0) * (tuned - self.nv_center);
+            self.rt_settle_c = 100.0 * (note_err * g - self.rt_c).abs();
         }
         self.rt_shift = self.rt_c + transpose + vib;
         js_max(
@@ -1865,10 +1908,12 @@ impl Centinel {
     }
 
     fn nearest_tgt(&self, det: f64, transpose: f64, ref_midi: Option<f64>) -> f64 {
+        // Detune moves the whole grid: snap in the shifted frame, then shift back
+        let off = self.detune_st;
         let mut tgt = if self.midi_follow && self.n_midi > 0 {
-            nearest_midi_note(det, &self.midi_notes[..self.n_midi]) + transpose
+            nearest_midi_note(det - off, &self.midi_notes[..self.n_midi]) + off + transpose
         } else {
-            nearest_scale_midi(det, self.key, self.scale_pcs()) + transpose
+            nearest_scale_midi(det - off, self.key, self.scale_pcs()) + off + transpose
         };
         if let Some(r) = ref_midi {
             tgt = octave_lock(tgt, r);
@@ -2243,8 +2288,15 @@ impl Centinel {
         self.flex = p.flex as f64;
         self.humanize = p.humanize as f64;
         self.vibrato = p.vibrato as f64;
+        if self.vibrato != self.nv_gain_for {
+            self.nv_gain_for = self.vibrato;
+            self.nv_gain = nat_vib_gain(self.vibrato);
+        }
         self.eff_speed_ms = self.effective_speed(self.speed_ms, self.humanize);
         self.formant = p.formant as f64;
+        self.throat = js_max(50.0, js_min(180.0, p.throat as f64));
+        let a = js_max(415.3, js_min(466.2, p.detune as f64));
+        self.detune_st = 12.0 * m::log(a / 440.0) / LN_2;
 
         let formant_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, (FORMANT_XFADE_MS / 1000.0) * sr));
         let dt_ms = 1000.0 / sr;
@@ -2361,7 +2413,8 @@ impl Centinel {
                 } else {
                     0.0
                 };
-                let settle_c = (self.want_tgt - self.audible_want).abs() * 100.0;
+                let settle_c = self.rt_settle_c;
+                let throat_on = (self.throat - 100.0).abs() > 0.5;
                 let hard_close = self.onset_unity || self.edge_quiet || !self.armed;
                 let live = self.track_ok && self.armed && !self.onset_unity && !self.edge_quiet;
                 if hard_close {
@@ -2369,7 +2422,7 @@ impl Centinel {
                     self.formant_live_hold_ms = 0.0;
                 } else if live
                     && settle_c < FORMANT_SETTLE_CENTS
-                    && (self.formant_open || shift_cents >= FORMANT_SHIFT_MIN_CENTS)
+                    && (self.formant_open || shift_cents >= FORMANT_SHIFT_MIN_CENTS || throat_on)
                 {
                     self.formant_open = true;
                     self.formant_live_hold_ms = FORMANT_LIVE_HOLD_MS;
