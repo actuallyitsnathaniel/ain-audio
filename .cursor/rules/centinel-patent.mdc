@@ -1,6 +1,6 @@
 ---
 description: Centinel pitch corrector — patent-strict core, no babysitter detectors
-globs: src/daw/worklets/centinel-processor.js, scripts/centinel-*.mjs, docs/CENTINEL-vs-SOURCES.md
+globs: dsp/crates/ain-centinel/**, scripts/centinel-*.mjs, docs/CENTINEL-vs-SOURCES.md
 alwaysApply: true
 ---
 

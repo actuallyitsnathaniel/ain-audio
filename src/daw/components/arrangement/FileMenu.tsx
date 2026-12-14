@@ -10,6 +10,7 @@ import { AudioPrefsPanel } from "./AudioPrefsPanel";
 import { AudioAcceptSheet } from "./AudioAcceptSheet";
 import { AudioSessionNudges } from "./AudioSessionNudges";
 import { AutosaveBanner } from "./AutosaveBanner";
+import { DspUnavailableBanner } from "../DspUnavailableBanner";
 import { BounceMixPanel } from "./BounceMixPanel";
 import { SaveAinPanel } from "./SaveAinPanel";
 
@@ -361,6 +362,7 @@ export function FileMenu({
       </div>
 
       <AutosaveBanner />
+      <DspUnavailableBanner />
       <AudioSessionNudges />
 
       {rereadAccept && (

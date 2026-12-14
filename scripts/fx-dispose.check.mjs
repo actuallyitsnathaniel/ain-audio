@@ -7,8 +7,8 @@
  *   A) removeDevice → removed processors stop
  *   B) setDevices   → only the new set runs (old set retired)
  *   C) syncStates with param-only changes → no new processors instantiated
- * Ported devices run on their default implementation (cliplim → Rust/WASM shim), so the
- * dispose path that ships is the one counted.
+ * The custom devices run on the Rust/WASM shim (the only implementation since plan 2.6), so
+ * the dispose path that ships is the one counted.
  *
  *   npm run dev   # then:
  *   node scripts/fx-dispose.check.mjs [--base=http://127.0.0.1:3000]
@@ -45,15 +45,13 @@ const res = await page.evaluate(async (base) => {
       process() { return true; }
     });`;
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([patch], { type: "text/javascript" })));
-  for (const n of ["centinel", "impartialer", "speccomp", "cliplim"])
-    await ctx.audioWorklet.addModule(base + `/src/daw/worklets/${n}-processor.js`);
   const probe = new AudioWorkletNode(ctx, "probe");
   probe.connect(ctx.destination);
   const snap = () => new Promise((r) => { probe.port.onmessage = (e) => r(e.data); probe.port.postMessage(0); });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const DSP = ["centinel", "impartialer", "speccomp", "cliplim"];
-  // a device counts under its JS or its Rust/WASM processor name, whichever it was built on
-  const calls = (d, k) => (d["ain-" + k] || 0) + (d["ain-" + k + "-wasm"] || 0);
+  // each device runs as its Rust/WASM processor
+  const calls = (d, k) => d["ain-" + k + "-wasm"] || 0;
   const sum = (d) => DSP.reduce((a, k) => a + calls(d, k), 0);
   // measured against the AUDIO clock: wall-clock sleeps stretch when the page's main
   // thread is busy, which skews raw call counts. Each window reports an equivalent
@@ -68,13 +66,11 @@ const res = await page.evaluate(async (base) => {
   const running = (w) => Math.round((sum(w.d) / Math.max(1, w.quanta)) * 100) / 100;
 
   const { FxChain } = await import(base + "/src/daw/fx-chain.ts");
-  // ported devices run on WASM by default (dsp-wasm.ts DEFAULT_IMPL): register the shim in this
-  // context (through the wrapped registerProcessor, so its processors are counted) so the
-  // dispose path users actually run is the one tested
+  // register the shim in this context (through the wrapped registerProcessor, so its processors
+  // are counted) so the dispose path users actually run is the one tested
   const dw = await import(base + "/src/daw/dsp-wasm.ts");
-  dw.setDspImpl(null);
   if (!(await dw.ensureWasmDsp(ctx))) throw new Error("WASM shim failed to load");
-  const wasmBefore = dw.dspWasmStats().wasmNodesBuilt;
+  const wasmBefore = dw.dspStatus().wasmNodesBuilt;
   const src = ctx.createOscillator(); src.start();
   const out = ctx.createGain(); out.gain.value = 0; out.connect(ctx.destination);
   const chain = new FxChain(ctx, src, out);
@@ -111,7 +107,7 @@ const res = await page.evaluate(async (base) => {
     A_afterRemove_running_expect0: running(afterRemove),
     B_afterSetDevices_running_expect4: running(afterSet),
     C_paramOnlyUndo_newProcessors: newCtors,
-    cliplimWasmNodes: dw.dspWasmStats().wasmNodesBuilt - wasmBefore,
+    wasmNodes: dw.dspStatus().wasmNodesBuilt - wasmBefore,
   };
 }, base).catch((e) => ({ error: String(e) }));
 await page.close();
@@ -124,7 +120,7 @@ for (let i = 1; i <= ATTEMPTS; i++) {
   console.log(`attempt ${i}:`, JSON.stringify(res));
   fails = [];
   if (res.error) { fails.push(res.error); break; }
-  if (!(res.cliplimWasmNodes >= 1)) { fails.push("cliplim wasn't built on WASM — the shipped dispose path went untested"); break; }
+  if (!(res.wasmNodes >= 4)) { fails.push(`only ${res.wasmNodes} devices built on WASM — the shipped dispose path went untested`); break; }
   if (!(res.live_running_expect4 > 3.5)) { fails.push(`processors not running as expected (live ≈ ${res.live_running_expect4}, want 4) — check worklet URLs / AudioContext`); break; }
   // exact counts: a single failure is a real failure
   if (res.A_afterRemove_running_expect0 > 0.05) { fails.push(`A: removed processors still running (≈ ${res.A_afterRemove_running_expect0})`); break; }

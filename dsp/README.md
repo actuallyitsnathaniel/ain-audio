@@ -3,15 +3,15 @@
 The custom audio devices, in Rust, compiled to **one** WebAssembly module (refactor plan Phase
 1–2). **The Rust is the reference implementation** ([ADR-0003](../docs/adr/0003-precision-over-parity.md)):
 each device is judged against the math (precision specs), not against the JS processors it came
-from. Those stay in `src/daw/worklets/` only as the fallback when WASM can't load, until every
-device is ported.
+from. Those were retired in plan 2.6: the Rust is the only implementation. If the module can't
+load, the devices pass audio through and the studio says so (`DspUnavailableBanner`).
 
-| Device | Rust | JS (fallback) | Status |
+| Device | Rust | Ported from (retired) | Status |
 | --- | --- | --- | --- |
 | cliplim | `crates/ain-cliplim` | `cliplim-processor.js` | **rebuilt** (4× oversampled ADAA clipper, true-peak limiter), **default WASM** |
 | speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` real FFT, smooth bands (static curve ≤ 0.12 dB anywhere), bit-perfect transparency, 3.5–4.4× faster than JS; default WASM |
 | impartialer | `crates/ain-impartialer` | `impartialer-processor.js` | **redesigned** (peak-locked phase vocoder, per-partial exact shift, harmonic-sieve F0s, mid-spectrum decisions), default WASM — SPECTRAL.md §4.3 |
-| centinel | `crates/ain-centinel` | `centinel-processor.js` | **faithful port** of the live path (E/H detect, cycle splice, note law, LPC formant), bit-exact to the JS on identical math (`npm run dsp:lockstep`); 2.3× faster, no GC; default WASM. `g7a-align` accuracy pass: read-aligned ratio, ~8¢ median from Auto-Tune (was 18); `g7b-voicing`: consonants pass through untouched, no onset wobble; `g7c-formant`: redesigned formant preserve (±0.7% under ±4 st), 19.8× realtime — not mirrored in the JS, lockstep runs Formant 0; precision specs in `tests/precision.rs` |
+| centinel | `crates/ain-centinel` | `centinel-processor.js` | **ported** bit-exact from the JS live path (E/H detect, cycle splice, note law, LPC formant; verified in lockstep, #53); 2.3× faster, no GC. `g7a-align` accuracy pass: read-aligned ratio, ~8¢ median from Auto-Tune (was 18); `g7b-voicing`: consonants pass through untouched, no onset wobble; `g7c-formant`: redesigned formant preserve (±0.7% under ±4 st), 19.8× realtime; precision specs in `tests/precision.rs` |
 
 ## Layout
 
@@ -26,16 +26,16 @@ dsp/
     ain-speccomp/         #   tests/precision.rs: specs vs the math · examples/<device>_bench.rs: native ×realtime
                           #   examples/tune.rs: sweeps the smooth-band constants against the specs
     ain-impartialer/
-    ain-centinel/         #   a port: JS numerics kept (f32 storage, JS rounding, typed-array reads)
+    ain-centinel/         #   ported with the JS's numerics (f32 storage, JS rounding), since refined
   wasm/                   # cdylib `ain_dsp`: flat C ABI over all devices, init-only allocator
-  tools/libm-shim/        # dev-only wasm: the Rust's libm, bound over the JS's Math in lockstep tests
 ```
 
 Outside `dsp/`:
 - `src/daw/dsp/ain_dsp.wasm` — the committed build output (Vercel has no Rust toolchain).
-- `src/daw/dsp-wasm.ts` — the `?dsp=js|wasm` flag, compile-once loader, JS fallback.
+- `src/daw/dsp-wasm.ts` — compile-once loader, per-context shim registration, load status.
 - `src/daw/worklets/wasm-device-processor.js` — the generic worklet shim.
-- `scripts/dsp-build.mjs`, `scripts/dsp-golden.mjs --null`, `scripts/dsp-wasm-live.check.mjs`.
+- `src/daw/components/DspUnavailableBanner.tsx` — the notice when the module can't load.
+- `scripts/dsp-build.mjs`, `scripts/dsp-golden.mjs`, `scripts/dsp-wasm-live.check.mjs`.
 
 ## Toolchain
 
@@ -47,9 +47,8 @@ npm ci                                     # brings wasm-opt (npm `binaryen`, pi
 npm run dsp:test          # native: cargo test (alloc guard, denormal tail) + clippy -D warnings
 npm run dsp:build         # cargo build wasm32 release → wasm-opt -O3 → src/daw/dsp/ain_dsp.wasm
 npm run dsp:build -- --check   # rebuild to a temp file; fail if ≠ the committed .wasm (CI)
-npm run dsp:null          # browser: JS vs WASM, peak |Δ| ≤ −120 dBFS   (needs `npm run dev`)
-npm run check:dsp-wasm-live    # browser: ?dsp=wasm live path, 404 fallback, JS default
-npm run dsp:perf          # ×realtime, JS and WASM side by side
+npm run check:dsp-wasm-live    # browser: WASM live path; a 404 → passthrough + the notice (needs `npm run dev`)
+npm run dsp:perf          # ×realtime per device
 ```
 
 **Any change under `dsp/` → `npm run dsp:build` and commit `src/daw/dsp/ain_dsp.wasm` in the same
@@ -107,9 +106,7 @@ sequenceDiagram
   the module is ~424 KB raw / **~105 KB brotli**, loaded with the audio engine.
 - **Verification.** Native precision specs per device with explicit tolerances
   (`cargo test -p ain-<device> --test precision -- --nocapture` prints the measurements), and
-  `dsp:golden`, which renders every device on its **shipped** implementation. No port is meant to
-  match its JS any more, so `dsp:null` only checks that each shim's parameter descriptors still
-  match the JS processor's.
+  `dsp:golden`, which renders every device as it ships.
 - **cliplim.** Clipper: 4× polyphase oversampling (145-tap Kaiser), first-order ADAA on the soft
   clip, and the *delta method* (only the clipped-off part is up/down-sampled and subtracted), so
   anything under the ceiling passes **bit-exact**. Aliasing on a 6 kHz sine driven hard: −16 →
@@ -118,21 +115,13 @@ sequenceDiagram
   within +0.03 dB for content to 20 kHz (+0.5 dB worst case full-band). Latency: 36 samples
   clip-only, +22 + lookahead when limiting, reported to the mini-ADC. Quiet passages skip the
   FIRs on exact bounds (no sample could reach the ceiling). ~118× realtime in the browser (JS 28×).
-- **Ports (centinel).** A port is proven by `scripts/centinel-lockstep.mjs` (CI): the JS
-  processor and the committed `.wasm` run side by side in node on identical input, with the
-  JS's transcendental `Math` bound to the Rust's libm (`tools/libm-shim`), and every output sample
-  must match bit for bit (40 signal × scenario runs, incl. your recorded phrases with `--wav=`).
-  Browser math can't be matched exactly (Chrome's `Math.exp/log/sin/cos` are correctly rounded;
-  Safari and Firefox differ again), but in Chrome the two still null to −190 dB.
-- **Which implementation.** `DEFAULT_IMPL` in `dsp-wasm.ts`, per device. `?dsp=js` / `?dsp=wasm`
-  overrides every port for A/B (remembered in localStorage); `?dsp=auto` clears that.
-- **Fallback.** Old browser, compile error, 404 → the JS processor is built instead. Never silence.
+- **Load failure.** Old browser, compile error, 404 → the devices pass audio through
+  (never silence) and `DspUnavailableBanner` at the top of the studio says so; a later load retries.
 
-## Porting a device
+## Adding a device
 
-1. New crate `crates/ain-<device>`. Port the JS's *behaviour*, not its arithmetic: `f64`
-   throughout, `ain-spectral` for any FFT, `flush_denormal` on recursive state. Keep the JS
-   processor's parameter semantics (names, ranges, `x || d` fallbacks from config messages).
+1. New crate `crates/ain-<device>`: `f64` throughout, `ain-spectral` for any FFT,
+   `flush_denormal` on recursive state.
 2. Tests:
    - `tests/realtime.rs`: `process` under `assert_no_alloc` across param changes; silence tail
      reaches exact zero.
@@ -140,11 +129,11 @@ sequenceDiagram
      transparency at the f32 floor, static curve ≤ 0.25 dB, band isolation, exact latency,
      level stability). Write known flaws as `#[ignore]`d specs with the measured baseline.
 3. `wasm/src/lib.rs`: a `DEVICE_*` id, a `Device` variant, `ain_process` / flags / viz arms.
-4. Shim: add the processor name + **the JS processor's parameter descriptors** to `DEVICES` in
-   `wasm-device-processor.js` (`dsp:null` fails if they drift), plus `option` / `config` if the
-   device has processorOptions or extra port messages.
-5. `dsp-wasm.ts` `WASM_PROCESSORS` + `DEFAULT_IMPL`; pass `() => wasmProcessorFor("<device>", ctx)`
-   to the device's builder in `fx-devices.ts`; golden variants in `scripts/dsp-golden.mjs` that
-   cover every code path; `PERF_PAIRS`; a case in `dsp-wasm-live.check.mjs`.
+4. Shim: add the processor name + its parameter descriptors (same order as the Rust `Params`) to
+   `DEVICES` in `wasm-device-processor.js`, plus `option` / `config` if the device has
+   processorOptions or extra port messages.
+5. `dsp-wasm.ts` `WASM_PROCESSORS`; pass `() => wasmProcessorFor("<device>", ctx)` to the
+   device's builder in `fx-devices.ts`; golden variants in `scripts/dsp-golden.mjs` that cover
+   every code path; a case in `dsp-wasm-live.check.mjs`.
 6. `npm run dsp:build`, `dsp:golden:update` (the PR says why the renders changed), `dsp:perf`.
 7. Audible design changes (not precision work) are their own PRs with an ear check (ADR-0003 §5).

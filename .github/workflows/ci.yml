@@ -54,9 +54,6 @@ jobs:
       - run: cd dsp && cargo clippy --target wasm32-unknown-unknown -p ain-dsp-wasm --locked -- -D warnings
       # the committed src/daw/dsp/ain_dsp.wasm must be byte-identical to a fresh build of dsp/
       - run: npm run dsp:build -- --check
-      # centinel port fidelity: JS processor vs the committed .wasm in lockstep, identical math,
-      # bit-exact on every scenario (40 runs, ~1 min)
-      - run: npm run dsp:lockstep
 
   browser-checks:
     name: browser checks (real engine in Chromium)
@@ -92,9 +89,7 @@ jobs:
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
       # (tolerance-based — CI's Chromium differs from the one the golden was made with)
       - run: npm run dsp:golden
-      # Rust/WASM ports vs their JS processors: peak |JS − WASM| ≤ −120 dBFS (plan §4)
-      - run: npm run dsp:null
-      # the ?dsp=wasm path in a running AudioContext, the 404 fallback, and the JS default
+      # the Rust/WASM devices in a running AudioContext; a 404 → passthrough + the UI notice
       - run: npm run check:dsp-wasm-live
       # exit 2 = inconclusive: the runner itself had audio underruns in every attempt
       # (shared CPU). A real click fails every clean attempt and exits 1.

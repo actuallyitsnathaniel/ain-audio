@@ -158,8 +158,7 @@ decision layers; see [SPECTRAL.md](SPECTRAL.md)). Never a monolith engine rewrit
 **Latency:** `FxDeviceDef` may declare optional `latencySamples` (`number` or
 `(params, sampleRate) => number`). Native devices omit it (treat as 0). Spectral
 devices report FFT size; `centinel` reports `N/2` (1024 @ N=2048); `cliplim`
-reports `36` (oversampling) plus `22 + lookahead` when limiting (WASM; the JS fallback reports
-lookahead only). **Mini-ADC is wired:** each track strip has a post-FX
+reports `36` (oversampling) plus `22 + lookahead` when limiting. **Mini-ADC is wired:** each track strip has a post-FX
 `DelayNode` that pads shorter tracks up to the longest peer latency at the sum bus
 (`engine.refreshTrackAdc`). Devices that keep delay when bypassed (STFT / centinel /
 cliplim) still count toward the sum. They also mix dry/wet against a matching

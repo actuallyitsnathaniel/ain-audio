@@ -7,9 +7,9 @@ Interactive companions (open beside chat):
 [`centinel-vs-autotune.canvas.tsx`](/Users/nate/.cursor/projects/Users-nate-Documents-development-website-ain-actuallyitsnathaniel-audio/canvases/centinel-vs-autotune.canvas.tsx)
 · [`centinel-pipeline.canvas.tsx`](/Users/nate/.cursor/projects/Users-nate-Documents-development-website-ain-actuallyitsnathaniel-audio/canvases/centinel-pipeline.canvas.tsx).
 
-> **Dec 2026:** the live implementation is Rust — `dsp/crates/ain-centinel`, a faithful port
-> of build `g6l-cutfix`'s live path, bit-exact to the JS on identical math
-> (`npm run dsp:lockstep`). The JS processor is the fallback and mirrors every change.
+> **Dec 2026:** the live implementation is Rust — `dsp/crates/ain-centinel`, first a faithful
+> port of build `g6l-cutfix`'s live path (bit-exact to the JS in lockstep, #53), then refined
+> (g7a–g7c). The JS processor was retired in plan 2.6; the Rust is the only implementation.
 >
 > **`g7a-align` (accuracy):** the splice plays audio `splice_delay` (≈1024 samples, 23 ms) old,
 > but the ratio was computed from the *newest* input's period — so every note change swung the
@@ -40,8 +40,7 @@ Interactive companions (open beside chat):
 > `vowel_after_a_consonant_lands_without_a_wobble`. The vs-AT pitch scores are unchanged or
 > slightly better (p90 25.6 → 24.5¢, 25.0 → 23.6¢).
 >
-> **`g7c-formant`:** formant preserve redesigned in the Rust (see G4) — not mirrored in the JS
-> fallback; `dsp:lockstep` runs with Formant 0.
+> **`g7c-formant`:** formant preserve redesigned in the Rust (see G4).
 
 ## Strategy (locked in)
 
@@ -212,4 +211,4 @@ E_i(L) - 2H_i(L) \le \varepsilon\, E_i(L)
 - Hildebrand — [US5973252A](https://patents.google.com/patent/US5973252A/en)
 - Costello / Hildebrand — [Valhalla 2009/2016](https://valhalladsp.com/2009/05/21/auto-tune-autocorrelation-and-seismic-analysis/)
 - Smuts — [Pitch Correction of Digital Audio](https://www.waltersmuts.com/Walter%20Smuts%20-%20Pitch%20Correction%20of%20Digital%20Audio.pdf)
-- Live — `src/daw/worklets/centinel-processor.js`
+- Live — `dsp/crates/ain-centinel` (the JS `centinel-processor.js` is retired)

@@ -32,15 +32,15 @@ The only reason for parity was risk control during the port, and the null test h
 4. **Verification per device**, replacing the JS null test:
    - native precision tests against analytic expectations, with explicit tolerances (for
      example, transparency ≤ −130 dBFS, static-curve error ≤ 0.1 dB);
-   - `dsp:golden` pins **what ships** (each device rendered on its default implementation), so
-     every deliberate change is visible in review;
-   - `dsp:null` remains only for ports that are still meant to be exact (none, once a device is
-     refined).
+   - `dsp:golden` pins **what ships**, so every deliberate change is visible in review;
+   - `dsp:null` (JS vs WASM) served the ports while they were meant to be exact; retired with the
+     JS processors.
 5. **Audible design changes are separate PRs**, each with an ear check, so "more precise" never
    hides "sounds different for no reason". Precision-engine work (FFT, `f64`) lands first.
 6. **JS processors are retired** once every custom device has a Rust implementation: until then
    they remain the fallback when WASM can't load. After that, the fallback is a bypassed device
-   with a visible notice (WASM SIMD: Chrome 91+, Firefox 89+, Safari 16.4+).
+   with a visible notice (WASM SIMD: Chrome 91+, Firefox 89+, Safari 16.4+). **Done Dec 2026**
+   (plan 2.6): passthrough + `DspUnavailableBanner`.
 
 ## Consequences
 

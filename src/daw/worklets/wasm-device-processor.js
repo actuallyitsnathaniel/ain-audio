@@ -10,9 +10,9 @@
 // at most one message every VIZ_POST_EVERY quanta, only when the histories changed,
 // copied from preallocated buffers (the plan's fallback until the SAB telemetry ring).
 //
-// Parameter descriptors are duplicated from each JS processor on purpose: worklet modules
-// are copied to build/ unbundled, so they can't import shared code. `npm run dsp:null`
-// fails if a descriptor list drifts from the JS processor's.
+// Parameter descriptors live here (the retired JS processors had their own copies): worklet
+// modules are copied to build/ unbundled, so they can't import shared code. fx-devices.ts drives
+// them by name — keep the two in step.
 
 const ABI_VERSION = 5;
 const QUANTUM = 128; // max frames per ain_process call; longer render quanta are chunked
@@ -41,7 +41,7 @@ function stageF64(proc, values) {
 const IMPARTIALER_SCALES = { major: 0, minor: 1, dorian: 2, chromatic: 3 };
 const IMPARTIALER_MODES = { off: 0, snap: 1, remap: 2 };
 
-// Per device: `id` (DEVICE_* in dsp/wasm), `params` (the JS processor's descriptors, same
+// Per device: `id` (DEVICE_* in dsp/wasm), `params` (its parameter descriptors, same
 // order as the Rust Params), optional `option(processorOptions)` → ain_init's option,
 // optional `config(data, processor)` for device-specific port messages (runs in onmessage),
 // optional `vizExtra`: more viz buffers as `[field, ain_viz_ptr index, length]` (length
@@ -76,7 +76,7 @@ const DEVICES = {
     // JS: PRESETS[quality] || PRESETS.low
     option: (o) => (o && o.quality === "high" ? 1 : 0),
     // Dynamic nodes → the f64 staging area, JS values as-is (Number(): undefined → NaN; the
-    // Rust side applies the same `||` fallbacks as the JS processor). `!c || c.on === false`
+    // Rust side applies the same `||` fallbacks the retired JS processor did). `!c || c.on === false`
     // → skipped, exactly like _curveAt.
     config(d, proc) {
       if (!Array.isArray(d.curves)) return;
@@ -115,7 +115,7 @@ const DEVICES = {
       { name: "hits", defaultValue: 0.75, minValue: 0, maxValue: 1, automationRate: "k-rate" },
     ],
     option: (o) => (o && o.quality === "high" ? 1 : 0),
-    // JS processor semantics: key wraps to 0–11, unknown scale ignored, mode string as-is
+    // key wraps to 0–11, unknown scale ignored, mode string as-is
     // (anything but snap/remap maps nothing)
     config(d, proc) {
       const ex = proc._ex;
@@ -146,7 +146,7 @@ const DEVICES = {
       { name: "transpose", defaultValue: 0, minValue: -12, maxValue: 12, automationRate: "k-rate" },
     ],
     initConfig: true,
-    // JS processor semantics: key wraps to 0–11; any scale string (unknown → major); customPcs
+    // key wraps to 0–11; any scale string (unknown → major); customPcs
     // filtered to 0–11 on the Rust side; inputType only when known.
     config(d, proc) {
       const ex = proc._ex;
@@ -252,7 +252,7 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
       return true;
     }
 
-    // k-rate params: element 0 of each array (same as the JS processors)
+    // k-rate params: element 0 of each array
     const names = this._names;
     for (let i = 0; i < names.length; i++) this._params[i] = parameters[names[i]][0];
 

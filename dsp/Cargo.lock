@@ -48,13 +48,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ain-libm-shim"
-version = "0.1.0"
-dependencies = [
- "ain-dsp-core",
-]
-
-[[package]]
 name = "ain-speccomp"
 version = "0.1.0"
 dependencies = [
