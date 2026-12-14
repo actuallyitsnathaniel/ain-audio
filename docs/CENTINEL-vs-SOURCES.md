@@ -41,6 +41,18 @@ Interactive companions (open beside chat):
 > slightly better (p90 25.6 → 24.5¢, 25.0 → 23.6¢).
 >
 > **`g7c-formant`:** formant preserve redesigned in the Rust (see G4).
+>
+> **`g7d-autotune`:** the retune rebuilt from Auto-Tune Pro 11 renders of synthetic test
+> vocals (`scripts/centinel-at-stimuli.mjs`; Retune 0/20/50, Humanize 25, Flex 0/20/50/100).
+> Pro 11's Retune is a one-pole low-pass on the correction (scale note − sung pitch) with
+> τ = 1.68 × Retune Speed; its target switches at the halfway point between notes; Humanize
+> stretches τ on steady sustains only; Flex is a window W = 200·(1 − f)² ¢ (full within 0.4·W,
+> none past W). Centinel's soft want-chase, guard and hop-land ratio paths are replaced by that
+> model, reading the period 512 samples later (where the analysis window was centred).
+> Distance to Pro 11 (median / p90): Retune 0 1.5/13.0 → 0.16/2.1¢; 20 1.0/8.1 → 0.15/3.0¢;
+> 50 0.8/14.2 → 0.37/3.1¢; Flex 50 0.10/2.5¢; Flex 100 exact. Knobs now use Pro 11's units and
+> layout (Retune 400→0 on a cubic curve, Tracking 100→1, Natural Vibrato ±12). Natural Vibrato
+> isn't calibrated yet (needs renders at ±12).
 
 ## Strategy (locked in)
 

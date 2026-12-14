@@ -30,6 +30,8 @@ fn main() {
         humanize: arg(4, 0.18),
         formant: arg(5, 0.85),
         transpose: arg(6, 0.0),
+        flex: arg(7, 0.0),
+        tracking: arg(8, 50.0),
         ..Params::default()
     };
     let mut d = Centinel::new(sr as f64);

@@ -55,20 +55,20 @@ blob into it (ramped via `setTargetAtTime`, click-safe). Adding a new effect = o
 | `cliplim` | AudioWorklet | 4× oversampled (ADAA) soft clipper + true-peak lookahead limiter + Au5-style **preserve** (highpassed delta restore). Ceiling / soft / look / rel / mix. Reports lookahead latency; mini-ADC aligned. Peak-scope viz. |
 | `speccomp` | AudioWorklet (STFT) | Per-band spectral compressor (magnitude gains, phase intact). Thresh / ratio / tilt / focus / quality. See [SPECTRAL.md](SPECTRAL.md). |
 
-**Centinel control law** — `R* = hz(soundingWant)/hz(Cycle_period)` where
-`soundingWant = audibleWant + Nat Vib offset`. Period and notes
-are E/H only (no second f0). Sticky keeps the committed scale note until live is
-closer by 0.4 st, same-side; scoop-toward past-mid flips now. Decay = Retune Speed
-(per-sample chase of `audibleWant`). **Humanize** stretches that tau on-center after
-~100 ms (gated off mid-glide). **Flex** is an island around the target (0 = always
-pull / pop). **Natural Vibrato** (−1…+1) scales AC residual around a slow det center
-**after** Decay: 0 = leave (`VIB_LEAVE_SCALE` of residual) · − = flatten · + = amplify.
+**Centinel control law** (`g7d`, fitted to Auto-Tune Pro 11 renders) — per sample, from the
+pitch measured where the splice reads: correction = (nearest scale note − measured pitch) ×
+Flex window × Amount, through a one-pole low-pass with τ = 1.68 × **Retune Speed** (20 → 33 ms;
+0 = instant); rate = 2^((correction + Transpose + Natural Vibrato term) / 12). Vibrato faster
+than τ passes partly, exactly as Pro 11's does. **Humanize** stretches τ (up to ×3.5) on steady
+sustains only. **Flex** (0–100) is a window W = 200·(1 − Flex/100)² ¢: full correction within
+0.4·W, none beyond W. **Natural Vibrato** (±12) scales the vibrato left after the retune by
+10^(dB/20). **Tracking** (1–100, Pro 11's direction, 50 default) sets E/H acceptance. The note
+law (onsets, edges, unvoiced, leaps) still decides *when* to correct.
 Formant knob is LPC preserve amount after splice, not a PSOLA path switch.
 Preserve is gain-matched to the splice bed. Once open it stays through the
 park (close on glide / phrase edge), with a 40ms fade — amt=1 was snapping
 off every land and on failed LPC hops. Formant 100% is ear-better (`g4c`); LPC is frozen.
 `rate=1` on the splice tap is dry. Mix knob is the only parallel blend.
-Do-no-harm clamp keeps corrected MIDI on the det↔want segment.
 Splice joins one at a time (wait out the seam before the next ±cycle).
 Commit-fast is a fraction of Retune Speed after a hop (pop ~14ms isolated / ~17ms on a run), not a hard 8ms Cher land.
 

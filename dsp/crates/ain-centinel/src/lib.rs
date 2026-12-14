@@ -60,6 +60,27 @@ const VOICE_ON: f64 = 0.35;
 const VOICE_LOOK: usize = 220;
 const VOICE_GATE_MS: f64 = 3.0;
 const VOICE_SNAP: f64 = 5e-4;
+/// Retune, fitted to Auto-Tune Pro 11 renders (docs/CENTINEL-vs-SOURCES.md, g7d): the
+/// correction — scale note minus measured pitch, semitones — through a one-pole low-pass with
+/// τ = `RETUNE_TAU_PER_MS` × Retune Speed (Retune 20 → 33 ms, 50 → 84 ms, 0 → instant). Vibrato
+/// faster than τ passes partly, drift is corrected, exactly as Pro 11 does it.
+const RETUNE_TAU_PER_MS: f64 = 1.68;
+/// Humanize stretches τ on *steady* sustains (pitch moving slower than this, st/s) by up to
+/// 1 + `HUMANIZE_TAU_GAIN` × Humanize; a note with vibrato isn't a sustain.
+const HUMANIZE_STEADY_VEL: f64 = 2.25;
+const HUMANIZE_TAU_GAIN: f64 = 2.5;
+/// The tracked period describes audio ~this many samples newer than the sample it's stored at
+/// (the analysis window's centre), so the retune reads it this far ahead of the splice.
+const READ_LOOK: usize = 512;
+/// Flex-Tune window (Pro 11, measured at 0/20/50/100): a note within `FLEX_INNER` × W of its scale
+/// note is fully corrected, beyond W it's left alone, linear between; W = `FLEX_W0` × (1 − f)²
+/// cents, f = Flex/100 (Flex 50 → W 50¢; 20 → 128¢, i.e. everything; 100 → nothing).
+const FLEX_W0: f64 = 200.0;
+const FLEX_INNER: f64 = 0.4;
+/// Natural Vibrato: the vibrato left after the retune (tuned pitch minus its ~150 ms centre)
+/// scaled by 10^(dB/20); 0 dB = untouched. Re-centres on note changes. Not yet calibrated
+/// against Pro 11 renders (its knob is in the same ±12 units).
+const NAT_VIB_CENTER_MS: f64 = 150.0;
 const EH_REFINE_EVERY: u32 = 5;
 const EH_EPS_TIGHT: f64 = 0.1;
 const EH_EPS_LOOSE: f64 = 0.4;
@@ -110,7 +131,6 @@ const RMS_GATE: f64 = 0.01;
 const UNVOICED_DROP: i32 = 40;
 const EDGE_QUIET_MS: f64 = 45.0;
 const RETARGET_RAW_VEL_ST_S: f64 = 2.2;
-const WITHIN_NOTE_SOFT_CENTS: f64 = 40.0;
 const ONSET_SPLICE_MS: f64 = 18.0;
 const ONSET_UNITY_MAX_MS: f64 = 260.0;
 const COLD_START_MS: f64 = 400.0;
@@ -137,10 +157,6 @@ const STABLE_VEL_ST_S: f64 = 2.8;
 const SCOOP_VEL_ST_S: f64 = 4.5;
 const STABLE_PITCH_MS: f64 = 28.0;
 const VIB_CENTER_MS: f64 = 110.0;
-/// The want applied at the read position is the one decided this many samples ago (one analysis
-/// hop). Decisions come from the newest input, ~`N2` ahead of the read position, so this leaves a
-/// lookahead of ~`N2 − WANT_DELAY` samples: about one Retune Speed at the pop setting.
-const WANT_DELAY: usize = DETECT_EVERY;
 
 /// Scale presets (`config.scale`). `Custom` uses `set_custom_pcs`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -241,16 +257,16 @@ impl Params {
 }
 
 impl Default for Params {
-    /// The JS descriptor defaults.
+    /// The worklet shim's descriptor defaults (Pro 11's: Retune 20, Tracking 50).
     fn default() -> Self {
         Self {
             mix: 1.0,
             amount: 1.0,
-            speed: 25.0,
+            speed: 20.0,
             flex: 0.0,
             humanize: 0.0,
             vibrato: 0.0,
-            tracking: 1.0,
+            tracking: 50.0,
             formant: 0.0,
             transpose: 0.0,
         }
@@ -331,24 +347,24 @@ fn midi_to_norm(midi: f64) -> f64 {
     js_max(0.0, js_min(1.0, (midi - MIDI_LO) / (MIDI_HI - MIDI_LO)))
 }
 
-fn flex_correction_strength(abs_err: f64, flex_cents: f64) -> f64 {
-    let f = js_max(0.0, js_min(100.0, flex_cents));
-    if f < 0.5 {
-        return 1.0;
+/// Flex-Tune: how much of a note's error is corrected, by its distance from the scale note.
+fn flex_window(abs_cents: f64, flex: f64) -> f64 {
+    let u = 1.0 - js_max(0.0, js_min(100.0, flex)) / 100.0;
+    let w = FLEX_W0 * u * u;
+    let inner = FLEX_INNER * w;
+    if abs_cents <= inner {
+        1.0
+    } else if abs_cents >= w {
+        0.0
+    } else {
+        (w - abs_cents) / (w - inner)
     }
-    let u = f / 100.0;
-    let radius = 0.5 * (1.0 - 0.8 * u);
-    if abs_err >= radius {
-        return 0.0;
-    }
-    let x = abs_err / js_max(1e-6, radius);
-    (1.0 - x) * (1.0 - x)
 }
 
-fn pull_toward(det: f64, tgt: f64, amount: f64, flex_cents: f64) -> f64 {
+fn pull_toward(det: f64, tgt: f64, amount: f64, flex: f64) -> f64 {
     let err = tgt - det;
     let amt = js_max(0.0, js_min(1.0, amount));
-    det + err * amt * flex_correction_strength(err.abs(), flex_cents)
+    det + err * amt * flex_window(100.0 * err.abs(), flex)
 }
 
 fn nearest_midi_note(det: f64, notes: &[f64]) -> f64 {
@@ -616,7 +632,8 @@ pub struct Centinel {
     speed_ms: f64,
     eff_speed_ms: f64,
     humanize: f64,
-    flex_cents: f64,
+    /// Flex-Tune, Pro 11 units (0–100).
+    flex: f64,
     vibrato: f64,
     formant: f64,
     note_age_ms: f64,
@@ -642,12 +659,9 @@ pub struct Centinel {
     viz_tgt: [f32; VIZ_BINS],
     viz_out: [f32; VIZ_BINS],
     viz_seq: u32,
-    /// Per-sample histories (ring position = `cbiwr`): the E/H period (0 = no lock), the
-    /// sounding want and the natural target, so the ratio applied to the audio the splice reads
-    /// uses *that* audio's period, not the newest input's (see `WANT_DELAY`).
+    /// The E/H period per sample (ring position = `cbiwr`; 0 = no lock), so the retune bends
+    /// the audio the splice reads by *that* audio's pitch (`READ_LOOK`).
     pe_ring: Vec<f64>,
-    want_ring: Vec<f64>,
-    nat_ring: Vec<f64>,
     /// Voicing: two-pole low-pass state, smoothed low-band / total energies, the per-sample
     /// low-band share ring, hysteresis flags (newest input for decisions, read position for the
     /// audio) and the read-side gate (1 = voiced, retune; 0 = pass through).
@@ -664,6 +678,14 @@ pub struct Centinel {
     /// A leap past `MAX_JUMP_SEMI` waits for the next detection to agree before it commits.
     jump_pending: bool,
     jump_cand: f64,
+    /// Retune: low-passed correction (semitones) and the target ring it reads (read-aligned).
+    rt_c: f64,
+    /// Natural Vibrato: the measured pitch's slow centre, and whether it's seeded.
+    nv_center: f64,
+    nv_have: bool,
+    nv_alpha: f64,
+    /// The shift (semitones) the last sample applied, for the pitch viz.
+    rt_shift: f64,
 }
 
 impl Centinel {
@@ -785,7 +807,7 @@ impl Centinel {
             speed_ms: 0.0,
             eff_speed_ms: 0.0,
             humanize: 0.0,
-            flex_cents: 0.0,
+            flex: 0.0,
             vibrato: 0.0,
             formant: 0.0,
             note_age_ms: 0.0,
@@ -811,8 +833,6 @@ impl Centinel {
             viz_out: [n0; VIZ_BINS],
             viz_seq: 0,
             pe_ring: vec![0.0; N],
-            want_ring: vec![60.0; N],
-            nat_ring: vec![60.0; N],
             vo_lp1: 0.0,
             vo_lp2: 0.0,
             vo_elo: 0.0,
@@ -825,6 +845,11 @@ impl Centinel {
             vo_gate: 1.0,
             jump_pending: false,
             jump_cand: 0.0,
+            rt_c: 0.0,
+            nv_center: 0.0,
+            nv_have: false,
+            nv_alpha: 1.0 - m::exp(-1.0 / ((NAT_VIB_CENTER_MS / 1000.0) * sr)),
+            rt_shift: 0.0,
         }
     }
 
@@ -1784,6 +1809,61 @@ impl Centinel {
         spd + h * sustain * HUMANIZE_EXTRA_MS
     }
 
+    /// The splice rate for this sample: Retune (one-pole on the correction), Flex window, Amount,
+    /// Natural Vibrato and Transpose, from the pitch measured at the splice's read position.
+    fn retune_rate(&mut self, transpose: f64, amount: f64, alpha: f64) -> f64 {
+        if !self.armed || self.onset_unity || self.edge_quiet {
+            self.rt_c = 0.0;
+            self.nv_have = false;
+            self.rt_shift = 0.0;
+            return 1.0;
+        }
+        if !self.track_ok {
+            // a brief dropout mid-note keeps the correction it had; anything longer lets go
+            if self.hop_land_active() {
+                self.rt_shift = self.rt_c + transpose;
+                return js_max(
+                    FACT_MIN,
+                    js_min(FACT_MAX, m::exp(self.rt_shift * (LN_2 / 12.0))),
+                );
+            }
+            self.rt_c = 0.0;
+            self.nv_have = false;
+            self.rt_shift = 0.0;
+            return 1.0;
+        }
+        let d = js_max(0.0, m::js_round(self.splice_delay) - READ_LOOK as f64) as i64;
+        let rd = wrap_idx(self.cbiwr as i64 - d, N);
+        let in_hz = if self.pe_ring[rd] > 1.0 {
+            self.sr / self.pe_ring[rd]
+        } else {
+            self.inphinc * self.sr
+        };
+        let det = hz_to_midi(in_hz);
+        let note_err = self.nearest_tgt(det, transpose, None) - transpose - det;
+        if note_err.abs() <= CORR_MAX_SEMI {
+            let g =
+                flex_window(100.0 * note_err.abs(), self.flex) * js_max(0.0, js_min(1.0, amount));
+            self.rt_c += (note_err * g - self.rt_c) * alpha;
+        }
+        let mut vib = 0.0;
+        if self.vibrato != 0.0 {
+            // scale the vibrato that comes *out* of the retune (its pitch minus its slow centre)
+            let tuned = det + self.rt_c;
+            if !self.nv_have || (tuned - self.nv_center).abs() > 1.0 {
+                self.nv_center = tuned;
+                self.nv_have = true;
+            }
+            self.nv_center += (tuned - self.nv_center) * self.nv_alpha;
+            vib = (m::pow(10.0, self.vibrato / 20.0) - 1.0) * (tuned - self.nv_center);
+        }
+        self.rt_shift = self.rt_c + transpose + vib;
+        js_max(
+            FACT_MIN,
+            js_min(FACT_MAX, m::exp(self.rt_shift * (LN_2 / 12.0))),
+        )
+    }
+
     fn nearest_tgt(&self, det: f64, transpose: f64, ref_midi: Option<f64>) -> f64 {
         let mut tgt = if self.midi_follow && self.n_midi > 0 {
             nearest_midi_note(det, &self.midi_notes[..self.n_midi]) + transpose
@@ -1798,7 +1878,7 @@ impl Centinel {
 
     fn commit_want(&mut self, det: f64, amount: f64, transpose: f64) {
         let tgt = self.nearest_tgt(det, transpose, None);
-        let want = pull_toward(det, tgt, amount, self.flex_cents);
+        let want = pull_toward(det, tgt, amount, self.flex);
         self.committed_want = want;
         self.committed_tgt = tgt;
         self.tgt_midi = tgt;
@@ -1863,40 +1943,6 @@ impl Centinel {
         self.audible_want + self.vib_offset
     }
 
-    fn guard_ratio(in_hz: f64, fact: f64, det: f64, want: f64, nat: f64) -> f64 {
-        if !(in_hz > 1e-6) || !(fact > 1e-6) {
-            return 1.0;
-        }
-        let mut out = hz_to_midi(in_hz * fact);
-        let mut lo = js_min(det, want);
-        let mut hi = js_max(det, want);
-        if out < lo {
-            out = lo;
-        }
-        if out > hi {
-            out = hi;
-        }
-        let max_err = (det - nat).abs();
-        if (out - nat).abs() > max_err + 1e-4 {
-            lo = js_min(det, nat);
-            hi = js_max(det, nat);
-            if out < lo {
-                out = lo;
-            }
-            if out > hi {
-                out = hi;
-            }
-        }
-        let mut f = midi_to_hz(out) / in_hz;
-        if f < FACT_MIN {
-            f = FACT_MIN;
-        }
-        if f > FACT_MAX {
-            f = FACT_MAX;
-        }
-        f
-    }
-
     fn set_unity_phases(&mut self, midi: f64) {
         let hz = midi_to_hz(midi);
         let inc = hz / self.sr;
@@ -1950,7 +1996,7 @@ impl Centinel {
         } else {
             fresh
         };
-        let mut want = pull_toward(det, tgt, amount, self.flex_cents);
+        let mut want = pull_toward(det, tgt, amount, self.flex);
         let v = self.vibrato;
         if v < -0.001 {
             want += (tgt - want) * -v;
@@ -2021,8 +2067,14 @@ impl Centinel {
             self.phinc_slew = 1.0;
             return;
         }
-        let tr = js_max(0.0, js_min(1.0, tracking));
-        self.eh_eps = EH_EPS_LOOSE + (EH_EPS_TIGHT - EH_EPS_LOOSE) * tr;
+        // Tracking in Pro 11's units, 1–100 (100 = relaxed): 50 is the old default (tight ε),
+        // 100 the loosest, 1 half as strict again.
+        let t = js_max(1.0, js_min(100.0, tracking));
+        self.eh_eps = if t <= 50.0 {
+            0.5 * EH_EPS_TIGHT + 0.5 * EH_EPS_TIGHT * (t - 1.0) / 49.0
+        } else {
+            EH_EPS_TIGHT + (EH_EPS_LOOSE - EH_EPS_TIGHT) * (t - 50.0) / 50.0
+        };
         self.read_mono_window_rms();
         let pe_eh = self.period_samp;
         let f0 = if self.track_ok && pe_eh > 1.0 {
@@ -2045,7 +2097,6 @@ impl Centinel {
 
         let mut det = self.det_midi;
         let tgt;
-        let out;
 
         if loud_enough && f0 > 0.0 {
             let mut midi = self.fold_into_range(hz_to_midi(f0));
@@ -2122,14 +2173,12 @@ impl Centinel {
                 let c = self.apply_correction(midi, amount, transpose);
                 det = c.0;
                 tgt = c.1;
-                out = c.2;
             } else {
                 self.set_unity_phases(midi);
                 det = midi;
                 self.det_midi = midi;
                 tgt = nearest_scale_midi(midi, self.key, self.scale_pcs()) + transpose;
                 self.tgt_midi = tgt;
-                out = midi;
             }
         } else if loud_enough && self.armed && self.have_pitch {
             self.voiced = false;
@@ -2139,7 +2188,6 @@ impl Centinel {
             }
             det = self.locked_det;
             tgt = self.committed_tgt;
-            out = det;
         } else {
             self.voiced = false;
             self.unvoiced_n += 1;
@@ -2160,14 +2208,18 @@ impl Centinel {
             }
             tgt = nearest_scale_midi(det, self.key, self.scale_pcs()) + transpose;
             self.tgt_midi = tgt;
-            out = det;
         }
 
         self.viz_tick += 1;
         if self.viz_tick >= VIZ_EVERY {
             self.viz_tick = 0;
-            let o = if self.armed && self.voiced { out } else { det };
-            self.push_viz(det, tgt, o);
+            // what the retune is actually doing: the applied shift on top of the measured pitch
+            let (t, o) = if self.armed && self.voiced {
+                (self.nearest_tgt(det, transpose, None), det + self.rt_shift)
+            } else {
+                (tgt, det)
+            };
+            self.push_viz(det, t, o);
         }
     }
 
@@ -2188,27 +2240,34 @@ impl Centinel {
         let tracking = p.tracking as f64;
         let transpose = p.transpose as f64;
         self.speed_ms = js_max(0.0, p.speed as f64);
-        self.flex_cents = p.flex as f64;
+        self.flex = p.flex as f64;
         self.humanize = p.humanize as f64;
         self.vibrato = p.vibrato as f64;
         self.eff_speed_ms = self.effective_speed(self.speed_ms, self.humanize);
         self.formant = p.formant as f64;
 
-        let spd = self.eff_speed_ms;
-        let mut ratio_alpha = 1.0;
-        if spd >= 0.5 {
-            let tau = js_max(1.0, (spd / 1000.0) * sr);
-            ratio_alpha = 1.0 - m::exp(-1.0 / tau);
-        }
-        let slew_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, 0.0005 * sr));
         let formant_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, (FORMANT_XFADE_MS / 1000.0) * sr));
         let dt_ms = 1000.0 / sr;
         let vo_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, (VOICE_GATE_MS / 1000.0) * sr));
-        let soft = self.soft_ratio_chase();
-        let want_alpha = if soft && spd >= 0.5 {
-            1.0 - m::exp(-1.0 / js_max(1.0, (spd / 1000.0) * sr))
-        } else {
-            1.0
+        let rt_alpha = {
+            let h = js_max(0.0, js_min(1.0, self.humanize));
+            let sus = if self.pitch_vel < HUMANIZE_STEADY_VEL {
+                js_max(
+                    0.0,
+                    js_min(
+                        1.0,
+                        (self.note_age_ms - HUMANIZE_SUSTAIN_MS) / HUMANIZE_RAMP_MS,
+                    ),
+                )
+            } else {
+                0.0
+            };
+            let tau_ms = RETUNE_TAU_PER_MS * self.speed_ms * (1.0 + HUMANIZE_TAU_GAIN * h * sus);
+            if tau_ms < 0.5 {
+                1.0
+            } else {
+                1.0 - m::exp(-1.0 / ((tau_ms / 1000.0) * sr))
+            }
         };
 
         for i in 0..in_l.len() {
@@ -2238,111 +2297,19 @@ impl Centinel {
                         self.cold_start = false;
                     }
                 }
-                // Read-position alignment: the splice reads audio ~`splice_delay` samples old, so
-                // the ratio's denominator is the period measured *there*, and the want is the one
-                // decided `WANT_DELAY` samples ago — decisions keep a lookahead of
-                // `splice_delay − WANT_DELAY` (~17 ms), about one Retune Speed, so glides land
-                // on time. (The JS applied the newest input's period to 23 ms-old audio: every
-                // transition swung the wrong way first.)
-                let rd = wrap_idx(self.cbiwr as i64 - m::js_round(self.splice_delay) as i64, N);
-                let in_hz_read = if self.pe_ring[rd] > 1.0 {
-                    sr / self.pe_ring[rd]
-                } else {
-                    self.inphinc * sr
-                };
-                let det_read = hz_to_midi(in_hz_read);
-                if soft && !self.onset_unity && self.track_ok {
-                    self.audible_want += (self.want_tgt - self.audible_want) * want_alpha;
-                }
-                self.want_ring[self.cbiwr] = self.sounding_want();
-                self.nat_ring[self.cbiwr] = self.natural_tgt;
-                let wd = wrap_idx(self.cbiwr as i64 - WANT_DELAY as i64, N);
-                let (want_read, nat_read) = (self.want_ring[wd], self.nat_ring[wd]);
-                if !self.onset_unity && self.track_ok {
-                    let mut ra = if (det_read + transpose - want_read).abs() > CORR_MAX_SEMI {
-                        1.0
-                    } else {
-                        midi_to_hz(want_read) / js_max(1e-12, in_hz_read)
-                    };
-                    if ra < FACT_MIN {
-                        ra = FACT_MIN;
-                    }
-                    if ra > FACT_MAX {
-                        ra = FACT_MAX;
-                    }
-                    self.r_star = ra;
-                    self.corr_midi = want_read;
-                }
                 if self.onset_unity {
-                    self.phincfact = 1.0;
-                    self.phinc_slew = 1.0;
                     self.onset_unity_ms += 1000.0 / sr;
-                    let splice_ready = self.onset_unity_ms >= ONSET_SPLICE_MS;
-                    let timed_out = self.onset_unity_ms >= ONSET_UNITY_MAX_MS;
-                    if splice_ready || timed_out {
+                    if self.onset_unity_ms >= ONSET_SPLICE_MS
+                        || self.onset_unity_ms >= ONSET_UNITY_MAX_MS
+                    {
                         self.onset_unity = false;
-                        let in_hz = midi_to_hz(self.locked_det);
-                        let mut r = midi_to_hz(self.committed_want) / js_max(1e-12, in_hz);
-                        if r < FACT_MIN {
-                            r = FACT_MIN;
-                        }
-                        if r > FACT_MAX {
-                            r = FACT_MAX;
-                        }
-                        self.r_star = r;
-                        self.phincfact = r;
-                        self.phinc_slew = r;
                     }
-                } else if !self.track_ok {
-                    if self.hop_land_active() && soft {
-                        self.phincfact = self.r_star;
-                        self.phinc_slew += (self.phincfact - self.phinc_slew) * slew_alpha;
-                        self.phinc_slew = Self::guard_ratio(
-                            in_hz_read,
-                            self.phinc_slew,
-                            det_read,
-                            self.corr_midi,
-                            nat_read,
-                        );
-                    }
-                } else {
-                    let cur = js_max(1e-6, self.phincfact);
-                    if spd < 0.5 || soft {
-                        self.phincfact = self.r_star;
-                    } else {
-                        let ratio_cents = (1200.0 * m::log(self.r_star / cur)) / LN_2;
-                        if ratio_cents.abs() > WITHIN_NOTE_SOFT_CENTS {
-                            self.phincfact = self.r_star;
-                        } else {
-                            self.phincfact += (self.r_star - self.phincfact) * ratio_alpha;
-                        }
-                    }
-                    if (self.phincfact - self.r_star) * (cur - self.r_star) < 0.0 {
-                        self.phincfact = self.r_star;
-                    }
-                    self.phincfact = Self::guard_ratio(
-                        in_hz_read,
-                        self.phincfact,
-                        det_read,
-                        self.corr_midi,
-                        nat_read,
-                    );
-                    self.phinc_slew += (self.phincfact - self.phinc_slew) * slew_alpha;
-                    self.phinc_slew = Self::guard_ratio(
-                        in_hz_read,
-                        self.phinc_slew,
-                        det_read,
-                        self.corr_midi,
-                        nat_read,
-                    );
                 }
                 if !(self.inphinc > 1e-6) || !(self.inphinc < 0.5) {
                     self.inphinc = AREF / sr;
                 }
             } else {
-                self.phinc_slew = 1.0;
-                self.phincfact = 1.0;
-                self.r_star = 1.0;
+                self.rt_c = 0.0;
                 self.reset_cycle_splice();
                 self.note_age_ms = 0.0;
                 self.in_run = false;
@@ -2362,12 +2329,7 @@ impl Centinel {
             }
 
             let (out_ll, out_rr) = if self.on {
-                let splice_rate =
-                    if !self.armed || self.onset_unity || self.edge_quiet || !self.track_ok {
-                        1.0
-                    } else {
-                        self.phinc_slew
-                    };
+                let splice_rate = self.retune_rate(transpose, amount, rt_alpha);
                 let rd = wrap_idx(
                     self.cbiwr as i64 - m::js_round(self.splice_delay) as i64
                         + js_min(VOICE_LOOK as f64, m::js_round(self.splice_delay)) as i64,

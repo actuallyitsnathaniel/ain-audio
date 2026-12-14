@@ -16,6 +16,7 @@ import { dirname, resolve } from "node:path";
 import { chromium } from "playwright";
 import { isInsideTmp, pruneTmp } from "./centinel-tmp.mjs";
 
+// Pro 11 units (Dec 2026): tracking 1–100 (50 default), vibrato ±12, flex 0–100.
 const PRESETS = {
   pop: {
     speed: 20,
@@ -25,7 +26,7 @@ const PRESETS = {
     amount: 1,
     // Patent cycle-splice + LPC formant preserve (not PSOLA).
     formant: 0.85,
-    tracking: 1,
+    tracking: 50,
     mix: 1,
     transpose: 0,
     key: 9,
@@ -39,7 +40,7 @@ const PRESETS = {
     vibrato: 0,
     amount: 0.85,
     formant: 0.35,
-    tracking: 0.32,
+    tracking: 84,
     mix: 1,
     transpose: 0,
     key: 9,
@@ -50,10 +51,10 @@ const PRESETS = {
     speed: 120,
     flex: 0,
     humanize: 0.35,
-    vibrato: 0.15,
+    vibrato: 1.8,
     amount: 1,
     formant: 1,
-    tracking: 1,
+    tracking: 50,
     mix: 1,
     transpose: 0,
     key: 9,
