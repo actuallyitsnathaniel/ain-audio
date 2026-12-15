@@ -39,6 +39,10 @@ fn main() {
     };
     let mut d = Centinel::new(sr as f64);
     d.set_key(9.0);
+    // CEN_SCALE=3 → chromatic (Scale::from_index); default A major
+    if let Some(i) = std::env::var("CEN_SCALE").ok().and_then(|v| v.parse().ok()) {
+        d.set_scale(ain_centinel::Scale::from_index(i));
+    }
     d.set_viz(false);
     let m = n / 128 * 128;
     let (mut ol, mut or) = (vec![0.0f32; m], vec![0.0f32; m]);
