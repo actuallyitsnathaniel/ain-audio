@@ -120,7 +120,7 @@ samples for the cepstral LPC, the LPC polynomial rebuilt twice per sample) — t
 reproduced JS bugs (NaN harmonic re-seed at 450–520 Hz, no-op ±cycle phase alignment) are the
 refinement PRs. Accuracy refinement **done ✅** (`g7a-align`: ratio from the period at the splice
 read position, 256-sample target delay, both bugs fixed) — median distance to the Auto-Tune
-reference 18 → 8¢. Consonant pass-through **done ✅** (`g7b-voicing`: unvoiced gate, confirmed onsets/leaps). Retune fitted to Auto-Tune Pro 11 **done ✅** (`g7d-autotune`: within 0.2¢ median of Pro 11 at Retune 20; Pro 11 knob units). Formant path **redesigned ✅** (`g7c-formant`: f64 real FFT, pitch-tied lifter, wet envelope = dry warped by the splice rate, lattice filters) — formants held to ±0.7% under ±4 st (were ×1.39 at +4), 10.9× → 19.8× realtime; then 2.6 retired the JS processors (done ✅).
+reference 18 → 8¢. Consonant pass-through **done ✅** (`g7b-voicing`: unvoiced gate, confirmed onsets/leaps). Retune fitted to Auto-Tune Pro 11 **done ✅** (`g7d-autotune`: within 0.2¢ median of Pro 11 at Retune 20; Pro 11 knob units); Pro 11's Throat Length, Detune and a calibrated Natural Vibrato **done ✅** (`g7e-throat-detune`). Formant path **redesigned ✅** (`g7c-formant`: f64 real FFT, pitch-tied lifter, wet envelope = dry warped by the splice rate, lattice filters) — formants held to ±0.7% under ±4 st (were ×1.39 at +4), 10.9× → 19.8× realtime; then 2.6 retired the JS processors (done ✅).
 
 | # | Task | Done when |
 | --- | --- | --- |

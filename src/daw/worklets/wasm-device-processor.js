@@ -144,6 +144,8 @@ const DEVICES = {
       { name: "tracking", defaultValue: 50, minValue: 1, maxValue: 100, automationRate: "k-rate" },
       { name: "formant", defaultValue: 0, minValue: 0, maxValue: 1, automationRate: "k-rate" },
       { name: "transpose", defaultValue: 0, minValue: -12, maxValue: 12, automationRate: "k-rate" },
+      { name: "throat", defaultValue: 100, minValue: 50, maxValue: 180, automationRate: "k-rate" },
+      { name: "detune", defaultValue: 440, minValue: 415.3, maxValue: 466.2, automationRate: "k-rate" },
     ],
     initConfig: true,
     // key wraps to 0–11; any scale string (unknown → major); customPcs

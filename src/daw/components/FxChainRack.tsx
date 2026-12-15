@@ -41,6 +41,14 @@ const TRACKING_TAPER = {
   toNorm: (v: number) => (100 - Math.min(100, Math.max(1, v))) / 99,
   fromNorm: (n: number) => 100 - 99 * n,
 };
+/** Linear on each side of a 12 o'clock value that isn't the range's midpoint. */
+const centerTaper = (lo: number, mid: number, hi: number) => ({
+  toNorm: (v: number) =>
+    v <= mid ? (0.5 * (Math.max(lo, v) - lo)) / (mid - lo) : 0.5 + (0.5 * (Math.min(hi, v) - mid)) / (hi - mid),
+  fromNorm: (n: number) => (n <= 0.5 ? lo + (n / 0.5) * (mid - lo) : mid + ((n - 0.5) / 0.5) * (hi - mid)),
+});
+const THROAT_TAPER = centerTaper(50, 100, 180);
+const DETUNE_TAPER = centerTaper(415.3, 440, 466.2);
 import { DeviceShell } from "./DeviceShell";
 import { openContextMenu } from "./context-menu-bus";
 import { ImpartialerHeatmap } from "./fx-viz/ImpartialerHeatmap";
@@ -1299,6 +1307,30 @@ function DevicePanel({
             disabled={!p.on}
             fmt={(v) => (v > 0 ? "+" : "") + Math.round(v)}
             tip="Transpose target in semitones — shift the whole correction map (±12)"
+          />
+          <Knob
+            value={p.throat ?? 100}
+            min={50}
+            max={180}
+            defaultValue={100}
+            taper={THROAT_TAPER}
+            onChange={(v) => set({ throat: Math.round(v) })}
+            label="throat"
+            disabled={!p.on}
+            fmt={(v) => String(Math.round(v))}
+            tip="Throat Length, as Auto-Tune Pro 11 (50–180, 100 at 12 o'clock): a longer throat lowers the formants (deeper, darker), a shorter one raises them. Works through Formant, so turn Formant up."
+          />
+          <Knob
+            value={p.detune ?? 440}
+            min={415.3}
+            max={466.2}
+            defaultValue={440}
+            taper={DETUNE_TAPER}
+            onChange={(v) => set({ detune: Math.round(v * 10) / 10 })}
+            label="detune"
+            disabled={!p.on}
+            fmt={(v) => v.toFixed(1) + "Hz"}
+            tip="Detune, as Auto-Tune Pro 11: the A the scale is tuned to (415.3–466.2 Hz, ±100 ¢; 440 at 12 o'clock). Match a band or track that isn't at A = 440."
           />
           <div className="flex flex-col gap-1 self-center">
             <FxChip

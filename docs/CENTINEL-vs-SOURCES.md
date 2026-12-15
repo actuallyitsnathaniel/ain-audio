@@ -51,8 +51,21 @@ Interactive companions (open beside chat):
 > model, reading the period 512 samples later (where the analysis window was centred).
 > Distance to Pro 11 (median / p90): Retune 0 1.5/13.0 → 0.16/2.1¢; 20 1.0/8.1 → 0.15/3.0¢;
 > 50 0.8/14.2 → 0.37/3.1¢; Flex 50 0.10/2.5¢; Flex 100 exact. Knobs now use Pro 11's units and
-> layout (Retune 400→0 on a cubic curve, Tracking 100→1, Natural Vibrato ±12). Natural Vibrato
-> isn't calibrated yet (needs renders at ±12).
+> layout (Retune 400→0 on a cubic curve, Tracking 100→1, Natural Vibrato ±12).
+>
+> **`g7e-throat-detune`:** the remaining Pro 11 controls. **Natural Vibrato** calibrated from
+> Pro 11 renders at ±12 (Chromatic, Retune 20): +12 multiplies the sung vibrato depth by 2.11,
+> −12 by 0.92 — lopsided, 6.49 dB vs 0.72 dB per 12 units. Centinel applies that gain to the
+> *sung* vibrato (pitch minus its 150 ms centre) before the retune, and picks the target note
+> from the unboosted pitch, so a boosted swing can't flip notes. **Throat Length** (50–180,
+> 100 = neutral) scales formants by 100/throat through the envelope warp. It works with Formant
+> at 0 and never goes through the preserve gate: the splice output is whitened by its own
+> envelope and re-shaped between "wet + throat" (preserve closed) and "dry + throat" (open), so
+> the move holds through vibrato. A first cut fed Throat through the gate; under vibrato the gate
+> opened and closed several times a second, and the formants flickered (an audible phaser).
+> **Detune** (415.3–466.2 Hz, 440 = neutral) shifts the scale grid by 12·log2(A/440) st.
+> Precision specs: vibrato ×0.92/×2.11, detune 446.2 → +24.17¢ and 433 → −27.82¢ (±0.6¢),
+> throat 120/80 → ×0.849/×1.240 formants (ideal ×0.833/×1.25).
 
 ## Strategy (locked in)
 

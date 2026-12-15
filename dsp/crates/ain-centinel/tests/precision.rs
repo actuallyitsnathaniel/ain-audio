@@ -483,8 +483,10 @@ fn flex_window_matches_pro11() {
 }
 
 #[test]
-fn natural_vibrato_shrinks_and_exaggerates() {
-    let x = tone(3.0, |t| 61.0 + 0.3 * (2.0 * PI * 5.5 * t).sin());
+fn natural_vibrato_matches_pro11() {
+    // Pro 11 at Retune 20 (C#4 ±25 ¢ and ±40 ¢): +12 deepens the vibrato ×2.11 over 0, −12 only
+    // to ×0.92 — the knob is lopsided
+    let x = tone(3.0, |t| 61.0 + 0.4 * (2.0 * PI * 5.5 * t).sin());
     let depth = |nv: f32| {
         let y = run_with(
             &x,
@@ -499,8 +501,115 @@ fn natural_vibrato_shrinks_and_exaggerates() {
         vib_depth(&track(&y, 61.0, 1.0, 2.8))
     };
     let (minus, zero, plus) = (depth(-12.0), depth(0.0), depth(12.0));
-    println!("Natural Vibrato −12 / 0 / +12 dB: {minus:.1} / {zero:.1} / {plus:.1}¢");
-    // ±12 dB = ×0.25 / ×4 of the vibrato the retune leaves
-    assert!(minus < 0.35 * zero, "{minus} vs {zero}");
-    assert!(plus > 3.0 * zero && plus < 5.0 * zero, "{plus} vs {zero}");
+    println!(
+        "Natural Vibrato −12 / 0 / +12: {minus:.1} / {zero:.1} / {plus:.1}¢ (×{:.2} / ×{:.2}; Pro 11 ×0.92 / ×2.11)",
+        minus / zero,
+        plus / zero
+    );
+    assert!((minus / zero - 0.92).abs() < 0.05, "{}", minus / zero);
+    assert!((plus / zero - 2.11).abs() < 0.15, "{}", plus / zero);
+}
+
+#[test]
+fn detune_moves_the_tuning_grid() {
+    // A3 +30¢ in A major: at A = 446.2 Hz (+24.2¢) it lands on A3 +24.2¢; at 433 Hz (−27.8¢)
+    // on A3 −27.8¢
+    let x = tone(2.0, |_| 57.3);
+    for detune in [446.2f32, 433.0] {
+        let want = 1200.0 * (detune as f64 / 440.0).log2();
+        let y = run_with(
+            &x,
+            &Params {
+                speed: 20.0,
+                detune,
+                humanize: 0.0,
+                formant: 0.0,
+                ..Params::default()
+            },
+        );
+        let c = track(&y, 57.0, 1.2, 1.9);
+        let mean = c.iter().sum::<f64>() / c.len() as f64;
+        println!("Detune {detune} Hz: A3+30¢ lands at {mean:+.2}¢ (grid {want:+.2}¢)");
+        assert!((mean - want).abs() < 0.6, "{mean} vs {want}");
+    }
+}
+
+/// The [`vowel`] /a/ with its pitch following `pitch(t)` (MIDI).
+fn vowel_moving(secs: f64, pitch: impl Fn(f64) -> f64) -> Vec<f32> {
+    let env = |f: f64| {
+        [(700.0, 80.0), (1220.0, 90.0), (2600.0, 120.0)]
+            .iter()
+            .map(|&(fc, bw): &(f64, f64)| {
+                let (a, b) = ((f * f - fc * fc) / (bw * fc), f / fc);
+                1.0 / (a * a + b * b).sqrt().max(1e-3)
+            })
+            .sum::<f64>()
+    };
+    let mut ph = 0.0f64;
+    (0..(secs * SR) as usize)
+        .map(|i| {
+            let f0 = midi_hz(pitch(i as f64 / SR));
+            ph += 2.0 * PI * f0 / SR;
+            let nh = (5000.0 / f0) as usize;
+            let (mut v, mut norm) = (0.0, 0.0);
+            for h in 1..=nh {
+                let a = env(h as f64 * f0) / h as f64;
+                norm += a;
+                v += a * (h as f64 * ph + (h - 1) as f64 * 0.7).sin();
+            }
+            (0.3 * v / norm) as f32
+        })
+        .collect()
+}
+
+#[test]
+fn throat_length_holds_through_vibrato() {
+    // Throat moves formants whether or not formant preserve is engaged: with vibrato the
+    // preserve gate opens and closes, and the throat move must not come and go with it (that
+    // flicker sounded like a phaser). Formant 0 here: Throat alone.
+    let x = vowel_moving(2.5, |t| 57.0 + 0.4 * (2.0 * PI * 5.5 * t).sin());
+    let y = run_with(
+        &x,
+        &Params {
+            speed: 20.0,
+            formant: 0.0,
+            throat: 80.0,
+            humanize: 0.0,
+            ..Params::default()
+        },
+    );
+    let ks: Vec<f64> = (0..14)
+        .map(|i| {
+            let s = ((0.9 + 0.1 * i as f64) * SR) as usize;
+            formant_warp(&x[s..s + 2048], &y[s..s + 2048])
+        })
+        .collect();
+    let m = ks.iter().sum::<f64>() / ks.len() as f64;
+    let lo = ks.iter().cloned().fold(f64::MAX, f64::min);
+    println!("Throat 80 under vibrato: ×{m:.3} (want ×1.25), lowest slice ×{lo:.3}");
+    assert!((m - 1.25).abs() < 0.1, "mean {m}");
+    assert!(lo > 1.15, "a slice fell back toward ×1: {lo}");
+}
+
+#[test]
+fn throat_length_scales_formants() {
+    // in-tune /a/ with Formant 1: Throat 120 → formants ×100/120, Throat 80 → ×100/80
+    let x = vowel(2.0, 57.0);
+    let seg = |v: &[f32]| v[(1.3 * SR) as usize..(1.3 * SR) as usize + 2048].to_vec();
+    for throat in [120.0f32, 80.0] {
+        let y = run_with(
+            &x,
+            &Params {
+                speed: 20.0,
+                formant: 1.0,
+                throat,
+                humanize: 0.0,
+                ..Params::default()
+            },
+        );
+        let k = formant_warp(&seg(&x), &seg(&y));
+        let want = 100.0 / throat as f64;
+        println!("Throat {throat}: formants ×{k:.3} (want ×{want:.3})");
+        assert!((k - want).abs() < 0.03, "{k} vs {want}");
+    }
 }

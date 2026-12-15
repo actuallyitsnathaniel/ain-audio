@@ -61,8 +61,13 @@ Flex window × Amount, through a one-pole low-pass with τ = 1.68 × **Retune Sp
 0 = instant); rate = 2^((correction + Transpose + Natural Vibrato term) / 12). Vibrato faster
 than τ passes partly, exactly as Pro 11's does. **Humanize** stretches τ (up to ×3.5) on steady
 sustains only. **Flex** (0–100) is a window W = 200·(1 − Flex/100)² ¢: full correction within
-0.4·W, none beyond W. **Natural Vibrato** (±12) scales the vibrato left after the retune by
-10^(dB/20). **Tracking** (1–100, Pro 11's direction, 50 default) sets E/H acceptance. The note
+0.4·W, none beyond W. **Natural Vibrato** (±12, `g7e`, calibrated to Pro 11) scales the *sung*
+vibrato (pitch minus its 150 ms centre) before the retune: +12 → ×2.11, −12 → ×0.92 (6.49 /
+0.72 dB per 12 units); the target note is picked from the unscaled pitch. **Detune**
+(415.3–466.2 Hz) moves the scale grid by 12·log2(A/440) st. **Throat Length** (50–180, 100
+neutral) scales formants by 100/throat via the formant envelope warp, independent of Formant
+and of the preserve gate (shaping fades between wet+throat and dry+throat, so the move is
+always fully on). **Tracking** (1–100, Pro 11's direction, 50 default) sets E/H acceptance. The note
 law (onsets, edges, unvoiced, leaps) still decides *when* to correct.
 Formant knob is LPC preserve amount after splice, not a PSOLA path switch.
 Preserve is gain-matched to the splice bed. Once open it stays through the
