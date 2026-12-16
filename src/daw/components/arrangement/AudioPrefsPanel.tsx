@@ -439,6 +439,15 @@ export function AudioPrefsPanel({
               </button>
               <button
                 type="button"
+                className={ctl + "px-2.5 " + onOff(prefs.monitorFx)}
+                disabled={!prefs.inputMonitor}
+                onClick={() => engine.setAudioPrefs({ monitorFx: !prefs.monitorFx })}
+                title="hear the armed track's effects while you record (not the master chain); the take still records dry"
+              >
+                through fx {prefs.monitorFx ? "on" : "off"}
+              </button>
+              <button
+                type="button"
                 className={ctl + "px-2 " + idle}
                 onClick={onClose}
                 title="close"
@@ -447,7 +456,10 @@ export function AudioPrefsPanel({
               </button>
             </div>
             <span className={cap}>
-              speakers can feedback — prefer headphones · bypasses FX/limiter
+              speakers can feedback — prefer headphones ·{" "}
+              {prefs.monitorFx
+                ? `through the track's fx, not master (+${engine.monitorFxLatencyMs()} ms) · records dry`
+                : "bypasses FX/limiter"}
             </span>
           </div>
         </>

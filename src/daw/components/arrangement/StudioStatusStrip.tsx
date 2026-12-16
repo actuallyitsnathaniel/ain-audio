@@ -104,7 +104,7 @@ export function StudioStatusStrip({
         <span className="text-dim">~{eng.effectiveLatencyMs()} ms</span>
         <span className="text-faint">·</span>
         <span className="text-dim">
-          mon {eng.audioPrefs.inputMonitor ? "on" : "off"}
+          mon {eng.audioPrefs.inputMonitor ? (eng.audioPrefs.monitorFx ? "fx" : "on") : "off"}
         </span>
         <span className="text-faint">·</span>
         <span className="text-dim">store {store}</span>

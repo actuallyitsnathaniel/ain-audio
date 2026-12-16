@@ -86,6 +86,8 @@ jobs:
       - run: npm run check:fx-dispose
       - run: npm run check:record-arming
       - run: npm run check:arrangement-persist
+      # live input monitored through a copy of the armed track's devices (not the master chain)
+      - run: npm run check:monitor-fx
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
       # (tolerance-based — CI's Chromium differs from the one the golden was made with)
       - run: npm run dsp:golden

@@ -147,6 +147,12 @@ export type AudioPrefs = {
   latencyMs: number;
   inputMonitor: boolean;
   /**
+   * Monitor through the armed track's FX (and the master chain) instead of the dry, zero-FX
+   * bus. You hear the track as it will sound, plus its devices' latency — pair with low-latency
+   * devices. The take still records dry.
+   */
+  monitorFx: boolean;
+  /**
    * Per-note voice randomness: osc start-phase jitter (voices.phase) + sample
    * preset humanize detune. Default off so MIDI/arrangement hits are identical.
    */
@@ -161,6 +167,7 @@ const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   latencyMode: "auto",
   latencyMs: 0,
   inputMonitor: false,
+  monitorFx: false,
   voiceHumanize: false,
 };
 
@@ -193,6 +200,7 @@ function loadAudioPrefs(): AudioPrefs {
           ? Math.max(0, Math.min(500, Math.round(p.latencyMs)))
           : 0,
       inputMonitor: !!p.inputMonitor,
+      monitorFx: p.monitorFx === true,
       // absent key (old prefs) → false so existing users get deterministic voicing
       voiceHumanize: p.voiceHumanize === true,
     };
@@ -2608,6 +2616,14 @@ class AudioEngine {
   private _recProc: ScriptProcessorNode | null = null; // fallback if worklet fails
   private _recSink: GainNode | null = null; // mute sink so the processor runs
   private _monitorGain: GainNode | null = null; // live input → monitorBus
+  /**
+   * Monitor through FX: a monitor-only copy of the armed track's devices (live input → copy →
+   * fader/pan → monitorBus). It skips the master chain, whose STFT devices keep their delay even
+   * when bypassed (~119 ms), and track PDC; mirrored from the track on every device change.
+   */
+  private _monitorChain: FxChain | null = null;
+  private _monitorFxTrack: string | null = null;
+  private _monitorPan: StereoPannerNode | null = null;
   private _monitorNodes: AudioNode[] = []; // splitter/merger/gains for channel fold
   private _recChunks: Float32Array[][] = []; // each callback: per-channel copies
   /** Live waveform bins while capturing (max-abs per hop) — Timeline draws these. */
@@ -2778,6 +2794,19 @@ class AudioEngine {
     return Math.round(Math.max(bufMs + base + out, reported + bufMs));
   }
 
+  /**
+   * What monitoring through FX adds on top of the browser's own output path (ms): the armed
+   * track's device latency (the monitor path skips the master chain). 0 when nothing is armed.
+   */
+  monitorFxLatencyMs(): number {
+    const c = this.ctx;
+    const t = this.armedAudioTrack();
+    if (!c || !t) return 0;
+    const sr = c.sampleRate;
+    const track = this._arrStrips[t.id]?.fx.latencySamples(sr) ?? 0;
+    return Math.round((track / sr) * 1000 * 10) / 10;
+  }
+
   effectiveLatencyMs(): number {
     return this.audioPrefs.latencyMode === "manual"
       ? Math.max(0, this.audioPrefs.latencyMs)
@@ -2803,6 +2832,7 @@ class AudioEngine {
       this.audioPrefs.latencyMs = Math.max(0, Math.min(500, Math.round(partial.latencyMs)));
     if (partial.inputMonitor !== undefined)
       this.audioPrefs.inputMonitor = !!partial.inputMonitor;
+    if (partial.monitorFx !== undefined) this.audioPrefs.monitorFx = !!partial.monitorFx;
     if (partial.voiceHumanize !== undefined)
       this.audioPrefs.voiceHumanize = !!partial.voiceHumanize;
     this.persistAudioPrefs();
@@ -2813,6 +2843,7 @@ class AudioEngine {
     const bufChanged = prev.bufferSize !== this.audioPrefs.bufferSize;
     const monChanged =
       prev.inputMonitor !== this.audioPrefs.inputMonitor ||
+      prev.monitorFx !== this.audioPrefs.monitorFx ||
       prev.inputChannels !== this.audioPrefs.inputChannels;
 
     if (outputChanged) void this.applyOutputSink();
@@ -3133,6 +3164,10 @@ class AudioEngine {
     }
     this._monitorNodes = [];
     this._monitorGain = null;
+    this._monitorChain?.dispose();
+    this._monitorChain = null;
+    this._monitorFxTrack = null;
+    this._monitorPan = null;
     const t = this.armedAudioTrack();
     if (!t || !this._inputStream) return;
     this.ensureInputSource();
@@ -3183,7 +3218,37 @@ class AudioEngine {
 
     // Audible path — low-latency bus only when monitor is enabled.
     const bus = this.nodes?.monitorBus;
-    if (this.audioPrefs.inputMonitor && bus) {
+    if (this.audioPrefs.inputMonitor && this.audioPrefs.monitorFx && bus) {
+      // through a monitor-only copy of the track's devices; the take still records dry
+      const monIn = c.createGain();
+      const monOut = c.createGain();
+      const chain = new FxChain(c, monIn, monOut);
+      chain.setDevices((t.devices || []).map((d) => structuredClone(d)));
+      chain.applyAll(this.bpm);
+      const hear = c.createGain();
+      hear.gain.value = t.vol * this.trackGain(t);
+      const pan = c.createStereoPanner();
+      pan.pan.value = t.pan;
+      fold.connect(monIn);
+      monOut.connect(hear);
+      hear.connect(pan);
+      pan.connect(bus);
+      this._monitorNodes.push(monOut, hear, pan);
+      this._monitorGain = hear;
+      this._monitorChain = chain;
+      this._monitorFxTrack = t.id;
+      this._monitorPan = pan;
+      // WASM devices need their worklet registered first: rebuild the copy once it is
+      const wasm = (t.devices || []).some((d) =>
+        ["impartialer", "speccomp", "centinel", "cliplim"].includes(d.type),
+      );
+      if (wasm)
+        void this.ensureSpectralWorklets().then((ok) => {
+          if (!ok || this._monitorChain !== chain) return;
+          chain.setDevices((t.devices || []).map((d) => structuredClone(d)));
+          chain.applyAll(this.bpm);
+        });
+    } else if (this.audioPrefs.inputMonitor && bus) {
       const hear = c.createGain();
       hear.gain.value = t.vol * this.trackGain(t);
       fold.connect(hear);
@@ -3974,6 +4039,12 @@ class AudioEngine {
   /** Recompute per-track ADC delays from live FX chain latencies. */
   private refreshTrackAdc() {
     if (!this.ctx) return;
+    // every track-device change lands here: keep the monitor copy in step (params re-apply in
+    // place; a structural change rebuilds it)
+    if (this._monitorChain && this._monitorFxTrack) {
+      const mt = this.arrangement.tracks.find((x) => x.id === this._monitorFxTrack);
+      if (mt) this._monitorChain.syncStates((mt.devices || []).map((d) => structuredClone(d)), this.bpm);
+    }
     const sr = this.ctx.sampleRate;
     const t = this.ctx.currentTime;
     let maxL = 0;
@@ -4105,6 +4176,9 @@ class AudioEngine {
         this.ctx.currentTime,
         0.02,
       );
+    // the armed track's fader also sets what you hear of yourself (either monitor path)
+    if (this._monitorGain && this.ctx && this.armedAudioTrack()?.id === id)
+      this._monitorGain.gain.setTargetAtTime(t.vol * this.trackGain(t), this.ctx.currentTime, 0.02);
     this.saveArr();
   }
   setTrackPan(id: string, pan: number) {
@@ -4115,6 +4189,8 @@ class AudioEngine {
     const s = this._arrStrips[id];
     if (s && this.ctx)
       s.pan.pan.setTargetAtTime(t.pan, this.ctx.currentTime, 0.02);
+    if (this._monitorPan && this._monitorFxTrack === id && this.ctx)
+      this._monitorPan.pan.setTargetAtTime(t.pan, this.ctx.currentTime, 0.02);
     this.saveArr();
   }
 

@@ -293,7 +293,9 @@ beat (unless still in count-in — today's rule) · capture never allocates on t
 **As-is** — `inputStatus: "idle" | "pending" | "live" | "denied" | "unsupported"`
 (`engine.ts:2467`), `_inputStream`, `_inputOpenGen` (generation counter cancels stale opens —
 good), auto-retry once without a pinned device on `NotFoundError`/`OverconstrainedError`
-(`openInput`, `engine.ts:2937-3000`). Monitor path is separate (`syncInputMonitor`).
+(`openInput`, `engine.ts:2937-3000`). Monitor path is separate (`syncInputMonitor`): off · dry (monitorBus) · through fx (a
+monitor-only copy of the armed track's chain → monitorBus); rebuilt on arm/prefs change, not a
+state of the input machine.
 
 **Target** — keep the shape (it's already nearly an FSM), make it a union and add `lost`:
 
