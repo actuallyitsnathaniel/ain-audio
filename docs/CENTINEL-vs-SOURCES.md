@@ -68,6 +68,14 @@ Interactive companions (open beside chat):
 > **Detune** (415.3–466.2 Hz, 440 = neutral) shifts the scale grid by 12·log2(A/440) st.
 > Precision specs: vibrato ×0.92/×2.11, detune 446.2 → +24.17¢ and 433 → −27.82¢ (±0.6¢),
 > throat 120/80 → ×0.849/×1.240 formants (ideal ×0.833/×1.25).
+>
+> **`g7f-note-law-cleanup`:** removed the pre-`g7d` want chase that still ran at detection rate
+> but no longer reached the audio: `effective_speed` / `soft_ratio_chase`, `audible_want`,
+> `want_tgt`, the old Natural Vibrato (`update_natural_vibrato`, ±1 units), `phincfact` /
+> `r_star` and their viz-only outputs (−241 lines). Kept what the retune still reads: the sticky
+> committed target (its changes reset the note age that Humanize and the dropout hold use),
+> pitch velocity, `in_run`, and the input phase increment. Bit-exact: 42 native renders across
+> settings and both scale modes, plus the goldens.
 
 ## Strategy (locked in)
 
