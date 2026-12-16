@@ -41,6 +41,22 @@ async function run(path, { blockWasm = false, legacyLs = false, foreign = false,
   await page.waitForFunction(() => !!window.__ainEngine, null, { timeout: 30000 });
   const res = await page.evaluate(async ({ base, foreign, device }) => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // Chrome can suspend a running context on its own (seen headless: a statechange to
+    // "suspended" with no suspend() call from the page). Resume until the clock really moves;
+    // returns how many resumes it took, so a flaky browser shows in the log, not as a DSP fail.
+    let resumes = 0;
+    const live = async (c) => {
+      for (let i = 0; i < 20; i++) {
+        if (c.state !== "running") {
+          resumes++;
+          await c.resume().catch(() => {});
+        }
+        const t0 = c.currentTime;
+        await sleep(50);
+        if (c.state === "running" && c.currentTime > t0) return true;
+      }
+      return false;
+    };
     const engine = window.__ainEngine;
     const ok = await engine.ensureSpectralWorklets();
     let ctx = engine.ensureCtx();
@@ -75,7 +91,14 @@ async function run(path, { blockWasm = false, legacyLs = false, foreign = false,
     osc.connect(hot).connect(nodes.in);
     nodes.out.connect(an).connect(mute).connect(ctx.destination);
     osc.start();
-    await sleep(device === "cliplim" ? 600 : 1200); // spectral: fill a 2048 frame + 3-frame viz cadence
+    const settle = device === "cliplim" ? 600 : 1200; // spectral: fill a 2048 frame + 3-frame viz cadence
+    let ran = await live(ctx);
+    await sleep(settle);
+    // dropped while settling: the analyser holds silence, so resume and settle again
+    if (ctx.state !== "running") {
+      ran = await live(ctx);
+      await sleep(settle);
+    }
     // several reads: a single analyser frame can land on a late block on a loaded machine
     const buf = new Float32Array(an.fftSize);
     let peak = 0;
@@ -84,10 +107,11 @@ async function run(path, { blockWasm = false, legacyLs = false, foreign = false,
       peak = Math.max(peak, buf.reduce((a, x) => Math.max(a, Math.abs(x)), 0));
       await sleep(100);
     }
+    ran = ran && ctx.state === "running";
     osc.stop();
     nodes.dispose();
     const legacyLeft = localStorage.getItem("ain-dsp");
-    return { ok, peak, vizN: nodes.viz?.n ?? 0, vizE: nodes.viz?.nE ?? 0, testOnWasm, stats: dw.dspStatus(), legacyLeft, ctxState: ctx.state, ctxTime: ctx.currentTime };
+    return { ok, peak, vizN: nodes.viz?.n ?? 0, vizE: nodes.viz?.nE ?? 0, testOnWasm, stats: dw.dspStatus(), legacyLeft, ctxState: ctx.state, ctxTime: ctx.currentTime, ran, resumes };
   }, { base, foreign, device });
   let notice = null;
   if (wantNotice) {
@@ -118,8 +142,11 @@ const expectPassthrough = (name, r) => {
   if (r.testOnWasm !== 0) fails.push(`${name}: device claims a WASM processor`);
   if (r.errors.length) fails.push(`${name}: page errors: ${r.errors.join("; ")}`);
 };
-const show = (tag, r) =>
-  console.log(tag.padEnd(12), JSON.stringify({ peak: +r.peak.toFixed(4), vizN: r.vizN, fetches: r.wasmFetches, ctx: r.ctxState, t: +(r.ctxTime ?? 0).toFixed(2), ...r.stats }));
+const show = (tag, r) => {
+  console.log(tag.padEnd(12), JSON.stringify({ peak: +r.peak.toFixed(4), vizN: r.vizN, fetches: r.wasmFetches, ctx: r.ctxState, t: +(r.ctxTime ?? 0).toFixed(2), resumes: r.resumes, ...r.stats }));
+  // a context that never ran measures silence: say so instead of blaming the device
+  if (!r.ran) fails.push(`${tag}: AudioContext never ran (state ${r.ctxState}, t ${(r.ctxTime ?? 0).toFixed(2)} after ${r.resumes} resumes) — browser-side, not DSP`);
+};
 const onWasm = (name, r) => {
   if (!(r.stats.loaded && r.testOnWasm === 1)) fails.push(`${name}: WASM path not taken`);
   if (!(r.vizN > 0)) fails.push(`${name}: no viz telemetry from the WASM processor`);
