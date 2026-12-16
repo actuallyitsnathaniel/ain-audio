@@ -148,29 +148,10 @@ const RETARGET_RAW_VEL_ST_S: f64 = 2.2;
 const ONSET_SPLICE_MS: f64 = 18.0;
 const ONSET_UNITY_MAX_MS: f64 = 260.0;
 const COLD_START_MS: f64 = 400.0;
-const VIB_LEAVE_SCALE: f64 = 0.5;
-const VIB_RESID_MAX_SEMI: f64 = 0.38;
-const VIB_RESID_SLEW_MS: f64 = 18.0;
-const VIB_GATE_FULL: f64 = 0.55;
-const VIB_GATE_SLEW_MS: f64 = 14.0;
 const HUMANIZE_SUSTAIN_MS: f64 = 100.0;
 const HUMANIZE_RAMP_MS: f64 = 120.0;
-const HUMANIZE_EXTRA_MS: f64 = 190.0;
 const COMMIT_FAST_MS: f64 = 40.0;
-const COMMIT_FAST_SPEED_MS: f64 = 8.0;
-const COMMIT_FAST_ISOLATED_FRAC: f64 = 0.7;
 const COMMIT_FAST_RUN_MS: f64 = 160.0;
-const COMMIT_FAST_RUN_FRAC: f64 = 0.85;
-const HUMANIZE_OFF_CENTER_CENTS: f64 = 8.0;
-const CENTER_LOCK_AGE_MS: f64 = 22.0;
-const CENTER_LOCK_SETTLE_CENTS: f64 = 32.0;
-const LOOSE_HOLD_LO_CENTS: f64 = 8.0;
-const LOOSE_HOLD_HI_CENTS: f64 = 55.0;
-const LOOSE_HOLD_SPEED_MS: f64 = 6.0;
-const STABLE_VEL_ST_S: f64 = 2.8;
-const SCOOP_VEL_ST_S: f64 = 4.5;
-const STABLE_PITCH_MS: f64 = 28.0;
-const VIB_CENTER_MS: f64 = 110.0;
 
 /// Scale presets (`config.scale`). `Custom` uses `set_custom_pcs`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -382,12 +363,6 @@ fn flex_window(abs_cents: f64, flex: f64) -> f64 {
     } else {
         (w - abs_cents) / (w - inner)
     }
-}
-
-fn pull_toward(det: f64, tgt: f64, amount: f64, flex: f64) -> f64 {
-    let err = tgt - det;
-    let amt = js_max(0.0, js_min(1.0, amount));
-    det + err * amt * flex_window(100.0 * err.abs(), flex)
 }
 
 fn nearest_midi_note(det: f64, notes: &[f64]) -> f64 {
@@ -615,9 +590,6 @@ pub struct Centinel {
     // ratio chain
     inphinc: f64,
     inphinc_tgt: f64,
-    phincfact: f64,
-    phinc_slew: f64,
-    r_star: f64,
 
     // splice
     splice_delay: f64,
@@ -675,16 +647,11 @@ pub struct Centinel {
     onset_unity: bool,
     onset_unity_ms: f64,
     det_midi: f64,
-    tgt_midi: f64,
-    out_midi: f64,
-    corr_midi: f64,
     locked_det: f64,
     period_samp: f64,
     period_midi: f64,
     track_ok: bool,
-    committed_want: f64,
     committed_tgt: f64,
-    natural_tgt: f64,
     have_pitch: bool,
     voiced: bool,
     stable: i32,
@@ -695,7 +662,6 @@ pub struct Centinel {
     edge_quiet: bool,
     edge_quiet_ms: f64,
     speed_ms: f64,
-    eff_speed_ms: f64,
     humanize: f64,
     /// Flex-Tune, Pro 11 units (0–100).
     flex: f64,
@@ -703,19 +669,12 @@ pub struct Centinel {
     formant: f64,
     note_age_ms: f64,
     in_run: bool,
-    vib_center: f64,
-    vib_semi_slew: f64,
-    vib_gate_slew: f64,
-    vib_offset: f64,
     pitch_vel: f64,
     signed_pitch_vel: f64,
     prev_raw_vel: f64,
     have_raw_vel: bool,
-    stable_pitch_ms: f64,
     cold_start: bool,
     cold_start_ms: f64,
-    audible_want: f64,
-    want_tgt: f64,
     viz_tick: u32,
     warmup: i64,
     detect_dt: f64,
@@ -813,9 +772,6 @@ impl Centinel {
             f_max: F_MAX_DEFAULT,
             inphinc: AREF / sr,
             inphinc_tgt: AREF / sr,
-            phincfact: 1.0,
-            phinc_slew: 1.0,
-            r_star: 1.0,
             splice_delay: N2 as f64,
             splice_init: false,
             splice_xf: 0.0,
@@ -861,16 +817,11 @@ impl Centinel {
             onset_unity: false,
             onset_unity_ms: 0.0,
             det_midi: 60.0,
-            tgt_midi: 60.0,
-            out_midi: 60.0,
-            corr_midi: 60.0,
             locked_det: 60.0,
             period_samp: 0.0,
             period_midi: 60.0,
             track_ok: false,
-            committed_want: 60.0,
             committed_tgt: 60.0,
-            natural_tgt: 60.0,
             have_pitch: false,
             voiced: false,
             stable: 0,
@@ -881,26 +832,18 @@ impl Centinel {
             edge_quiet: false,
             edge_quiet_ms: 0.0,
             speed_ms: 0.0,
-            eff_speed_ms: 0.0,
             humanize: 0.0,
             flex: 0.0,
             vibrato: 0.0,
             formant: 0.0,
             note_age_ms: 0.0,
             in_run: false,
-            vib_center: 60.0,
-            vib_semi_slew: 0.0,
-            vib_gate_slew: 0.0,
-            vib_offset: 0.0,
             pitch_vel: 0.0,
             signed_pitch_vel: 0.0,
             prev_raw_vel: 60.0,
             have_raw_vel: false,
-            stable_pitch_ms: 0.0,
             cold_start: false,
             cold_start_ms: 0.0,
-            audible_want: 60.0,
-            want_tgt: 60.0,
             viz_tick: 0,
             warmup: N as i64,
             detect_dt: DETECT_EVERY as f64 / sr,
@@ -1045,14 +988,10 @@ impl Centinel {
         self.have_raw_vel = false;
         self.pitch_vel = 0.0;
         self.signed_pitch_vel = 0.0;
-        self.stable_pitch_ms = 0.0;
         self.edge_quiet = false;
         self.edge_quiet_ms = 0.0;
         self.onset_unity = false;
         self.onset_unity_ms = 0.0;
-        self.phincfact = 1.0;
-        self.phinc_slew = 1.0;
-        self.r_star = 1.0;
         self.inphinc = 0.0;
         self.inphinc_tgt = 0.0;
         if clear_ring {
@@ -1064,19 +1003,8 @@ impl Centinel {
             self.lpc_reset();
         }
         self.det_midi = 60.0;
-        self.tgt_midi = 60.0;
-        self.out_midi = 60.0;
-        self.corr_midi = 60.0;
         self.locked_det = 60.0;
-        self.committed_want = 60.0;
         self.committed_tgt = 60.0;
-        self.natural_tgt = 60.0;
-        self.audible_want = 60.0;
-        self.want_tgt = 60.0;
-        self.vib_center = 60.0;
-        self.vib_semi_slew = 0.0;
-        self.vib_gate_slew = 0.0;
-        self.vib_offset = 0.0;
         if clear_ring {
             self.stop_period_track();
         } else {
@@ -1244,8 +1172,6 @@ impl Centinel {
                 self.locked_det = pm;
                 self.det_midi = pm;
                 self.committed_tgt = octave_lock(self.committed_tgt, pm);
-                self.audible_want = octave_lock(self.audible_want, pm);
-                self.want_tgt = octave_lock(self.want_tgt, pm);
             }
         }
         if self.eh_clarity < 0.4 {
@@ -1262,11 +1188,7 @@ impl Centinel {
         self.eh_clarity *= 0.5;
         self.eh_fail = 0;
         self.eh_hold_ms = 0.0;
-        if !keep_rate {
-            self.phincfact = 1.0;
-            self.phinc_slew = 1.0;
-            self.r_star = 1.0;
-        }
+        if !keep_rate {}
     }
 
     fn hop_land_active(&self) -> bool {
@@ -1863,54 +1785,6 @@ impl Centinel {
 
     // ───────── note law ─────────
 
-    fn soft_ratio_chase(&self) -> bool {
-        self.eff_speed_ms >= 0.5
-    }
-
-    fn effective_speed(&self, speed_ms: f64, humanize: f64) -> f64 {
-        let mut spd = js_max(0.0, speed_ms);
-        let frac = if self.in_run {
-            COMMIT_FAST_RUN_FRAC
-        } else {
-            COMMIT_FAST_ISOLATED_FRAC
-        };
-        let land_ms = js_max(COMMIT_FAST_SPEED_MS, spd * frac);
-        if !self.cold_start && self.note_age_ms < COMMIT_FAST_MS && spd > land_ms {
-            spd = land_ms;
-        }
-        let scooping = self.pitch_vel >= SCOOP_VEL_ST_S
-            || self.signed_pitch_vel.abs() >= RETARGET_RAW_VEL_ST_S;
-        if !scooping
-            && self.stable_pitch_ms >= STABLE_PITCH_MS
-            && self.note_age_ms >= CENTER_LOCK_AGE_MS
-        {
-            let err_c = (self.audible_want - self.committed_tgt).abs() * 100.0;
-            let settle_c = (self.want_tgt - self.audible_want).abs() * 100.0;
-            if (LOOSE_HOLD_LO_CENTS..=LOOSE_HOLD_HI_CENTS).contains(&err_c)
-                && settle_c <= CENTER_LOCK_SETTLE_CENTS
-                && spd > LOOSE_HOLD_SPEED_MS
-            {
-                spd = LOOSE_HOLD_SPEED_MS;
-            }
-        }
-        let h = js_max(0.0, js_min(1.0, humanize));
-        if h < 0.001 || self.note_age_ms <= HUMANIZE_SUSTAIN_MS {
-            return spd;
-        }
-        if scooping {
-            return spd;
-        }
-        let center_err_cents = (self.audible_want - self.committed_tgt).abs() * 100.0;
-        if center_err_cents > HUMANIZE_OFF_CENTER_CENTS {
-            return spd;
-        }
-        let sustain = js_min(
-            1.0,
-            (self.note_age_ms - HUMANIZE_SUSTAIN_MS) / HUMANIZE_RAMP_MS,
-        );
-        spd + h * sustain * HUMANIZE_EXTRA_MS
-    }
-
     /// The splice rate for this sample: Retune (one-pole on the correction), Flex window, Amount,
     /// Natural Vibrato and Transpose, from the pitch measured at the splice's read position.
     fn retune_rate(&mut self, transpose: f64, amount: f64, alpha: f64) -> f64 {
@@ -1983,13 +1857,8 @@ impl Centinel {
         tgt
     }
 
-    fn commit_want(&mut self, det: f64, amount: f64, transpose: f64) {
-        let tgt = self.nearest_tgt(det, transpose, None);
-        let want = pull_toward(det, tgt, amount, self.flex);
-        self.committed_want = want;
-        self.committed_tgt = tgt;
-        self.tgt_midi = tgt;
-        self.corr_midi = want;
+    fn commit_target(&mut self, det: f64, transpose: f64) {
+        self.committed_tgt = self.nearest_tgt(det, transpose, None);
     }
 
     fn sticky_retarget(&self, det: f64, transpose: f64) -> f64 {
@@ -2015,84 +1884,32 @@ impl Centinel {
         sticky
     }
 
-    fn update_natural_vibrato(&mut self, det: f64, dt_ms: f64) {
-        let mut resid = det - self.vib_center;
-        if resid > VIB_RESID_MAX_SEMI {
-            resid = VIB_RESID_MAX_SEMI;
-        } else if resid < -VIB_RESID_MAX_SEMI {
-            resid = -VIB_RESID_MAX_SEMI;
-        }
-        let slew_a = 1.0 - m::exp(-dt_ms / VIB_RESID_SLEW_MS);
-        self.vib_semi_slew += (resid - self.vib_semi_slew) * slew_a;
-        resid = self.vib_semi_slew;
-        let span = js_max(1e-6, VIB_RESID_MAX_SEMI);
-        let u = resid.abs() / span;
-        let gate_tgt = if u <= VIB_GATE_FULL {
-            1.0
-        } else {
-            js_max(0.0, 1.0 - (u - VIB_GATE_FULL) / (1.0 - VIB_GATE_FULL))
-        };
-        let gate_a = 1.0 - m::exp(-dt_ms / VIB_GATE_SLEW_MS);
-        self.vib_gate_slew += (gate_tgt - self.vib_gate_slew) * gate_a;
-        resid *= self.vib_gate_slew;
-        let v = self.vibrato;
-        let leave = VIB_LEAVE_SCALE;
-        let scale = if v >= 0.0 {
-            leave + v * (1.0 - leave)
-        } else {
-            leave * (1.0 + v)
-        };
-        self.vib_offset = resid * scale;
-    }
-
-    #[inline]
-    fn sounding_want(&self) -> f64 {
-        self.audible_want + self.vib_offset
-    }
-
     fn set_unity_phases(&mut self, midi: f64) {
         let hz = midi_to_hz(midi);
         let inc = hz / self.sr;
         self.inphinc_tgt = inc;
         self.inphinc = inc;
-        self.phincfact = 1.0;
-        self.phinc_slew = 1.0;
     }
-
-    fn seed_phases(&mut self, r_star: f64) {
-        let r = js_max(FACT_MIN, js_min(FACT_MAX, r_star));
-        self.r_star = r;
-        self.phincfact = r;
-        self.phinc_slew = r;
-    }
-
-    /// Returns `(det, tgt, out)` for the viz.
-    fn apply_correction(&mut self, raw_midi: f64, amount: f64, transpose: f64) -> (f64, f64, f64) {
+    /// The detection-rate note bookkeeping behind the retune: pitch velocity, the sticky
+    /// committed target (its changes reset the note age that Humanize and the dropout hold
+    /// read) and the input phase increment the retune falls back on. Returns `(det, tgt)`.
+    fn apply_correction(&mut self, raw_midi: f64, transpose: f64) -> (f64, f64) {
         let dt_ms = self.detect_dt * 1000.0;
         if !self.have_raw_vel {
             self.prev_raw_vel = raw_midi;
             self.have_raw_vel = true;
             self.pitch_vel = 0.0;
             self.signed_pitch_vel = 0.0;
-            self.stable_pitch_ms = 0.0;
         } else {
             let d_st = (raw_midi - self.prev_raw_vel) / js_max(1e-4, self.detect_dt);
             self.signed_pitch_vel += (d_st - self.signed_pitch_vel) * 0.4;
             self.pitch_vel += (d_st.abs() - self.pitch_vel) * 0.4;
             self.prev_raw_vel = raw_midi;
-            if self.pitch_vel < STABLE_VEL_ST_S {
-                self.stable_pitch_ms += dt_ms;
-            } else {
-                self.stable_pitch_ms = 0.0;
-            }
         }
         self.locked_det = raw_midi;
-        let det = self.locked_det;
+        let det = raw_midi;
         self.det_midi = det;
-        let vib_a = 1.0 - m::exp(-dt_ms / VIB_CENTER_MS);
-        self.vib_center += (det - self.vib_center) * vib_a;
 
-        let fresh = self.nearest_tgt(det, transpose, None);
         let tgt = if self.ever_locked {
             let t = self.sticky_retarget(det, transpose);
             if (t - self.committed_tgt).abs() >= 0.25 {
@@ -2101,44 +1918,18 @@ impl Centinel {
             }
             t
         } else {
-            fresh
+            self.nearest_tgt(det, transpose, None)
         };
-        let mut want = pull_toward(det, tgt, amount, self.flex);
-        let v = self.vibrato;
-        if v < -0.001 {
-            want += (tgt - want) * -v;
-        }
-        self.update_natural_vibrato(det, dt_ms);
         self.committed_tgt = tgt;
-        self.committed_want = want;
-        self.tgt_midi = tgt;
-        self.natural_tgt = fresh;
-        self.want_tgt = want;
         self.note_age_ms += dt_ms;
-        if !self.soft_ratio_chase() {
-            self.audible_want = want;
-        }
         let in_hz = if self.track_ok && self.period_samp > 1.0 {
             self.sr / self.period_samp
         } else {
             midi_to_hz(det)
         };
-        let sounding = self.sounding_want();
-        let out_hz = midi_to_hz(sounding);
-        let mut r_star = out_hz / js_max(1e-12, in_hz);
-        if r_star < FACT_MIN {
-            r_star = FACT_MIN;
-        }
-        if r_star > FACT_MAX {
-            r_star = FACT_MAX;
-        }
-        self.r_star = r_star;
         self.inphinc_tgt = in_hz / self.sr;
         self.inphinc = self.inphinc_tgt;
-        let out_midi = hz_to_midi(in_hz * self.phincfact);
-        self.out_midi = out_midi;
-        self.corr_midi = sounding;
-        (det, tgt, out_midi)
+        (det, tgt)
     }
 
     /// Mono analysis window: HP'd, ramp-weighted RMS over the last `N/2` samples.
@@ -2167,11 +1958,9 @@ impl Centinel {
         self.analysis_rms = m::sqrt(sum_sq / n as f64);
     }
 
-    fn low_rate(&mut self, amount: f64, tracking: f64, transpose: f64) {
+    fn low_rate(&mut self, tracking: f64, transpose: f64) {
         if self.warmup > 0 {
             self.warmup -= DETECT_EVERY as i64;
-            self.phincfact = 1.0;
-            self.phinc_slew = 1.0;
             return;
         }
         // Tracking in Pro 11's units, 1–100 (100 = relaxed): 50 is the old default (tight ε),
@@ -2225,9 +2014,7 @@ impl Centinel {
                     self.jump_pending = false;
                     self.locked_det = midi;
                     self.det_midi = midi;
-                    self.commit_want(midi, amount, transpose);
-                    self.audible_want = midi;
-                    self.want_tgt = midi;
+                    self.commit_target(midi, transpose);
                     self.stable = STABLE_NEED;
                 } else {
                     self.jump_pending = false;
@@ -2238,7 +2025,6 @@ impl Centinel {
                 if self.stable == 0 {
                     self.det_midi = midi;
                     self.locked_det = midi;
-                    self.corr_midi = midi;
                     self.stable = 1;
                 } else if (midi - self.det_midi).abs() <= 1.5 {
                     self.det_midi += (midi - self.det_midi) * 0.5;
@@ -2252,32 +2038,24 @@ impl Centinel {
                     self.have_pitch = true;
                     self.armed = true;
                     self.locked_det = midi;
-                    self.commit_want(midi, amount, transpose);
+                    self.commit_target(midi, transpose);
                     self.set_unity_phases(midi);
-                    self.seed_phases(1.0);
                     self.onset_unity = true;
                     self.onset_unity_ms = 0.0;
                     self.cold_start = true;
                     self.cold_start_ms = 0.0;
                     self.note_age_ms = 0.0;
                     self.in_run = false;
-                    self.vib_center = midi;
-                    self.vib_semi_slew = 0.0;
-                    self.vib_gate_slew = 0.0;
-                    self.vib_offset = 0.0;
-                    self.audible_want = midi;
-                    self.want_tgt = midi;
                     self.have_raw_vel = false;
                     self.pitch_vel = 0.0;
                     self.signed_pitch_vel = 0.0;
-                    self.stable_pitch_ms = 0.0;
                 }
             }
             self.voiced = true;
             self.unvoiced_n = 0;
             if self.armed {
                 self.ever_locked = true;
-                let c = self.apply_correction(midi, amount, transpose);
+                let c = self.apply_correction(midi, transpose);
                 det = c.0;
                 tgt = c.1;
             } else {
@@ -2285,7 +2063,6 @@ impl Centinel {
                 det = midi;
                 self.det_midi = midi;
                 tgt = nearest_scale_midi(midi, self.key, self.scale_pcs()) + transpose;
-                self.tgt_midi = tgt;
             }
         } else if loud_enough && self.armed && self.have_pitch {
             self.voiced = false;
@@ -2303,9 +2080,6 @@ impl Centinel {
             } else {
                 0
             };
-            self.phincfact = 1.0;
-            self.phinc_slew = 1.0;
-            self.r_star = 1.0;
             if self.unvoiced_n >= UNVOICED_DROP {
                 self.reset_correction_state(false);
             } else if self.unvoiced_n > 6 && !self.detection_mode {
@@ -2314,7 +2088,6 @@ impl Centinel {
                 self.eh_drop_lock();
             }
             tgt = nearest_scale_midi(det, self.key, self.scale_pcs()) + transpose;
-            self.tgt_midi = tgt;
         }
 
         self.viz_tick += 1;
@@ -2354,7 +2127,6 @@ impl Centinel {
             self.nv_gain_for = self.vibrato;
             self.nv_gain = nat_vib_gain(self.vibrato);
         }
-        self.eff_speed_ms = self.effective_speed(self.speed_ms, self.humanize);
         self.formant = p.formant as f64;
         self.throat = js_max(50.0, js_min(180.0, p.throat as f64));
         let a = js_max(415.3, js_min(466.2, p.detune as f64));
@@ -2390,7 +2162,7 @@ impl Centinel {
             self.cbi_l[self.cbiwr] = xl;
             self.cbi_r[self.cbiwr] = xr;
             if self.cbiwr.is_multiple_of(DETECT_EVERY) {
-                self.low_rate(amount, tracking, transpose);
+                self.low_rate(tracking, transpose);
             }
             self.eh_on_sample();
             self.pe_ring[self.cbiwr] = if self.track_ok { self.period_samp } else { 0.0 };
@@ -2432,7 +2204,6 @@ impl Centinel {
                 self.have_raw_vel = false;
                 self.pitch_vel = 0.0;
                 self.signed_pitch_vel = 0.0;
-                self.stable_pitch_ms = 0.0;
                 self.edge_quiet = false;
                 self.edge_quiet_ms = 0.0;
                 self.onset_unity = false;
