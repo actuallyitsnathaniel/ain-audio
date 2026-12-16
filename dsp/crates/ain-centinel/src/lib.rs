@@ -404,6 +404,43 @@ fn nearest_midi_note(det: f64, notes: &[f64]) -> f64 {
     best
 }
 
+/// Throat Length → formant scale, fitted to Auto-Tune Pro 11 bounces (Formant on, Retune 20,
+/// chromatic): flat around 100, steep only toward a short throat. Anchors are
+/// (ln(100/T), ln factor), medians over four vowels (and, at 50, an off-pitch run too):
+/// T 50 ×1.35, 80 ×1.04, 100 ×1, 120 ×0.99, 180 ×0.94; piecewise linear between, held past
+/// the ends. Not 100/T — that over-moves formants 4–10× next to Pro 11.
+const THROAT_FIT: [(f64, f64); 5] = [
+    (-0.587_786_664_902_119, -0.061_875_403_718_087_5), // 180 → ×0.94
+    (-0.182_321_556_793_954_6, -0.010_050_335_853_501_44), // 120 → ×0.99
+    (0.0, 0.0),                                         // 100 → ×1
+    (0.223_143_551_314_209_8, 0.039_220_713_153_281_3), // 80 → ×1.04
+    (LN_2, 0.300_104_592_450_338_3),                    // 50 → ×1.35 (ln 2)
+];
+
+fn throat_factor(throat: f64) -> f64 {
+    if throat == 100.0 {
+        return 1.0;
+    }
+    let u = m::log(100.0 / throat);
+    let (first, last) = (THROAT_FIT[0], THROAT_FIT[THROAT_FIT.len() - 1]);
+    let s = if u <= first.0 {
+        first.1
+    } else if u >= last.0 {
+        last.1
+    } else {
+        let mut s = 0.0;
+        for w in THROAT_FIT.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if u <= b.0 {
+                s = a.1 + (b.1 - a.1) * (u - a.0) / (b.0 - a.0);
+                break;
+            }
+        }
+        s
+    };
+    m::exp(s)
+}
+
 fn nearest_scale_midi(midi: f64, key: f64, pcs: &[f64]) -> f64 {
     let pc = ((midi % 12.0) + 12.0) % 12.0;
     let rel = (pc - key + 12.0) % 12.0;
@@ -1700,10 +1737,10 @@ impl Centinel {
         }
         // dry, then wet (warped): power spectrum → autocorrelation → Levinson. Commit only if
         // both fit, so the pair always comes from the same envelope.
-        // pass 0: the preserve target — the dry one, formants scaled by 100 / Throat Length;
+        // pass 0: the preserve target — the dry one, formants scaled by `throat_factor`;
         // pass 1: the wet one, warped by the splice rate (what the splice output is whitened by);
         // pass 2 (Throat ≠ 100 only): the wet one with the throat's move too
-        let throat_k = 100.0 / self.throat;
+        let throat_k = throat_factor(self.throat);
         let passes = if throat_k == 1.0 { 2 } else { 3 };
         for pass in 0..passes {
             let warp = match pass {

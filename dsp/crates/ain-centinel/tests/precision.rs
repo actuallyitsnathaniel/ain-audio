@@ -573,7 +573,7 @@ fn throat_length_holds_through_vibrato() {
         &Params {
             speed: 20.0,
             formant: 0.0,
-            throat: 80.0,
+            throat: 50.0,
             humanize: 0.0,
             ..Params::default()
         },
@@ -586,9 +586,9 @@ fn throat_length_holds_through_vibrato() {
         .collect();
     let m = ks.iter().sum::<f64>() / ks.len() as f64;
     let lo = ks.iter().cloned().fold(f64::MAX, f64::min);
-    println!("Throat 80 under vibrato: ×{m:.3} (want ×1.25), lowest slice ×{lo:.3}");
-    assert!((m - 1.25).abs() < 0.1, "mean {m}");
-    assert!(lo > 1.15, "a slice fell back toward ×1: {lo}");
+    println!("Throat 50 under vibrato: ×{m:.3} (want ×1.35), lowest slice ×{lo:.3}");
+    assert!((m - 1.35).abs() < 0.1, "mean {m}");
+    assert!(lo > 1.22, "a slice fell back toward ×1: {lo}");
 }
 
 #[test]
@@ -596,7 +596,8 @@ fn throat_length_scales_formants() {
     // in-tune /a/ with Formant 1: Throat 120 → formants ×100/120, Throat 80 → ×100/80
     let x = vowel(2.0, 57.0);
     let seg = |v: &[f32]| v[(1.3 * SR) as usize..(1.3 * SR) as usize + 2048].to_vec();
-    for throat in [120.0f32, 80.0] {
+    // Pro 11's curve (see THROAT_FIT): 50 → ×1.35, 180 → ×0.94
+    for (throat, want) in [(50.0f32, 1.35f64), (180.0, 0.94)] {
         let y = run_with(
             &x,
             &Params {
@@ -608,8 +609,8 @@ fn throat_length_scales_formants() {
             },
         );
         let k = formant_warp(&seg(&x), &seg(&y));
-        let want = 100.0 / throat as f64;
         println!("Throat {throat}: formants ×{k:.3} (want ×{want:.3})");
-        assert!((k - want).abs() < 0.03, "{k} vs {want}");
+        // ±0.05: Pro 11 itself spreads ×1.08–×1.70 across vowels at Throat 50
+        assert!((k - want).abs() < 0.05, "{k} vs {want}");
     }
 }
