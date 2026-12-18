@@ -68,7 +68,15 @@ vibrato (pitch minus its 150 ms centre) before the retune: +12 → ×2.11, −12
 neutral) scales formants on Pro 11's measured curve (50 ×1.35, 80 ×1.04, 120 ×0.99, 180 ×0.94,
 `THROAT_FIT`) via the formant envelope warp, independent of Formant
 and of the preserve gate (shaping fades between wet+throat and dry+throat, so the move is
-always fully on). **Tracking** (1–100, Pro 11's direction, 50 default) sets E/H acceptance. The note
+always fully on). **Low Latency** (`g7g`, Pro 11's Low Latency Mode, off by default): the
+splice band centres on one pitch period + 8 samples and is 1.25 periods wide (normal: ±1 period
+around `N/2` = 1024) — voiced delay ~3.5–5 ms median instead of 23; it walks to a moved centre
+with its usual crossfaded cycle joins (no resampling sweep), slides through consonants and
+silence at ≤ 5 % speed, and the dry tap (Mix, bypass) slews at ≤ 0.2 %. The pitch read can't
+look `READ_LOOK` ahead, so vibrato is corrected less (Retune 20: ×0.92 left vs ×0.71); held
+notes land the same. Reported latency is a typical-note estimate for the Input Type, so PDC is
+approximate in this mode — it's for monitoring while recording (I/O → through fx).
+**Tracking** (1–100, Pro 11's direction, 50 default) sets E/H acceptance. The note
 law (onsets, edges, unvoiced, leaps) still decides *when* to correct.
 Formant knob is LPC preserve amount after splice, not a PSOLA path switch.
 Preserve is gain-matched to the splice bed. Once open it stays through the

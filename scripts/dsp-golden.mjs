@@ -81,6 +81,19 @@ const RENDERS = [
     variant: "pop",
     params: { speed: 20, humanize: 0.18, formant: 0.85, key: 9, scale: "major", inputType: "altoTenor" },
   },
+  {
+    device: "centinel",
+    variant: "pop-low-latency",
+    params: {
+      speed: 20,
+      humanize: 0.18,
+      formant: 0.85,
+      key: 9,
+      scale: "major",
+      inputType: "altoTenor",
+      lowLatency: true,
+    },
+  },
 ].filter((r) => !only || only.includes(r.device));
 const SIGNALS = ["vox", "drums", "sweep"];
 const browser = await chromium.launch({

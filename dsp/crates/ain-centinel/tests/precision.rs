@@ -614,3 +614,106 @@ fn throat_length_scales_formants() {
         assert!((k - want).abs() < 0.05, "{k} vs {want}");
     }
 }
+
+/// Run with params, also returning the splice delay (ms) after each voiced block.
+fn run_delays(x: &[f32], p: &Params) -> (Vec<f32>, Vec<f64>) {
+    let mut d = Centinel::new(SR);
+    d.set_key(9.0); // A major
+    let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+    let mut ms = vec![];
+    for c in 0..x.len() / 128 {
+        let o = c * 128;
+        d.process(
+            &x[o..o + 128],
+            &x[o..o + 128],
+            &mut l[o..o + 128],
+            Some(&mut r[o..o + 128]),
+            p,
+        );
+        // skip the first second: the centre settles from N2 on the first detected pitch
+        let (dl, voiced) = d.splice_delay_now();
+        if voiced && o as f64 > SR {
+            ms.push(dl / SR * 1000.0);
+        }
+    }
+    (l, ms)
+}
+
+fn median(v: &[f64]) -> f64 {
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    s[s.len() / 2]
+}
+
+#[test]
+fn low_latency_cuts_the_delay_and_still_lands() {
+    // A3 +30¢ held → A3. Low Latency centres the splice on 1 period + 8 samples
+    // (A3: 200.5 + 8 ≈ 209 samples, 4.7 ms; the band is 1.25 periods wide) instead of N2 (1024, 23.2 ms).
+    let x = tone(2.0, |_| 57.3);
+    for (ll, lo_ms, hi_ms) in [(0.0f32, 20.0, 27.0), (1.0, 3.0, 7.0)] {
+        let p = Params {
+            speed: 20.0,
+            humanize: 0.0,
+            formant: 0.0,
+            low_latency: ll,
+            ..Params::default()
+        };
+        let (y, ms) = run_delays(&x, &p);
+        let c = track(&y, 57.0, 1.2, 2.0);
+        let mean = c.iter().sum::<f64>() / c.len() as f64;
+        let worst = c.iter().fold(0.0f64, |a, v| a.max((v - mean).abs()));
+        let med = median(&ms);
+        println!(
+            "low latency {ll}: delay median {med:.1} ms; A3 mean {mean:+.3}¢, worst dev {worst:.3}¢"
+        );
+        assert!(med > lo_ms && med < hi_ms, "delay {med} ms");
+        assert!(mean.abs() < 0.5, "{mean}");
+        assert!(worst < 1.0, "{worst}");
+    }
+}
+
+#[test]
+fn low_latency_trades_some_vibrato_correction() {
+    // Low Latency can't look READ_LOOK ahead: the pitch it reads is ~7 ms older than the audio,
+    // so at Retune 20 a 5.5 Hz vibrato is corrected less than in normal mode (×0.71 left). The
+    // documented trade (Pro 11's Low Latency is less accurate too): still corrected, by less.
+    // (Extrapolating along the pitch velocity matched the amplitude but tracked normal mode's
+    // pitch curve worse on real phrases, so it isn't used.)
+    let x = tone(3.0, |t| 61.0 + 0.4 * (2.0 * PI * 5.5 * t).sin());
+    let sung = vib_depth(&track(&x, 61.0, 1.0, 2.8));
+    let left = |ll: f32| {
+        let p = Params {
+            speed: 20.0,
+            humanize: 0.0,
+            formant: 0.0,
+            low_latency: ll,
+            ..Params::default()
+        };
+        vib_depth(&track(&run_with(&x, &p), 61.0, 1.0, 2.8)) / sung
+    };
+    let (n, l) = (left(0.0), left(1.0));
+    println!("vibrato left at Retune 20: normal ×{n:.3}, low latency ×{l:.3}");
+    assert!(n > 0.70 && n < 0.82, "normal {n}");
+    assert!(l > 0.85 && l < 0.95, "low latency {l}");
+}
+
+#[test]
+fn low_latency_transitions_never_swing_the_wrong_way() {
+    // as transitions_never_swing_the_wrong_way, in Low Latency
+    let x = tone(2.0, |t| {
+        let u = ((t - 1.0) / 0.04).clamp(0.0, 1.0);
+        57.25 + u * (58.75 - 57.25)
+    });
+    let p = Params {
+        speed: 20.0,
+        low_latency: 1.0,
+        ..Params::default()
+    };
+    let c = track(&run_with(&x, &p), 57.0, 0.8, 1.4);
+    let (lo, hi) = c
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    println!("low latency A3→B3: output spans {lo:+.1}¢ … {hi:+.1}¢ around A3 (B3 = +200¢)");
+    assert!(lo > -15.0, "dipped below A3: {lo}");
+    assert!(hi < 215.0, "overshot B3: {hi}");
+}
