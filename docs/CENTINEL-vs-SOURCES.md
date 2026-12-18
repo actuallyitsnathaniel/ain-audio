@@ -76,6 +76,15 @@ Interactive companions (open beside chat):
 > committed target (its changes reset the note age that Humanize and the dropout hold use),
 > pitch velocity, `in_run`, and the input phase increment. Bit-exact: 42 native renders across
 > settings and both scale modes, plus the goldens.
+>
+> **`g7g-low-latency`:** Pro 11's Low Latency Mode (2.3 ms there). Centinel's cycle splice needs
+> a pitch period of room, so its floor is ~1 period: the band centres on 1 period + 8 samples,
+> 1.25 periods wide. Measured voiced delay (median): 23.1–23.8 ms normal → 3.5–4.8 ms on the
+> stimuli and 4.6–4.7 ms on two real phrases. Held notes land identically (A3 +30¢: −0.05¢ mean
+> either way); vibrato is corrected less (Retune 20 leaves ×0.92 vs ×0.71) because the pitch read
+> is ~7 ms behind the audio. Extrapolating along the pitch velocity matched the vibrato amplitude
+> but tracked normal mode's pitch curve worse on real phrases (RMS 9.3 vs 5.9¢), so it isn't
+> used. Normal mode is bit-exact (24 native renders, goldens).
 
 ## Strategy (locked in)
 

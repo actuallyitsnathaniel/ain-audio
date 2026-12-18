@@ -60,6 +60,22 @@ const VOICE_ON: f64 = 0.35;
 const VOICE_LOOK: usize = 220;
 const VOICE_GATE_MS: f64 = 3.0;
 const VOICE_SNAP: f64 = 5e-4;
+/// Low Latency: the splice band centres on `LL_PERIODS` × period + `LL_PAD` samples, smoothed over
+/// `LL_SMOOTH_MS`, never under `LL_MIN` or over `N2`, and is `LL_WIDTH` periods wide (a splice
+/// drifts one period, then joins back by one — normal mode's ±1 period is slack it doesn't need).
+/// Its floor, 0.375 periods, keeps the 0.35 a pitch-up join needs behind the write head.
+/// Soprano A4 → ~3 ms, tenor A3 → ~5 ms, baritone A2 → ~10 ms (`N2` is 23 ms at 44.1 kHz).
+const LL_PERIODS: f64 = 1.0;
+const LL_WIDTH: f64 = 1.25;
+const LL_PAD: f64 = 8.0;
+const LL_MIN: f64 = 24.0;
+const LL_SMOOTH_MS: f64 = 10.0;
+/// Outside its band with no voiced join allowed (consonant, silence), the splice delay slides
+/// toward the band at up to this rate (5% speed: ~85 ¢ on noise, inaudible), so a note that
+/// starts after a pause starts at low latency.
+const LL_UNVOICED_SLIDE: f64 = 0.05;
+/// The dry tap (Mix < 100 %, bypass) follows the centre at ≤ this rate (0.2 %: ~3.5 ¢).
+const LL_DRY_SLEW: f64 = 0.002;
 /// Retune, fitted to Auto-Tune Pro 11 renders (docs/CENTINEL-vs-SOURCES.md, g7d): the
 /// correction — scale note minus measured pitch, semitones — through a one-pole low-pass with
 /// τ = `RETUNE_TAU_PER_MS` × Retune Speed (Retune 20 → 33 ms, 50 → 84 ms, 0 → instant). Vibrato
@@ -232,15 +248,18 @@ pub struct Params {
     pub tracking: f32,
     pub formant: f32,
     pub transpose: f32,
-    /// Throat Length, Pro 11 units (50–180, 100 = natural): formants scale by 100 / throat,
-    /// through the formant path (so only while Formant is up).
+    /// Throat Length, Pro 11 units (50–180, 100 = natural): formants scale on Pro 11's measured
+    /// curve (`throat_factor`), whatever Formant is set to.
     pub throat: f32,
     /// Detune: the A the scale is tuned to, Hz (Pro 11: 415.3–466.2, ±100 ¢ around 440).
     pub detune: f32,
+    /// Low Latency (0 / 1): the splice centres on ~1.35 pitch periods instead of `N2` (Pro 11's
+    /// Low Latency Mode, a Settings toggle there).
+    pub low_latency: f32,
 }
 
 impl Params {
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 12;
     pub fn from_slice(p: &[f32]) -> Self {
         Self {
             mix: p[0],
@@ -254,6 +273,7 @@ impl Params {
             transpose: p[8],
             throat: p[9],
             detune: p[10],
+            low_latency: p[11],
         }
     }
 }
@@ -273,6 +293,7 @@ impl Default for Params {
             transpose: 0.0,
             throat: 100.0,
             detune: 440.0,
+            low_latency: 0.0,
         }
     }
 }
@@ -718,6 +739,10 @@ pub struct Centinel {
     /// Throat Length (50–180) and the scale's offset from A = 440 Hz, semitones (Detune).
     throat: f64,
     detune_st: f64,
+    /// Low Latency: on, the splice band's centre (samples, smoothed) and the dry tap's delay
+    low_latency: bool,
+    ll_center: f64,
+    dry_d: f64,
 }
 
 impl Centinel {
@@ -874,12 +899,22 @@ impl Centinel {
             rt_settle_c: 0.0,
             throat: 100.0,
             detune_st: 0.0,
+            low_latency: false,
+            ll_center: N2 as f64,
+            dry_d: N2 as f64,
         }
     }
 
-    /// Latency in samples: the dry tap / nominal splice delay (`N/2`).
+    /// Latency in samples: the dry tap / nominal splice delay (`N/2`). In Low Latency the
+    /// delay follows the voice instead ([`Centinel::splice_delay_now`]).
     pub fn latency_samples(&self) -> usize {
         N2
+    }
+
+    /// The splice's delay right now (samples) and whether it's reading voiced audio — what the
+    /// wet output lags the input by. For measurement; Low Latency moves it with the pitch.
+    pub fn splice_delay_now(&self) -> (f64, bool) {
+        (self.splice_delay, self.vo_read)
     }
 
     // ───────── config (JS port messages) ─────────
@@ -1047,10 +1082,10 @@ impl Centinel {
         if self.splice_clean {
             return;
         }
-        self.splice_delay = N2 as f64;
+        self.splice_delay = self.splice_center();
         self.splice_init = false;
         self.splice_xf = 0.0;
-        self.splice_xf_delay = N2 as f64;
+        self.splice_xf_delay = self.splice_delay;
         self.splice_pe_last = 0.0;
         self.lpc_reset();
         self.splice_clean = true;
@@ -1533,10 +1568,19 @@ impl Centinel {
         best
     }
 
+    /// Where the splice band is centred: `N2`, or in Low Latency ~1.35 periods.
+    fn splice_center(&self) -> f64 {
+        if self.low_latency {
+            self.ll_center
+        } else {
+            N2 as f64
+        }
+    }
+
     fn cycle_splice_sample(&mut self, rate: f64) -> (f64, f64) {
         self.splice_clean = false;
         if !self.splice_init {
-            self.splice_delay = N2 as f64;
+            self.splice_delay = self.splice_center();
             self.splice_init = true;
         }
         let mut pe = if self.track_ok && self.period_samp > 1.0 {
@@ -1564,12 +1608,24 @@ impl Centinel {
         // Unvoiced (consonant) audio passes untouched: no cycle joins (a join in noise is a
         // click), and the delay creeps (≤0.5 sample per 1000 — a fraction of a cent) to a whole
         // sample, where the cubic read is exact and the "s" keeps its top end.
+        let center = self.splice_center();
+        let half = if self.low_latency {
+            0.5 * LL_WIDTH * pe
+        } else {
+            pe
+        };
+        let min_d = js_max(pe * 0.35, center - half);
+        let max_d = js_min(N as f64 - pe - 4.0, center + half);
         if !self.vo_read && self.splice_xf <= 0.0 {
-            let e = m::js_round(self.splice_delay) - self.splice_delay;
-            self.splice_delay += js_max(-VOICE_SNAP, js_min(VOICE_SNAP, e));
+            if self.low_latency && (self.splice_delay < min_d || self.splice_delay > max_d) {
+                // no join in noise: slide into the band instead
+                let e = center - self.splice_delay;
+                self.splice_delay += js_max(-LL_UNVOICED_SLIDE, js_min(LL_UNVOICED_SLIDE, e));
+            } else {
+                let e = m::js_round(self.splice_delay) - self.splice_delay;
+                self.splice_delay += js_max(-VOICE_SNAP, js_min(VOICE_SNAP, e));
+            }
         }
-        let min_d = js_max(pe * 0.35, N2 as f64 - pe);
-        let max_d = js_min(N as f64 - pe - 4.0, N2 as f64 + pe);
         let before = self.splice_delay;
         let can_join = self.splice_xf <= 0.0 && self.vo_read;
         if can_join && self.splice_delay < min_d {
@@ -1815,6 +1871,9 @@ impl Centinel {
         } else {
             self.inphinc * self.sr
         };
+        // (Low Latency can't look `READ_LOOK` ahead: the read clamps to the newest estimate, a few
+        // ms older than the audio. Extrapolating along the pitch velocity was tried and tracked
+        // normal mode's output worse on real phrases, so it doesn't.)
         let det = hz_to_midi(in_hz);
         // Natural Vibrato acts on the *sung* vibrato (pitch minus its slow centre), before the
         // retune filter, as Pro 11's does
@@ -2131,10 +2190,12 @@ impl Centinel {
         self.throat = js_max(50.0, js_min(180.0, p.throat as f64));
         let a = js_max(415.3, js_min(466.2, p.detune as f64));
         self.detune_st = 12.0 * m::log(a / 440.0) / LN_2;
+        self.low_latency = p.low_latency > 0.5;
 
         let formant_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, (FORMANT_XFADE_MS / 1000.0) * sr));
         let dt_ms = 1000.0 / sr;
         let vo_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, (VOICE_GATE_MS / 1000.0) * sr));
+        let ll_alpha = 1.0 - m::exp(-1.0 / js_max(1.0, (LL_SMOOTH_MS / 1000.0) * sr));
         let rt_alpha = {
             let h = js_max(0.0, js_min(1.0, self.humanize));
             let sus = if self.pitch_vel < HUMANIZE_STEADY_VEL {
@@ -2168,9 +2229,33 @@ impl Centinel {
             self.pe_ring[self.cbiwr] = if self.track_ok { self.period_samp } else { 0.0 };
             self.voicing_on_sample();
 
-            let dry_idx = wrap_idx(self.cbiwr as i64 - N2 as i64, N);
-            let dry_l = self.cbi_l[dry_idx] as f64;
-            let dry_r = self.cbi_r[dry_idx] as f64;
+            if self.low_latency {
+                if self.track_ok && self.period_samp > 1.0 {
+                    let tgt = js_max(
+                        LL_MIN,
+                        js_min(
+                            N2 as f64,
+                            LL_PERIODS * Self::clamp_pe(self.period_samp) + LL_PAD,
+                        ),
+                    );
+                    self.ll_center += (tgt - self.ll_center) * ll_alpha;
+                }
+            } else {
+                self.ll_center = N2 as f64;
+            }
+            let center = self.splice_center();
+            let (dry_l, dry_r) = if self.dry_d == N2 as f64 && center == N2 as f64 {
+                let dry_idx = wrap_idx(self.cbiwr as i64 - N2 as i64, N);
+                (self.cbi_l[dry_idx] as f64, self.cbi_r[dry_idx] as f64)
+            } else {
+                let e = center - self.dry_d;
+                self.dry_d += js_max(-LL_DRY_SLEW, js_min(LL_DRY_SLEW, e));
+                if (self.dry_d - N2 as f64).abs() < LL_DRY_SLEW && center == N2 as f64 {
+                    self.dry_d = N2 as f64;
+                }
+                let indd = self.cbiwr as f64 - self.dry_d;
+                (cubic_at(&self.cbi_l, indd), cubic_at(&self.cbi_r, indd))
+            };
 
             if self.on {
                 if self.track_ok && self.period_samp > 1.0 {

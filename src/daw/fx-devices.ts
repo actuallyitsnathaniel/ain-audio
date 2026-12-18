@@ -282,10 +282,15 @@ export interface FxParams {
     formant: number;
     mix: number;
     transpose: number;
-    /** Throat Length, Pro 11 units 50..180 (100 = natural): formants ×100/throat, with Formant up. */
+    /** Throat Length, Pro 11 units 50..180 (100 = natural): formants on Pro 11's measured curve. */
     throat: number;
     /** Detune: the A the scale is tuned to, Hz (415.3..466.2, 440 = standard). */
     detune: number;
+    /**
+     * Low Latency (Pro 11's Low Latency Mode): the splice sits ~1 pitch period behind the input
+     * instead of `CENTINEL_N / 2` — ~3–10 ms instead of 23, a little less vibrato correction.
+     */
+    lowLatency: boolean;
     viz: boolean;
   };
   /**
@@ -1058,8 +1063,18 @@ function buildSpeccomp(ctx: AudioContext): FxDeviceNodes {
 /** Circular-buffer size for Centinel (Autotalent-style). Latency = N/2. */
 export const CENTINEL_N = 2048;
 
-function centinelLatencySamples(): number {
-  return CENTINEL_N >> 1;
+/**
+ * Reported latency (samples): `CENTINEL_N / 2`, or in Low Latency what the splice sits at for a
+ * typical note of the Input Type — one period + 8 samples at the band's lower third (Rust
+ * `LL_PERIODS`, `LL_PAD`). The real delay follows the voice (median 3.5–5 ms measured on
+ * alto/tenor material), so compensation in playback is approximate in this mode.
+ */
+function centinelLatencySamples(params: unknown, sampleRate: number): number {
+  const p = params as Partial<FxParams["centinel"]> | undefined;
+  if (!p?.lowLatency) return CENTINEL_N >> 1;
+  const band = CENTINEL_INPUT_HZ[p.inputType ?? "altoTenor"] ?? CENTINEL_INPUT_HZ.altoTenor;
+  const f = Math.pow(band.fMin, 2 / 3) * Math.pow(band.fMax, 1 / 3);
+  return Math.min(CENTINEL_N >> 1, Math.round(sampleRate / f + 8));
 }
 
 function buildCentinel(ctx: AudioContext): FxDeviceNodes {
@@ -1155,6 +1170,7 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
       node.parameters.get("transpose")?.setTargetAtTime(fx.transpose, t, 0.03);
       node.parameters.get("throat")?.setTargetAtTime(fx.throat ?? 100, t, 0.03);
       node.parameters.get("detune")?.setTargetAtTime(fx.detune ?? 440, t, 0.03);
+      node.parameters.get("lowLatency")?.setValueAtTime(fx.lowLatency ? 1 : 0, t);
       node.port.postMessage({
         type: "config",
         on: fx.on,
@@ -1765,9 +1781,10 @@ export const FX_DEVICES: Record<FxDeviceType, FxDeviceDef> = {
         transpose: 0,
         throat: 100,
         detune: 440,
+        lowLatency: false,
         viz: true,
       }) as FxParams["centinel"],
-    latencySamples: () => centinelLatencySamples(),
+    latencySamples: (params, sampleRate) => centinelLatencySamples(params, sampleRate),
   },
   cliplim: {
     label: "cliplim",
@@ -2005,6 +2022,7 @@ export function migrateFxDeviceStates(states: FxDeviceStateLike[]): FxDeviceStat
             transpose: typeof prev.transpose === "number" ? prev.transpose : 0,
             throat: typeof prev.throat === "number" ? prev.throat : defs.throat,
             detune: typeof prev.detune === "number" ? prev.detune : defs.detune,
+            lowLatency: prev.lowLatency === true,
             viz: prev.viz !== false,
           },
         };

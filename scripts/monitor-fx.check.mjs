@@ -10,7 +10,8 @@
  *   fx   (through fx on): the monitor carries the input *capped at A's ceiling* (−20 dB), still
  *        nothing in the mix (the monitor copy skips the master chain), A's PDC pad untouched
  *   edit A's ceiling to −6 dB mid-monitor → the monitor follows (the copy is mirrored)
- *   reported monitor latency grows by centinel's 1024 samples when centinel joins A
+ *   reported monitor latency grows by centinel's 1024 samples when centinel joins A, and drops
+ *   to ~a sung period (~5 ms) when that centinel is switched to Low Latency
  *   A's fader at 0 → monitor silent
  *   off  (through fx off again): full-scale dry monitor again
  *
@@ -93,13 +94,17 @@ const res = await page.evaluate(async () => {
   engine.addTrackDevice(a.id, "centinel");
   await sleep(300);
   const latBoth = engine.monitorFxLatencyMs();
+  // centinel's Low Latency mode: the reported monitor latency drops to ~a sung period
+  const cen = engine.trackDevices(a.id).find((d) => d.type === "centinel");
+  engine.setTrackDeviceParams(a.id, cen.id, { ...cen.params, lowLatency: true });
+  const latLow = engine.monitorFxLatencyMs();
   const volBefore = engine.arrangement.tracks.find((t) => t.id === a.id).vol;
   engine.setTrackVol(a.id, 0);
   const muted = await snap();
   engine.setTrackVol(a.id, volBefore);
   engine.setAudioPrefs({ monitorFx: false });
   const off = await snap();
-  return { live, sr: ctx.sampleRate, dry, fx, edited, muted, off, latClip, latBoth, status: engine.inputStatus };
+  return { live, sr: ctx.sampleRate, dry, fx, edited, muted, off, latClip, latBoth, latLow, status: engine.inputStatus };
 });
 await browser.close();
 
@@ -111,7 +116,7 @@ for (const k of ["dry", "fx", "edited", "muted", "off"]) {
   const v = res[k];
   console.log(k.padEnd(7), JSON.stringify({ bus: r4(v.bus), sum: r4(v.sum), padA: r4(v.padA) }));
 }
-console.log("monitor fx latency", res.latClip, "ms (cliplim) →", res.latBoth, "ms (+ centinel)");
+console.log("monitor fx latency", res.latClip, "ms (cliplim) →", res.latBoth, "ms (+ centinel) →", res.latLow, "ms (centinel low latency)");
 
 if (!res.live) fails.push("input never went live (fake mic)");
 const QUIET = 1e-4;
@@ -129,6 +134,8 @@ if (!(res.edited.bus > c20 * 1.5 && res.edited.bus <= c6 + 1e-3))
 const cenMs = (1024 / sr) * 1000;
 if (!(Math.abs(res.latBoth - res.latClip - cenMs) < 0.3))
   fails.push(`latency: +${(res.latBoth - res.latClip).toFixed(1)} ms for centinel, want ${cenMs.toFixed(1)}`);
+const lowMs = res.latLow - res.latClip;
+if (!(lowMs > 2 && lowMs < 8)) fails.push(`low latency: centinel reports ${lowMs.toFixed(1)} ms, want ~3–8`);
 if (!(res.muted.bus < QUIET)) fails.push(`fx: A's fader at 0 didn't silence the monitor (${res.muted.bus})`);
 if (!(res.off.bus > 0.9)) fails.push(`off: dry monitor ${res.off.bus}, want the full-scale beep back`);
 if (errors.length) fails.push(`page errors: ${errors.join("; ")}`);

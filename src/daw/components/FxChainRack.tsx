@@ -1318,7 +1318,7 @@ function DevicePanel({
             label="throat"
             disabled={!p.on}
             fmt={(v) => String(Math.round(v))}
-            tip="Throat Length, as Auto-Tune Pro 11 (50–180, 100 at 12 o'clock): a longer throat lowers the formants (deeper, darker), a shorter one raises them. Works through Formant, so turn Formant up."
+            tip="Throat Length, as Auto-Tune Pro 11 (50–180, 100 at 12 o'clock): a longer throat lowers the formants (deeper, darker), a shorter one raises them. Works whatever Formant is set to; subtle from 70 up, strong below."
           />
           <Knob
             value={p.detune ?? 440}
@@ -1333,6 +1333,13 @@ function DevicePanel({
             tip="Detune, as Auto-Tune Pro 11: the A the scale is tuned to (415.3–466.2 Hz, ±100 ¢; 440 at 12 o'clock). Match a band or track that isn't at A = 440."
           />
           <div className="flex flex-col gap-1 self-center">
+            <FxChip
+              label="low lat"
+              on={!!p.lowLatency}
+              enabled={p.on}
+              title="Low Latency, as Auto-Tune Pro 11's Low Latency Mode: the pitch shifter sits about one sung period behind (~3–10 ms) instead of 23 ms, for monitoring while you record. Corrects vibrato a little less."
+              onClick={() => set({ lowLatency: !p.lowLatency })}
+            />
             <FxChip
               label="midi"
               on={!!p.midiFollow}
