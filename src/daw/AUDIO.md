@@ -561,9 +561,15 @@ or desktop shell) — see [docs/AIN-MACOS.md](../../docs/AIN-MACOS.md).
     clamped 0–500 ms (clap against the click; needs mic allowed). USB/OS round-trip is
     still partly invisible — treat auto as approximate.
     For the absolute lowest *heard* delay, use the interface’s **hardware direct monitor**
-    mix; software monitor intentionally bypasses track/master FX and the safety compressor.
+    mix; the plain software monitor bypasses track/master FX and the safety compressor.
   - **Monitor** — optional live tap on a dedicated **monitorBus** → destination
     (default off). Skips FX + DynamicsCompressor so software monitoring stays tight.
+    **Through fx** (`monitorFx`, off by default) instead runs the input through a
+    monitor-only copy of the armed track's devices → its fader/pan → monitorBus, so you hear
+    e.g. centinel while you sing. It skips the master chain (its STFT devices keep their delay
+    even when bypassed — ~119 ms) and track PDC; the copy is mirrored on every device change
+    (`refreshTrackAdc`), and its latency is the track's devices' (`monitorFxLatencyMs`, shown in
+    the I/O panel). The take still records dry.
     A silent tap into the armed track’s analyser keeps the fader meter alive whether
     or not monitor is on. Speakers can feedback; headphones recommended. Stream stays
     warm while armed either way.

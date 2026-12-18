@@ -28,10 +28,11 @@ npm run check:dsp-wasm-live   # WASM devices live + the 404 → passthrough + no
 # browser checks: real engine in Chromium, against a running `npm run dev`
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
 npm run check:fx-dispose && npm run check:record-arming \
-  && npm run check:arrangement-persist && npm run check:fx-rewire-click
+  && npm run check:arrangement-persist && npm run check:fx-rewire-click \
+  && npm run check:monitor-fx
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, the four browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, the five browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
