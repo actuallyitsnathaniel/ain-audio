@@ -77,6 +77,22 @@ Interactive companions (open beside chat):
 > pitch velocity, `in_run`, and the input phase increment. Bit-exact: 42 native renders across
 > settings and both scale modes, plus the goldens.
 >
+> **`g7h-preserve-real`:** preserve on real singing. Measured on two real phrases with Preserve
+> 100 % at Transpose ±4 st (LPC formant factor, loud slices; ×1.00 = held): +4 st ×1.16 / ×1.10,
+> −4 st ×0.90 / ×0.89 — 35–60 % of the formant move leaked, while synthetic steady vowels held to
+> 1 %. Two causes: (1) the gate opened only once the retune had *settled* (≤ 8 ¢, closing past
+> 18 ¢); vibrato and drift keep it moving, so it sat shut — now it opens whenever the voice is
+> tracked and shifting; (2) the envelope pair refit every 512 samples and its coefficients glided
+> over 28 ms, trailing a vibrato-driven rate (preserve wobbled ±13 % with the vibrato) — now 256 /
+> 2 ms. Result: +4 st ×0.99 / ×1.02, synthetic vowel with vibrato held within 2.6 % (+4) and 0.7 %
+> (−4) — spec `preserve_holds_through_vibrato` (the old code: ×1.22). Still open on real singing:
+> −4 st leaves ×0.94 / ×0.92 and Throat 50 reaches ×1.22 of ×1.35; ruled out: pitch (the phrases
+> sit ~230–245 Hz, where synthetic vowels are exact), refit rate below 256, the gate, and the
+> envelope estimator — **true envelope** (Röbel & Rodet iteration, lifter 0.33–0.6 period, 1–12
+> rounds) was tried and rejected: no gain on real phrases, and on synthetic vowels under vibrato
+> its sharper peaks made the 32-pole fit swing (a slice fell to ×0.96 where ×1.35 was wanted).
+> Cost: pop preset ~41× → 36× realtime native.
+>
 > **`g7g-low-latency`:** Pro 11's Low Latency Mode (2.3 ms there). Centinel's cycle splice needs
 > a pitch period of room, so its floor is ~1 period: the band centres on 1 period + 8 samples,
 > 1.25 periods wide. Measured voiced delay (median): 23.1–23.8 ms normal → 3.5–4.8 ms on the

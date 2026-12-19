@@ -717,3 +717,35 @@ fn low_latency_transitions_never_swing_the_wrong_way() {
     assert!(lo > -15.0, "dipped below A3: {lo}");
     assert!(hi < 215.0, "overshot B3: {hi}");
 }
+
+#[test]
+fn preserve_holds_through_vibrato() {
+    // Real singing never holds still: with vibrato the retune keeps moving, and preserve used to
+    // wait for it to settle, so the gate sat shut and a Transpose's formant move leaked through
+    // (35–60 % on real phrases). Preserve must hold the formants in every slice.
+    let x = vowel_moving(2.5, |t| 57.0 + 0.4 * (2.0 * PI * 5.5 * t).sin());
+    for tr in [4.0f32, -4.0] {
+        let y = run_with(
+            &x,
+            &Params {
+                speed: 20.0,
+                formant: 1.0,
+                transpose: tr,
+                humanize: 0.0,
+                ..Params::default()
+            },
+        );
+        let ks: Vec<f64> = (0..14)
+            .map(|i| {
+                let s = ((0.9 + 0.1 * i as f64) * SR) as usize;
+                formant_warp(&x[s..s + 2048], &y[s + 1024..s + 3072])
+            })
+            .collect();
+        let worst = ks.iter().fold(0.0f64, |a, k| a.max((k - 1.0).abs()));
+        let m = ks.iter().sum::<f64>() / ks.len() as f64;
+        println!(
+            "transpose {tr:+} under vibrato, preserve 100 %: formants ×{m:.3}, worst slice off by {worst:.3}"
+        );
+        assert!(worst < 0.04, "a slice let the shift through: {ks:?}");
+    }
+}

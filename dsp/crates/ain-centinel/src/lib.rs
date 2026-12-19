@@ -129,16 +129,17 @@ const CEP_LIFT_MIN: usize = 24;
 const CEP_LIFT_MAX: usize = 120;
 const CEP_LIFT_UNPITCHED: usize = 40;
 const ENV_RANGE_DB: f64 = 60.0;
-const LPC_HOP: u32 = 512;
+/// Refit the envelope pair every 256 samples and glide the coefficients over 2 ms: under vibrato
+/// the splice rate keeps moving, and the old 512 / 28 ms trailed it, so preserve wobbled (±13 %)
+/// with the vibrato.
+const LPC_HOP: u32 = 256;
 const LPC_PRE: f64 = 0.97;
 const LPC_KMAX: f64 = 0.995;
 const FORMANT_SHIFT_MIN_CENTS: f64 = 8.0;
-const FORMANT_SETTLE_CENTS: f64 = 8.0;
-const FORMANT_SETTLE_HOLD_CENTS: f64 = 18.0;
 const FORMANT_XFADE_MS: f64 = 40.0;
 const FORMANT_LIVE_HOLD_MS: f64 = 40.0;
 const LPC_GAIN_TAU_MS: f64 = 28.0;
-const LPC_K_TAU_MS: f64 = 28.0;
+const LPC_K_TAU_MS: f64 = 2.0;
 const F_MIN_DEFAULT: f64 = 110.0;
 const F_MAX_DEFAULT: f64 = 700.0;
 const AREF: f64 = 440.0;
@@ -734,8 +735,6 @@ pub struct Centinel {
     nv_gain_for: f64,
     /// The shift (semitones) the last sample applied, for the pitch viz.
     rt_shift: f64,
-    /// How far (¢) the retune's low-pass still is from its target: the formant gate waits for it.
-    rt_settle_c: f64,
     /// Throat Length (50–180) and the scale's offset from A = 440 Hz, semitones (Detune).
     throat: f64,
     detune_st: f64,
@@ -896,7 +895,6 @@ impl Centinel {
             nv_gain: 1.0,
             nv_gain_for: 0.0,
             rt_shift: 0.0,
-            rt_settle_c: 0.0,
             throat: 100.0,
             detune_st: 0.0,
             low_latency: false,
@@ -1893,7 +1891,6 @@ impl Centinel {
             let g =
                 flex_window(100.0 * note_err.abs(), self.flex) * js_max(0.0, js_min(1.0, amount));
             self.rt_c += (note_err * g - self.rt_c) * alpha;
-            self.rt_settle_c = 100.0 * (note_err * g - self.rt_c).abs();
         }
         self.rt_shift = self.rt_c + transpose + vib;
         js_max(
@@ -2331,21 +2328,18 @@ impl Centinel {
                 } else {
                     0.0
                 };
-                let settle_c = self.rt_settle_c;
                 let hard_close = self.onset_unity || self.edge_quiet || !self.armed;
                 let live = self.track_ok && self.armed && !self.onset_unity && !self.edge_quiet;
                 if hard_close {
                     self.formant_open = false;
                     self.formant_live_hold_ms = 0.0;
-                } else if live
-                    && settle_c < FORMANT_SETTLE_CENTS
-                    && (self.formant_open || shift_cents >= FORMANT_SHIFT_MIN_CENTS)
-                {
+                } else if live && (self.formant_open || shift_cents >= FORMANT_SHIFT_MIN_CENTS) {
+                    // open whenever the voice is tracked and something is shifting — not only
+                    // once the retune has settled: on real singing (vibrato, drift) it rarely
+                    // settles, so the gate sat shut and 35–60 % of a Transpose's formant move
+                    // leaked through (synthetic steady vowels never showed it).
                     self.formant_open = true;
                     self.formant_live_hold_ms = FORMANT_LIVE_HOLD_MS;
-                } else if self.formant_open && settle_c > FORMANT_SETTLE_HOLD_CENTS {
-                    self.formant_open = false;
-                    self.formant_live_hold_ms = 0.0;
                 } else if self.formant_open && !live {
                     self.formant_live_hold_ms -= dt_ms;
                     if self.formant_live_hold_ms <= 0.0 {
