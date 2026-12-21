@@ -44,7 +44,7 @@ fn process_and_config_never_allocate() {
     for p in [
         Params {
             speed: 30.0,
-            formant: 0.85,
+            preserve: 0.85,
             ..Params::default()
         },
         Params {
@@ -104,7 +104,7 @@ fn nan_input_is_sanitized() {
         &mut d,
         &x,
         &Params {
-            formant: 1.0,
+            preserve: 1.0,
             ..Params::default()
         },
     );

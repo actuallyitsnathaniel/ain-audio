@@ -119,7 +119,10 @@ const EH_MAX_REL_STEP: f64 = 0.18;
 const EH_FAIL_NEED: u32 = 2;
 const EH_RUN_HOLD_MS: f64 = 24.0;
 const EH_RUN_PE_TAU_MS: f64 = 6.0;
-const LPC_P: usize = 32;
+/// 48 poles (was 32): a downward formant shift piles the envelope's detail into the bottom kHz,
+/// where 32 evenly spread poles were too coarse — on a real vocal −4 st reached 66 % of the move
+/// (93 % now) and more slices stalled.
+const LPC_P: usize = 48;
 const CEP_N: usize = 1024;
 /// Cepstral lifter, in quefrency samples, as a fraction of the pitch period (kept below the
 /// period so harmonics don't leak into the envelope), clamped. 30 fixed was ~1.5 kHz resolution:
@@ -129,16 +132,17 @@ const CEP_LIFT_MIN: usize = 24;
 const CEP_LIFT_MAX: usize = 120;
 const CEP_LIFT_UNPITCHED: usize = 40;
 const ENV_RANGE_DB: f64 = 60.0;
-const LPC_HOP: u32 = 512;
+/// Refit the envelope pair every 256 samples and glide the coefficients over 2 ms: under vibrato
+/// the splice rate keeps moving, and the old 512 / 28 ms trailed it, so preserve wobbled (±13 %)
+/// with the vibrato.
+const LPC_HOP: u32 = 256;
 const LPC_PRE: f64 = 0.97;
 const LPC_KMAX: f64 = 0.995;
 const FORMANT_SHIFT_MIN_CENTS: f64 = 8.0;
-const FORMANT_SETTLE_CENTS: f64 = 8.0;
-const FORMANT_SETTLE_HOLD_CENTS: f64 = 18.0;
 const FORMANT_XFADE_MS: f64 = 40.0;
 const FORMANT_LIVE_HOLD_MS: f64 = 40.0;
 const LPC_GAIN_TAU_MS: f64 = 28.0;
-const LPC_K_TAU_MS: f64 = 28.0;
+const LPC_K_TAU_MS: f64 = 2.0;
 const F_MIN_DEFAULT: f64 = 110.0;
 const F_MAX_DEFAULT: f64 = 700.0;
 const AREF: f64 = 440.0;
@@ -246,11 +250,13 @@ pub struct Params {
     pub humanize: f32,
     pub vibrato: f32,
     pub tracking: f32,
-    pub formant: f32,
+    /// Preserve (Pro 11's Formant switch), 0–1: how far the corrected voice keeps the dry one's
+    /// spectral envelope (formants) instead of letting it ride the pitch.
+    pub preserve: f32,
     pub transpose: f32,
-    /// Throat Length, Pro 11 units (50–180, 100 = natural): formants scale on Pro 11's measured
-    /// curve (`throat_factor`), whatever Formant is set to.
-    pub throat: f32,
+    /// Formant shift, semitones (−12…+12, 0 = natural): formants move by 2^(st/12), whatever
+    /// Preserve is set to (Pro 11's Throat Length, in musical units).
+    pub formant: f32,
     /// Detune: the A the scale is tuned to, Hz (Pro 11: 415.3–466.2, ±100 ¢ around 440).
     pub detune: f32,
     /// Low Latency (0 / 1): the splice centres on ~1.35 pitch periods instead of `N2` (Pro 11's
@@ -269,9 +275,9 @@ impl Params {
             humanize: p[4],
             vibrato: p[5],
             tracking: p[6],
-            formant: p[7],
+            preserve: p[7],
             transpose: p[8],
-            throat: p[9],
+            formant: p[9],
             detune: p[10],
             low_latency: p[11],
         }
@@ -289,9 +295,9 @@ impl Default for Params {
             humanize: 0.0,
             vibrato: 0.0,
             tracking: 50.0,
-            formant: 0.0,
+            preserve: 0.0,
             transpose: 0.0,
-            throat: 100.0,
+            formant: 0.0,
             detune: 440.0,
             low_latency: 0.0,
         }
@@ -400,41 +406,18 @@ fn nearest_midi_note(det: f64, notes: &[f64]) -> f64 {
     best
 }
 
-/// Throat Length → formant scale, fitted to Auto-Tune Pro 11 bounces (Formant on, Retune 20,
-/// chromatic): flat around 100, steep only toward a short throat. Anchors are
-/// (ln(100/T), ln factor), medians over four vowels (and, at 50, an off-pitch run too):
-/// T 50 ×1.35, 80 ×1.04, 100 ×1, 120 ×0.99, 180 ×0.94; piecewise linear between, held past
-/// the ends. Not 100/T — that over-moves formants 4–10× next to Pro 11.
-const THROAT_FIT: [(f64, f64); 5] = [
-    (-0.587_786_664_902_119, -0.061_875_403_718_087_5), // 180 → ×0.94
-    (-0.182_321_556_793_954_6, -0.010_050_335_853_501_44), // 120 → ×0.99
-    (0.0, 0.0),                                         // 100 → ×1
-    (0.223_143_551_314_209_8, 0.039_220_713_153_281_3), // 80 → ×1.04
-    (LN_2, 0.300_104_592_450_338_3),                    // 50 → ×1.35 (ln 2)
-];
-
-fn throat_factor(throat: f64) -> f64 {
-    if throat == 100.0 {
-        return 1.0;
-    }
-    let u = m::log(100.0 / throat);
-    let (first, last) = (THROAT_FIT[0], THROAT_FIT[THROAT_FIT.len() - 1]);
-    let s = if u <= first.0 {
-        first.1
-    } else if u >= last.0 {
-        last.1
+/// Formant shift (semitones) → envelope scale: 2^(st/12), exactly 1 at 0.
+///
+/// History: this was Pro 11's Throat Length (50–180) on a curve fitted to Pro 11 bounces of
+/// *synthetic* vowels (`g7e`, 50 ×1.35 … 180 ×0.94). On a real vocal Pro 11 moves far more
+/// (50 ×1.41, 180 ×0.63), so the fitted curve was timid; the knob is now musical units at full
+/// strength (`g7i`), ±12 st — Pro 11's 50 / 180 land near +6 / −8 st.
+fn formant_factor(st: f64) -> f64 {
+    if st == 0.0 {
+        1.0
     } else {
-        let mut s = 0.0;
-        for w in THROAT_FIT.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            if u <= b.0 {
-                s = a.1 + (b.1 - a.1) * (u - a.0) / (b.0 - a.0);
-                break;
-            }
-        }
-        s
-    };
-    m::exp(s)
+        m::pow(2.0, st / 12.0)
+    }
 }
 
 fn nearest_scale_midi(midi: f64, key: f64, pcs: &[f64]) -> f64 {
@@ -687,7 +670,8 @@ pub struct Centinel {
     /// Flex-Tune, Pro 11 units (0–100).
     flex: f64,
     vibrato: f64,
-    formant: f64,
+    /// Preserve amount (0–1)
+    preserve: f64,
     note_age_ms: f64,
     in_run: bool,
     pitch_vel: f64,
@@ -734,10 +718,8 @@ pub struct Centinel {
     nv_gain_for: f64,
     /// The shift (semitones) the last sample applied, for the pitch viz.
     rt_shift: f64,
-    /// How far (¢) the retune's low-pass still is from its target: the formant gate waits for it.
-    rt_settle_c: f64,
-    /// Throat Length (50–180) and the scale's offset from A = 440 Hz, semitones (Detune).
-    throat: f64,
+    /// Formant shift (semitones) and the scale's offset from A = 440 Hz, semitones (Detune).
+    formant_st: f64,
     detune_st: f64,
     /// Low Latency: on, the splice band's centre (samples, smoothed) and the dry tap's delay
     low_latency: bool,
@@ -860,7 +842,7 @@ impl Centinel {
             humanize: 0.0,
             flex: 0.0,
             vibrato: 0.0,
-            formant: 0.0,
+            preserve: 0.0,
             note_age_ms: 0.0,
             in_run: false,
             pitch_vel: 0.0,
@@ -896,8 +878,7 @@ impl Centinel {
             nv_gain: 1.0,
             nv_gain_for: 0.0,
             rt_shift: 0.0,
-            rt_settle_c: 0.0,
-            throat: 100.0,
+            formant_st: 0.0,
             detune_st: 0.0,
             low_latency: false,
             ll_center: N2 as f64,
@@ -1715,16 +1696,16 @@ impl Centinel {
         }
         // dry, then wet (warped): power spectrum → autocorrelation → Levinson. Commit only if
         // both fit, so the pair always comes from the same envelope.
-        // pass 0: the preserve target — the dry one, formants scaled by `throat_factor`;
+        // pass 0: the preserve target — the dry one, formants scaled by `formant_factor`;
         // pass 1: the wet one, warped by the splice rate (what the splice output is whitened by);
         // pass 2 (Throat ≠ 100 only): the wet one with the throat's move too
-        let throat_k = throat_factor(self.throat);
-        let passes = if throat_k == 1.0 { 2 } else { 3 };
+        let formant_k = formant_factor(self.formant_st);
+        let passes = if formant_k == 1.0 { 2 } else { 3 };
         for pass in 0..passes {
             let warp = match pass {
-                0 => throat_k,
+                0 => formant_k,
                 1 => rate,
-                _ => rate * throat_k,
+                _ => rate * formant_k,
             };
             for k in 0..=half {
                 let lg = if warp == 1.0 {
@@ -1770,8 +1751,8 @@ impl Centinel {
     /// warped part-way back by `amt` (IIR lattice, reflection coefficients interpolated — always
     /// stable, and `amt = 0` is the same filter twice: identity). `rate` is the splice rate used.
     fn formant_restore(&mut self, s_l: f64, s_r: f64, amt: f64, rate: f64) -> (f64, f64) {
-        let throat_on = (self.throat - 100.0).abs() > 0.5;
-        if !(self.formant > 0.0) && self.formant_amt == 0.0 && !throat_on {
+        let formant_on = self.formant_st.abs() > 0.005;
+        if !(self.preserve > 0.0) && self.formant_amt == 0.0 && !formant_on {
             self.lpc_hop = 0;
             self.lpc_rate_sum = 0.0;
             self.lpc_have = false;
@@ -1831,7 +1812,7 @@ impl Centinel {
             g = 0.5;
         }
         // preserve off and Throat at 100: the filter pair is the identity, pass the input
-        if a == 0.0 && !throat_on {
+        if a == 0.0 && !formant_on {
             return (s_l, s_r);
         }
         y_l *= g;
@@ -1893,7 +1874,6 @@ impl Centinel {
             let g =
                 flex_window(100.0 * note_err.abs(), self.flex) * js_max(0.0, js_min(1.0, amount));
             self.rt_c += (note_err * g - self.rt_c) * alpha;
-            self.rt_settle_c = 100.0 * (note_err * g - self.rt_c).abs();
         }
         self.rt_shift = self.rt_c + transpose + vib;
         js_max(
@@ -2186,8 +2166,8 @@ impl Centinel {
             self.nv_gain_for = self.vibrato;
             self.nv_gain = nat_vib_gain(self.vibrato);
         }
-        self.formant = p.formant as f64;
-        self.throat = js_max(50.0, js_min(180.0, p.throat as f64));
+        self.preserve = p.preserve as f64;
+        self.formant_st = js_max(-12.0, js_min(12.0, p.formant as f64));
         let a = js_max(415.3, js_min(466.2, p.detune as f64));
         self.detune_st = 12.0 * m::log(a / 440.0) / LN_2;
         self.low_latency = p.low_latency > 0.5;
@@ -2331,21 +2311,18 @@ impl Centinel {
                 } else {
                     0.0
                 };
-                let settle_c = self.rt_settle_c;
                 let hard_close = self.onset_unity || self.edge_quiet || !self.armed;
                 let live = self.track_ok && self.armed && !self.onset_unity && !self.edge_quiet;
                 if hard_close {
                     self.formant_open = false;
                     self.formant_live_hold_ms = 0.0;
-                } else if live
-                    && settle_c < FORMANT_SETTLE_CENTS
-                    && (self.formant_open || shift_cents >= FORMANT_SHIFT_MIN_CENTS)
-                {
+                } else if live && (self.formant_open || shift_cents >= FORMANT_SHIFT_MIN_CENTS) {
+                    // open whenever the voice is tracked and something is shifting — not only
+                    // once the retune has settled: on real singing (vibrato, drift) it rarely
+                    // settles, so the gate sat shut and 35–60 % of a Transpose's formant move
+                    // leaked through (synthetic steady vowels never showed it).
                     self.formant_open = true;
                     self.formant_live_hold_ms = FORMANT_LIVE_HOLD_MS;
-                } else if self.formant_open && settle_c > FORMANT_SETTLE_HOLD_CENTS {
-                    self.formant_open = false;
-                    self.formant_live_hold_ms = 0.0;
                 } else if self.formant_open && !live {
                     self.formant_live_hold_ms -= dt_ms;
                     if self.formant_live_hold_ms <= 0.0 {
@@ -2353,7 +2330,11 @@ impl Centinel {
                         self.formant_live_hold_ms = 0.0;
                     }
                 }
-                let tgt_amt = if self.formant_open { self.formant } else { 0.0 };
+                let tgt_amt = if self.formant_open {
+                    self.preserve
+                } else {
+                    0.0
+                };
                 self.formant_amt += (tgt_amt - self.formant_amt) * formant_alpha;
                 if self.formant_amt < 1e-4 {
                     self.formant_amt = 0.0;

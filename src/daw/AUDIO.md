@@ -51,7 +51,7 @@ blob into it (ramped via `setTargetAtTime`, click-safe). Adding a new effect = o
 | `reverb` | Convolver + predelay + tone         | Ableton-style hall: decay / size / damping / diffusion / predelay / lo·hi cut / mix. Synth IR via `makeReverbIR`. |
 | `eq` | Native biquad cascade | Pro-Q–style parametric EQ: up to 12 bands, shapes (bell/LS/HS/LC/HC/notch/BP/tilt), drag/Q editor, solo, per-band **dyn**, accurate response curve (incl. live dyn), input RTA, **ST/M/S**. Shared `BandCurveEditor` with speccomp. |
 | `impartialer` | AudioWorklet (STFT, Rust/WASM) | Polyphonic spectral pitch mapper: peak-locked phase vocoder, each partial region shifted by its own β (exact fractional shift), harmonic-sieve F0 tracks move whole harmonic groups, decisions on the mid spectrum (stereo image kept). Snap / remap with hysteresis, residual = non-sinusoidal texture, strength blended in-STFT, **< 100 Hz sinusoidal-bass key lock** (always wet). See [SPECTRAL.md](SPECTRAL.md) §4. |
-| `centinel` | AudioWorklet (E/H + cycle splice, Rust/WASM) | Expired US5973252A: recursive E/H period → rate convert + ±1 `Cycle_period` + Decay. **Input type** sets E/H fMin–fMax. LPC formant preserve after splice (settled `|R*|`). Presets: **pop** · nat · soft · robot. |
+| `centinel` | AudioWorklet (E/H + cycle splice, Rust/WASM) | Expired US5973252A: recursive E/H period → rate convert + ±1 `Cycle_period` + Decay. **Input type** sets E/H fMin–fMax. LPC formant preserve after splice (whenever tracked and shifting, `g7h`). Presets: **pop** · nat · soft · robot. |
 | `cliplim` | AudioWorklet | 4× oversampled (ADAA) soft clipper + true-peak lookahead limiter + Au5-style **preserve** (highpassed delta restore). Ceiling / soft / look / rel / mix. Reports lookahead latency; mini-ADC aligned. Peak-scope viz. |
 | `speccomp` | AudioWorklet (STFT) | Per-band spectral compressor (magnitude gains, phase intact). Thresh / ratio / tilt / focus / quality. See [SPECTRAL.md](SPECTRAL.md). |
 
@@ -64,12 +64,12 @@ sustains only. **Flex** (0–100) is a window W = 200·(1 − Flex/100)² ¢: fu
 0.4·W, none beyond W. **Natural Vibrato** (±12, `g7e`, calibrated to Pro 11) scales the *sung*
 vibrato (pitch minus its 150 ms centre) before the retune: +12 → ×2.11, −12 → ×0.92 (6.49 /
 0.72 dB per 12 units); the target note is picked from the unscaled pitch. **Detune**
-(415.3–466.2 Hz) moves the scale grid by 12·log2(A/440) st. **Throat Length** (labelled
-**formant** in the rack; the preserve amount, param `formant`, is labelled **preserve**) (50–180, 100
-neutral) scales formants on Pro 11's measured curve (50 ×1.35, 80 ×1.04, 120 ×0.99, 180 ×0.94,
-`THROAT_FIT`) via the formant envelope warp, independent of Formant
-and of the preserve gate (shaping fades between wet+throat and dry+throat, so the move is
-always fully on). **Low Latency** (`g7g`, Pro 11's Low Latency Mode, off by default): the
+(415.3–466.2 Hz) moves the scale grid by 12·log2(A/440) st. **Formant** (`g7i`, param `formant`,
+semitones −12…+12, 0 neutral) moves formants by 2^(st/12) via the formant envelope warp,
+independent of **Preserve** (param `preserve`, 0–1) and of the preserve gate (shaping fades
+between wet+shift and dry+shift, so the move is always fully on). It replaced Pro 11's Throat
+Length units: Pro 11's Throat 50 / 180 measure ×1.41 / ×0.63 on a real vocal, about +6 / −8 st.
+The envelope pair is a 48-pole fit (a downward shift piles detail into the bottom kHz). **Low Latency** (`g7g`, Pro 11's Low Latency Mode, off by default): the
 splice band centres on one pitch period + 8 samples and is 1.25 periods wide (normal: ±1 period
 around `N/2` = 1024) — voiced delay ~3.5–5 ms median instead of 23; it walks to a moved centre
 with its usual crossfaded cycle joins (no resampling sweep), slides through consonants and
@@ -80,9 +80,13 @@ approximate in this mode — it's for monitoring while recording (I/O → throug
 **Tracking** (1–100, Pro 11's direction, 50 default) sets E/H acceptance. The note
 law (onsets, edges, unvoiced, leaps) still decides *when* to correct.
 Formant knob is LPC preserve amount after splice, not a PSOLA path switch.
-Preserve is gain-matched to the splice bed. Once open it stays through the
-park (close on glide / phrase edge), with a 40ms fade — amt=1 was snapping
-off every land and on failed LPC hops. Formant 100% is ear-better (`g4c`); LPC is frozen.
+Preserve is gain-matched to the splice bed. It opens whenever the voice is tracked and the
+splice shifts ≥ 8 ¢ (`g7h`: no longer only once the retune has settled — on real singing it
+rarely settles, so the gate sat shut and 35–60 % of a Transpose's formant move leaked), stays
+open through the park (closes on onset / phrase edge / 40 ms untracked), with a 40 ms fade. The
+envelope pair refits every 256 samples and its coefficients glide over 2 ms (were 512 / 28 ms,
+which trailed a vibrato-driven rate and wobbled preserve ±13 %). Formant 100% is ear-better
+(`g4c`).
 `rate=1` on the splice tap is dry. Mix knob is the only parallel blend.
 Splice joins one at a time (wait out the seam before the next ±cycle).
 Commit-fast is a fraction of Retune Speed after a hop (pop ~14ms isolated / ~17ms on a run), not a hard 8ms Cher land.

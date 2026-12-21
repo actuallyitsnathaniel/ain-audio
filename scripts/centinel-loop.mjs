@@ -30,7 +30,7 @@ function parseArgs(argv) {
     preset: "pop",
     latencySamp: 1024,
     scoreOnly: null,
-    /** Extra flags forwarded to centinel-render.mjs (--formant=0, --speed=…, …). */
+    /** Extra flags forwarded to centinel-render.mjs (--preserve=0, --formant=±st, --speed=…, …). */
     renderExtra: [],
   };
   for (const a of argv) {
@@ -45,6 +45,7 @@ function parseArgs(argv) {
     else if (a.startsWith("--score-only="))
       out.scoreOnly = resolve(a.slice(13).replace(/^~/, home));
     else if (
+      a.startsWith("--preserve=") ||
       a.startsWith("--formant=") ||
       a.startsWith("--speed=") ||
       a.startsWith("--humanize=") ||
