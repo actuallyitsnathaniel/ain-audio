@@ -282,7 +282,10 @@ export interface FxParams {
     formant: number;
     mix: number;
     transpose: number;
-    /** Throat Length, Pro 11 units 50..180 (100 = natural): formants on Pro 11's measured curve. */
+    /**
+     * Shown as "formant" (Pro 11's Throat Length; the param keeps its name so saved projects load):
+     * 50..180, 100 = natural, formants on Pro 11's measured curve. The preserve amount is `formant`.
+     */
     throat: number;
     /** Detune: the A the scale is tuned to, Hz (415.3..466.2, 440 = standard). */
     detune: number;

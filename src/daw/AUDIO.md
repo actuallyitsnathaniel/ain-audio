@@ -64,7 +64,8 @@ sustains only. **Flex** (0–100) is a window W = 200·(1 − Flex/100)² ¢: fu
 0.4·W, none beyond W. **Natural Vibrato** (±12, `g7e`, calibrated to Pro 11) scales the *sung*
 vibrato (pitch minus its 150 ms centre) before the retune: +12 → ×2.11, −12 → ×0.92 (6.49 /
 0.72 dB per 12 units); the target note is picked from the unscaled pitch. **Detune**
-(415.3–466.2 Hz) moves the scale grid by 12·log2(A/440) st. **Throat Length** (50–180, 100
+(415.3–466.2 Hz) moves the scale grid by 12·log2(A/440) st. **Throat Length** (labelled
+**formant** in the rack; the preserve amount, param `formant`, is labelled **preserve**) (50–180, 100
 neutral) scales formants on Pro 11's measured curve (50 ×1.35, 80 ×1.04, 120 ×0.99, 180 ×0.94,
 `THROAT_FIT`) via the formant envelope warp, independent of Formant
 and of the preserve gate (shaping fades between wet+throat and dry+throat, so the move is
