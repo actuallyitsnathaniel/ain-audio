@@ -107,7 +107,7 @@ audio timing, and meters/waveforms are imperative rather than React state.
 | --- | --- | --- | --- |
 | U1 | S2 | `useEngine(events)` re-renders on coarse events (`"arrange"`, `"transport"`, `"state"`) fired from 158 `emit` sites, and reads **mutable** engine fields during render. 23 call sites. There's no snapshot, so React can tear and can't bail out of unchanged renders. | `hooks/useEngine.ts`, `engine.ts` `emit` |
 | U2 | S3 | UI prefs (`followPlayhead`, `snapBeats`, `rollSnapBeats`) and selection live on the audio engine. | `engine.ts:559-560`, `6684` |
-| U3 | S3 | Centinel's knob labels and param names disagree: the rack's **formant** knob is param `throat` (Pro 11's Throat Length), and its **preserve** knob is param `formant`. Kept on purpose in #66 so saved projects load; align them later: rename the params (`throat` → `formant`, `formant` → `preserve`) in the Rust `Params`, the shim descriptors and `fx-devices.ts`, and bump `pv` with a migration of saved projects (as `pv: 2` did for tracking / vibrato). | `FxChainRack.tsx` (centinel knobs), `fx-devices.ts` `FxParams["centinel"]`, `wasm-device-processor.js`, `ain-centinel` `Params` |
+| U3 | ~~S3~~ ✅ | ~~Centinel's knob labels and param names disagree~~ — resolved in `g7i` (#67): params renamed to match the rack (`throat` → `formant`, now in semitones; `formant` → `preserve`), `pv: 3` migrates saved projects to the same sound. | `fx-devices.ts` `FxParams["centinel"]`, `wasm-device-processor.js`, `ain-centinel` `Params` |
 
 ### 3.5 Platform / deploy
 

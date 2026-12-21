@@ -276,17 +276,18 @@ export interface FxParams {
     vibrato: number;
     /** Tracking, Pro 11 units 1..100 (100 = relaxed, 1 = choosy; default 50). */
     tracking: number;
-    /** Params schema version: 2 = Pro 11 units (Dec 2026). Older saves are converted on load. */
+    /**
+     * Params schema version: 2 = Pro 11 units (Dec 2026); 3 = `preserve` + `formant` in
+     * semitones (was `formant` = preserve amount, `throat` = Throat Length). Older saves are
+     * converted on load.
+     */
     pv?: number;
-    /** 0 = formants ride pitch · 1 = LPC-copy dry envelope onto splice. */
-    formant: number;
+    /** Preserve (Pro 11's Formant switch), 0..1: 0 = formants ride pitch · 1 = dry envelope kept. */
+    preserve: number;
     mix: number;
     transpose: number;
-    /**
-     * Shown as "formant" (Pro 11's Throat Length; the param keeps its name so saved projects load):
-     * 50..180, 100 = natural, formants on Pro 11's measured curve. The preserve amount is `formant`.
-     */
-    throat: number;
+    /** Formant shift, semitones −12..+12 (0 = natural): formants move by 2^(st/12). */
+    formant: number;
     /** Detune: the A the scale is tuned to, Hz (415.3..466.2, 440 = standard). */
     detune: number;
     /**
@@ -1072,6 +1073,32 @@ export const CENTINEL_N = 2048;
  * `LL_PERIODS`, `LL_PAD`). The real delay follows the voice (median 3.5–5 ms measured on
  * alto/tenor material), so compensation in playback is approximate in this mode.
  */
+/**
+ * A pv < 3 save's Throat Length (50..180) → the formant shift (semitones) that sounds the same:
+ * the curve those saves played through (the Rust `THROAT_FIT` of g7e: 50 ×1.35, 80 ×1.04,
+ * 100 ×1, 120 ×0.99, 180 ×0.94; piecewise linear in log space).
+ */
+function throatToSemitones(throat: number): number {
+  const fit: [number, number][] = [
+    [Math.log(100 / 180), Math.log(0.94)],
+    [Math.log(100 / 120), Math.log(0.99)],
+    [0, 0],
+    [Math.log(100 / 80), Math.log(1.04)],
+    [Math.log(2), Math.log(1.35)],
+  ];
+  const u = Math.log(100 / Math.min(180, Math.max(50, throat)));
+  let s = fit[0][1];
+  if (u >= fit[fit.length - 1][0]) s = fit[fit.length - 1][1];
+  else
+    for (let i = 1; i < fit.length; i++)
+      if (u <= fit[i][0]) {
+        const [a, b] = [fit[i - 1], fit[i]];
+        s = u <= a[0] ? a[1] : a[1] + ((b[1] - a[1]) * (u - a[0])) / (b[0] - a[0]);
+        break;
+      }
+  return Math.round(((12 * s) / Math.LN2) * 10) / 10;
+}
+
 function centinelLatencySamples(params: unknown, sampleRate: number): number {
   const p = params as Partial<FxParams["centinel"]> | undefined;
   if (!p?.lowLatency) return CENTINEL_N >> 1;
@@ -1169,9 +1196,9 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
       node.parameters.get("humanize")?.setTargetAtTime(fx.humanize, t, 0.03);
       node.parameters.get("vibrato")?.setTargetAtTime(fx.vibrato ?? 0, t, 0.03);
       node.parameters.get("tracking")?.setTargetAtTime(fx.tracking, t, 0.03);
-      node.parameters.get("formant")?.setTargetAtTime(fx.formant ?? 0, t, 0.03);
+      node.parameters.get("preserve")?.setTargetAtTime(fx.preserve ?? 0, t, 0.03);
       node.parameters.get("transpose")?.setTargetAtTime(fx.transpose, t, 0.03);
-      node.parameters.get("throat")?.setTargetAtTime(fx.throat ?? 100, t, 0.03);
+      node.parameters.get("formant")?.setTargetAtTime(fx.formant ?? 0, t, 0.03);
       node.parameters.get("detune")?.setTargetAtTime(fx.detune ?? 440, t, 0.03);
       node.parameters.get("lowLatency")?.setValueAtTime(fx.lowLatency ? 1 : 0, t);
       node.port.postMessage({
@@ -1778,11 +1805,11 @@ export const FX_DEVICES: Record<FxDeviceType, FxDeviceDef> = {
         humanize: 0,
         vibrato: 0,
         tracking: 50,
-        pv: 2,
-        formant: 0.85,
+        pv: 3,
+        preserve: 0.85,
         mix: 1,
         transpose: 0,
-        throat: 100,
+        formant: 0,
         detune: 440,
         lowLatency: false,
         viz: true,
@@ -2019,11 +2046,26 @@ export function migrateFxDeviceStates(states: FxDeviceStateLike[]): FxDeviceStat
                   ? prev.tracking
                   : Math.round(100 - 50 * Math.max(0, Math.min(1, prev.tracking)))
                 : defs.tracking,
-            pv: 2,
-            formant: typeof prev.formant === "number" ? prev.formant : defs.formant,
+            pv: 3,
+            // pv < 3: `formant` was the preserve amount and `throat` the Throat Length (50..180)
+            preserve:
+              (typeof prev.pv === "number" ? prev.pv : 0) >= 3
+                ? typeof prev.preserve === "number"
+                  ? prev.preserve
+                  : defs.preserve
+                : typeof prev.formant === "number"
+                  ? prev.formant
+                  : defs.preserve,
             mix: typeof prev.mix === "number" ? prev.mix : defs.mix,
             transpose: typeof prev.transpose === "number" ? prev.transpose : 0,
-            throat: typeof prev.throat === "number" ? prev.throat : defs.throat,
+            formant:
+              (typeof prev.pv === "number" ? prev.pv : 0) >= 3
+                ? typeof prev.formant === "number"
+                  ? prev.formant
+                  : defs.formant
+                : typeof prev.throat === "number"
+                  ? throatToSemitones(prev.throat)
+                  : defs.formant,
             detune: typeof prev.detune === "number" ? prev.detune : defs.detune,
             lowLatency: prev.lowLatency === true,
             viz: prev.viz !== false,

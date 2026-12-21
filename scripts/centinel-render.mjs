@@ -25,7 +25,7 @@ const PRESETS = {
     vibrato: 0,
     amount: 1,
     // Patent cycle-splice + LPC formant preserve (not PSOLA).
-    formant: 0.85,
+    preserve: 0.85,
     tracking: 50,
     mix: 1,
     transpose: 0,
@@ -39,7 +39,7 @@ const PRESETS = {
     humanize: 0.3,
     vibrato: 0,
     amount: 0.85,
-    formant: 0.35,
+    preserve: 0.35,
     tracking: 84,
     mix: 1,
     transpose: 0,
@@ -53,7 +53,7 @@ const PRESETS = {
     humanize: 0.35,
     vibrato: 1.8,
     amount: 1,
-    formant: 1,
+    preserve: 1,
     tracking: 50,
     mix: 1,
     transpose: 0,
@@ -79,8 +79,10 @@ function parseArgs(argv) {
     else if (a.startsWith("--speed=")) out.params.speed = Number(a.slice(8));
     else if (a.startsWith("--humanize="))
       out.params.humanize = Number(a.slice(11));
+    else if (a.startsWith("--preserve="))
+      out.params.preserve = Number(a.slice(11));
     else if (a.startsWith("--formant="))
-      out.params.formant = Number(a.slice(10));
+      out.params.formant = Number(a.slice(10)); // formant shift, semitones
     else if (a.startsWith("--key=")) out.params.key = Number(a.slice(6));
     else if (a.startsWith("--tracking="))
       out.params.tracking = Number(a.slice(11));
@@ -166,7 +168,8 @@ async function main() {
       set("humanize", params.humanize);
       set("vibrato", params.vibrato);
       set("tracking", params.tracking);
-      set("formant", params.formant);
+      set("preserve", params.preserve);
+      set("formant", params.formant ?? 0);
       set("transpose", params.transpose);
       // Mirror config on the port too (live UI path); options cover quantum 0.
       node.port.postMessage({

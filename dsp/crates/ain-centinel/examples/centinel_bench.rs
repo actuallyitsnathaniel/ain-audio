@@ -14,12 +14,12 @@ fn main() {
             (0.2 * (ph.sin() + 0.5 * (2.0 * ph).sin() + 0.3 * (3.0 * ph).sin())) as f32
         })
         .collect();
-    for (label, formant) in [("pop (formant 0.85)", 0.85f32), ("formant 0", 0.0)] {
+    for (label, formant) in [("pop (preserve 0.85)", 0.85f32), ("preserve 0", 0.0)] {
         let mut d = Centinel::new(sr);
         d.set_key(9.0);
         let p = Params {
             speed: 30.0,
-            formant,
+            preserve: formant,
             ..Params::default()
         };
         let (mut l, mut r) = (vec![0.0f32; 128], vec![0.0f32; 128]);

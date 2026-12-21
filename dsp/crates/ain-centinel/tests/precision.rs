@@ -27,7 +27,7 @@ fn run(x: &[f32], speed: f32) -> Vec<f32> {
     let p = Params {
         speed,
         humanize: 0.0,
-        formant: 0.0,
+        preserve: 0.0,
         ..Params::default()
     };
     let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
@@ -161,7 +161,7 @@ fn consonants_pass_through_untouched() {
     let p = Params {
         speed: 20.0,
         humanize: 0.18,
-        formant: 0.85,
+        preserve: 0.85,
         ..Params::default()
     };
     let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
@@ -225,7 +225,7 @@ fn transpose_shifts_the_corrected_note() {
         let p = Params {
             speed: 20.0,
             humanize: 0.0,
-            formant: 0.0,
+            preserve: 0.0,
             transpose: tr,
             ..Params::default()
         };
@@ -320,8 +320,10 @@ fn formant_warp(x: &[f32], y: &[f32]) -> f64 {
     let ey = envelope_db(y, &grid);
     let my = ey.iter().sum::<f64>() / ey.len() as f64;
     let (mut best, mut be) = (1.0, f64::MAX);
-    for s in 0..=200 {
-        let alpha = 0.7 * (1.45f64 / 0.7).powf(s as f64 / 200.0);
+    // ×0.4–2.5: wide enough for ±12 st formant shifts (was ×0.7–1.45, which a −8 st shift's
+    // ×0.63 can't reach)
+    for s in 0..=400 {
+        let alpha = 0.4 * (2.5f64 / 0.4).powf(s as f64 / 400.0);
         let src: Vec<f64> = grid.iter().map(|f| f / alpha).collect();
         let ex = envelope_db(x, &src);
         let mx = ex.iter().sum::<f64>() / ex.len() as f64;
@@ -344,7 +346,7 @@ fn run_vowel(x: &[f32], formant: f32, transpose: f32) -> Vec<f32> {
     let p = Params {
         speed: 20.0,
         humanize: 0.0,
-        formant,
+        preserve: formant,
         transpose,
         ..Params::default()
     };
@@ -445,7 +447,7 @@ fn vibrato_passes_as_through_pro11s_retune_filter() {
             &Params {
                 speed,
                 humanize: 0.0,
-                formant: 0.0,
+                preserve: 0.0,
                 ..Params::default()
             },
         );
@@ -471,7 +473,7 @@ fn flex_window_matches_pro11() {
                 speed: 20.0,
                 flex,
                 humanize: 0.0,
-                formant: 0.0,
+                preserve: 0.0,
                 ..Params::default()
             },
         );
@@ -494,7 +496,7 @@ fn natural_vibrato_matches_pro11() {
                 speed: 20.0,
                 vibrato: nv,
                 humanize: 0.0,
-                formant: 0.0,
+                preserve: 0.0,
                 ..Params::default()
             },
         );
@@ -523,7 +525,7 @@ fn detune_moves_the_tuning_grid() {
                 speed: 20.0,
                 detune,
                 humanize: 0.0,
-                formant: 0.0,
+                preserve: 0.0,
                 ..Params::default()
             },
         );
@@ -563,17 +565,17 @@ fn vowel_moving(secs: f64, pitch: impl Fn(f64) -> f64) -> Vec<f32> {
 }
 
 #[test]
-fn throat_length_holds_through_vibrato() {
-    // Throat moves formants whether or not formant preserve is engaged: with vibrato the
-    // preserve gate opens and closes, and the throat move must not come and go with it (that
-    // flicker sounded like a phaser). Formant 0 here: Throat alone.
+fn formant_shift_holds_through_vibrato() {
+    // The formant shift moves formants whether or not preserve is engaged: with vibrato the
+    // preserve gate opens and closes, and the shift must not come and go with it (that flicker
+    // sounded like a phaser). Preserve 0 here: the shift alone. +6 st → ×√2.
     let x = vowel_moving(2.5, |t| 57.0 + 0.4 * (2.0 * PI * 5.5 * t).sin());
     let y = run_with(
         &x,
         &Params {
             speed: 20.0,
-            formant: 0.0,
-            throat: 50.0,
+            preserve: 0.0,
+            formant: 6.0,
             humanize: 0.0,
             ..Params::default()
         },
@@ -584,34 +586,77 @@ fn throat_length_holds_through_vibrato() {
             formant_warp(&x[s..s + 2048], &y[s..s + 2048])
         })
         .collect();
+    let want = 2f64.powf(0.5);
     let m = ks.iter().sum::<f64>() / ks.len() as f64;
     let lo = ks.iter().cloned().fold(f64::MAX, f64::min);
-    println!("Throat 50 under vibrato: ×{m:.3} (want ×1.35), lowest slice ×{lo:.3}");
-    assert!((m - 1.35).abs() < 0.1, "mean {m}");
-    assert!(lo > 1.22, "a slice fell back toward ×1: {lo}");
+    println!("formant +6 st under vibrato: ×{m:.3} (want ×{want:.3}), lowest slice ×{lo:.3}");
+    assert!((m - want).abs() < 0.1, "mean {m}");
+    assert!(lo > 1.3, "a slice fell back toward ×1: {lo}");
+}
+
+/// The [`vowel`] /a/ with harmonics up to 20 kHz (a real voice's band): a downward formant
+/// shift reads envelope from up to twice as high, and a 5 kHz-limited vowel has nothing there for
+/// the measurement to match.
+fn vowel_full(secs: f64, midi: f64) -> Vec<f32> {
+    let env = |f: f64| {
+        [
+            (700.0, 80.0),
+            (1220.0, 90.0),
+            (2600.0, 120.0),
+            (3500.0, 200.0),
+            (4500.0, 300.0),
+        ]
+        .iter()
+        .map(|&(fc, bw): &(f64, f64)| {
+            let (a, b) = ((f * f - fc * fc) / (bw * fc), f / fc);
+            1.0 / (a * a + b * b).sqrt().max(1e-3)
+        })
+        .sum::<f64>()
+    };
+    let f0 = midi_hz(midi);
+    let nh = (20000.0 / f0) as usize;
+    let amps: Vec<f64> = (1..=nh).map(|h| env(h as f64 * f0) / h as f64).collect();
+    let norm: f64 = amps.iter().sum();
+    (0..(secs * SR) as usize)
+        .map(|i| {
+            let t = i as f64 / SR;
+            let v: f64 = amps
+                .iter()
+                .enumerate()
+                .map(|(h, a)| a * (2.0 * PI * (h + 1) as f64 * f0 * t + h as f64 * 0.7).sin())
+                .sum();
+            (0.3 * v / norm) as f32
+        })
+        .collect()
 }
 
 #[test]
-fn throat_length_scales_formants() {
-    // in-tune /a/ with Formant 1: Throat 120 → formants ×100/120, Throat 80 → ×100/80
-    let x = vowel(2.0, 57.0);
+fn formant_shift_scales_formants() {
+    // in-tune /a/ (full band) with Preserve 1: the shift moves formants by 2^(st/12) — +6 st
+    // ×1.414 and −8 st ×0.630 (about where Pro 11's Throat 50 and 180 land on a real vocal), and
+    // −12 st ×0.5 within 15 % of the move. (+12 isn't asserted: ×2 reads past this metric's
+    // grid; on a real vocal it measures ×1.87.)
+    let x = vowel_full(2.0, 57.0);
     let seg = |v: &[f32]| v[(1.3 * SR) as usize..(1.3 * SR) as usize + 2048].to_vec();
-    // Pro 11's curve (see THROAT_FIT): 50 → ×1.35, 180 → ×0.94
-    for (throat, want) in [(50.0f32, 1.35f64), (180.0, 0.94)] {
+    for (st, tol) in [(6.0f32, 0.05), (-8.0, 0.05), (-12.0, 0.15)] {
+        let want = 2f64.powf(st as f64 / 12.0);
         let y = run_with(
             &x,
             &Params {
                 speed: 20.0,
-                formant: 1.0,
-                throat,
+                preserve: 1.0,
+                formant: st,
                 humanize: 0.0,
                 ..Params::default()
             },
         );
         let k = formant_warp(&seg(&x), &seg(&y));
-        println!("Throat {throat}: formants ×{k:.3} (want ×{want:.3})");
-        // ±0.05: Pro 11 itself spreads ×1.08–×1.70 across vowels at Throat 50
-        assert!((k - want).abs() < 0.05, "{k} vs {want}");
+        let reach = k.ln() / want.ln();
+        println!(
+            "formant {st:+} st: formants ×{k:.3} (want ×{want:.3}, {:.0} % of the move)",
+            100.0 * reach
+        );
+        assert!((reach - 1.0).abs() < tol, "{k} vs {want}");
     }
 }
 
@@ -654,7 +699,7 @@ fn low_latency_cuts_the_delay_and_still_lands() {
         let p = Params {
             speed: 20.0,
             humanize: 0.0,
-            formant: 0.0,
+            preserve: 0.0,
             low_latency: ll,
             ..Params::default()
         };
@@ -685,7 +730,7 @@ fn low_latency_trades_some_vibrato_correction() {
         let p = Params {
             speed: 20.0,
             humanize: 0.0,
-            formant: 0.0,
+            preserve: 0.0,
             low_latency: ll,
             ..Params::default()
         };
@@ -729,7 +774,7 @@ fn preserve_holds_through_vibrato() {
             &x,
             &Params {
                 speed: 20.0,
-                formant: 1.0,
+                preserve: 1.0,
                 transpose: tr,
                 humanize: 0.0,
                 ..Params::default()

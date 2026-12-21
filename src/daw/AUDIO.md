@@ -64,12 +64,12 @@ sustains only. **Flex** (0–100) is a window W = 200·(1 − Flex/100)² ¢: fu
 0.4·W, none beyond W. **Natural Vibrato** (±12, `g7e`, calibrated to Pro 11) scales the *sung*
 vibrato (pitch minus its 150 ms centre) before the retune: +12 → ×2.11, −12 → ×0.92 (6.49 /
 0.72 dB per 12 units); the target note is picked from the unscaled pitch. **Detune**
-(415.3–466.2 Hz) moves the scale grid by 12·log2(A/440) st. **Throat Length** (labelled
-**formant** in the rack; the preserve amount, param `formant`, is labelled **preserve**) (50–180, 100
-neutral) scales formants on Pro 11's measured curve (50 ×1.35, 80 ×1.04, 120 ×0.99, 180 ×0.94,
-`THROAT_FIT`) via the formant envelope warp, independent of Formant
-and of the preserve gate (shaping fades between wet+throat and dry+throat, so the move is
-always fully on). **Low Latency** (`g7g`, Pro 11's Low Latency Mode, off by default): the
+(415.3–466.2 Hz) moves the scale grid by 12·log2(A/440) st. **Formant** (`g7i`, param `formant`,
+semitones −12…+12, 0 neutral) moves formants by 2^(st/12) via the formant envelope warp,
+independent of **Preserve** (param `preserve`, 0–1) and of the preserve gate (shaping fades
+between wet+shift and dry+shift, so the move is always fully on). It replaced Pro 11's Throat
+Length units: Pro 11's Throat 50 / 180 measure ×1.41 / ×0.63 on a real vocal, about +6 / −8 st.
+The envelope pair is a 48-pole fit (a downward shift piles detail into the bottom kHz). **Low Latency** (`g7g`, Pro 11's Low Latency Mode, off by default): the
 splice band centres on one pitch period + 8 samples and is 1.25 periods wide (normal: ±1 period
 around `N/2` = 1024) — voiced delay ~3.5–5 ms median instead of 23; it walks to a moved centre
 with its usual crossfaded cycle joins (no resampling sweep), slides through consonants and

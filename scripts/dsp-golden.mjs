@@ -79,7 +79,7 @@ const RENDERS = [
   {
     device: "centinel",
     variant: "pop",
-    params: { speed: 20, humanize: 0.18, formant: 0.85, key: 9, scale: "major", inputType: "altoTenor" },
+    params: { speed: 20, humanize: 0.18, preserve: 0.85, key: 9, scale: "major", inputType: "altoTenor" },
   },
   {
     device: "centinel",
@@ -87,7 +87,7 @@ const RENDERS = [
     params: {
       speed: 20,
       humanize: 0.18,
-      formant: 0.85,
+      preserve: 0.85,
       key: 9,
       scale: "major",
       inputType: "altoTenor",

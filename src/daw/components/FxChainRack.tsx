@@ -47,7 +47,6 @@ const centerTaper = (lo: number, mid: number, hi: number) => ({
     v <= mid ? (0.5 * (Math.max(lo, v) - lo)) / (mid - lo) : 0.5 + (0.5 * (Math.min(hi, v) - mid)) / (hi - mid),
   fromNorm: (n: number) => (n <= 0.5 ? lo + (n / 0.5) * (mid - lo) : mid + ((n - 0.5) / 0.5) * (hi - mid)),
 });
-const FORMANT_TAPER = centerTaper(50, 100, 180);
 const DETUNE_TAPER = centerTaper(415.3, 440, 466.2);
 import { DeviceShell } from "./DeviceShell";
 import { openContextMenu } from "./context-menu-bus";
@@ -1050,7 +1049,7 @@ function DevicePanel({
     case "centinel": {
       const p = d.params as FxParams["centinel"];
       const vizOn = p.viz !== false;
-      const formant = p.formant ?? 0;
+      const preserve = p.preserve ?? 0;
       return (
         <DeviceShell
           name="CENTINEL"
@@ -1073,7 +1072,7 @@ function DevicePanel({
                   Math.abs((p.tracking ?? 0) - 1) < 0.05 &&
                   Math.abs((p.humanize ?? 0) - 0.18) < 0.05 &&
                   Math.abs(p.vibrato ?? 0) < 0.05 &&
-                  Math.abs((p.formant ?? 0) - 0.85) < 0.08
+                  Math.abs((p.preserve ?? 0) - 0.85) < 0.08
                 }
                 enabled={p.on}
                 title="Pop — ~20ms Retune on patent cycle-splice + LPC formant preserve"
@@ -1084,7 +1083,7 @@ function DevicePanel({
                     humanize: 0.18,
                     vibrato: 0,
                     amount: 1,
-                    formant: 0.85,
+                    preserve: 0.85,
                     tracking: 1,
                   })
                 }
@@ -1095,7 +1094,7 @@ function DevicePanel({
                   Math.abs(p.speed - 120) < 1 &&
                   Math.abs((p.humanize ?? 0) - 0.35) < 0.05 &&
                   Math.abs((p.vibrato ?? 0) - 0.15) < 0.05 &&
-                  (p.formant ?? 0) >= 0.5
+                  (p.preserve ?? 0) >= 0.5
                 }
                 enabled={p.on}
                 title="Soft — ~120ms + light Humanize / Nat Vib, full formant preserve"
@@ -1106,7 +1105,7 @@ function DevicePanel({
                     humanize: 0.35,
                     vibrato: 0.15,
                     amount: 1,
-                    formant: 1,
+                    preserve: 1,
                     tracking: 1,
                   })
                 }
@@ -1129,7 +1128,7 @@ function DevicePanel({
                     humanize: 0,
                     vibrato: 0,
                     amount: 1,
-                    formant: 0,
+                    preserve: 0,
                     tracking: 1,
                     transpose: 0,
                   })
@@ -1263,11 +1262,11 @@ function DevicePanel({
             tip="Natural Vibrato, as Auto-Tune Pro 11 (−12 to +12): shrinks or exaggerates the vibrato you sang before the retune corrects it. Lopsided like Pro 11: +12 roughly doubles it, −12 barely trims it. 0 = untouched."
           />
           <Knob
-            value={formant}
+            value={preserve}
             min={0}
             max={1}
             defaultValue={0}
-            onChange={(v) => set({ formant: v })}
+            onChange={(v) => set({ preserve: v })}
             label="preserve"
             disabled={!p.on}
             fmt={(v) => Math.round(v * 100) + "%"}
@@ -1309,16 +1308,16 @@ function DevicePanel({
             tip="Transpose target in semitones — shift the whole correction map (±12)"
           />
           <Knob
-            value={p.throat ?? 100}
-            min={50}
-            max={180}
-            defaultValue={100}
-            taper={FORMANT_TAPER}
-            onChange={(v) => set({ throat: Math.round(v) })}
+            value={p.formant ?? 0}
+            min={-12}
+            max={12}
+            defaultValue={0}
+            bipolar
+            onChange={(v) => set({ formant: Math.round(v * 10) / 10 })}
             label="formant"
             disabled={!p.on}
-            fmt={(v) => String(Math.round(v))}
-            tip="Formant — Auto-Tune Pro 11's Throat Length (50–180, 100 at 12 o'clock): higher lowers the formants (deeper, darker), lower raises them (smaller, brighter). Works whatever Preserve is set to; subtle from 70 up, strong below."
+            fmt={(v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + " st"}
+            tip="Formant shift in semitones (−12 to +12, 0 = natural): moves the vocal character without changing the pitch. Down = bigger, darker; up = smaller, brighter. Works whatever Preserve is set to. For reference, Auto-Tune Pro 11's Throat Length 50 ≈ +6 st and 180 ≈ −8 st."
           />
           <Knob
             value={p.detune ?? 440}

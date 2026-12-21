@@ -77,6 +77,20 @@ Interactive companions (open beside chat):
 > pitch velocity, `in_run`, and the input phase increment. Bit-exact: 42 native renders across
 > settings and both scale modes, plus the goldens.
 >
+> **`g7i-formant-semitones`:** Formant in semitones at full strength, from Pro 11 bounces of a
+> real vocal (Throat 50 / 100 / 180, 74 s): Throat 50 → ×1.41, 180 → ×0.63 — far stronger than
+> the `g7e` curve fitted to *synthetic* vowels (×1.35 / ×0.94), which is why the knob sounded
+> timid. The knob is now ±12 st, 2^(st/12) (params renamed: `throat` → `formant` in st, the old
+> `formant` → `preserve`; `pv: 3` migrates saves to the same sound). Envelope fit 32 → 48 poles:
+> on the real vocal a downward shift reached 66–89 % of the move with 32 (the bottom kHz was too
+> coarse), 92–97 % now; upward 88–97 %. Centinel on the same vocal: +6 st ×1.37 (Pro 11's 50:
+> ×1.41), −8 st ×0.66 (Pro 11's 180: ×0.63). Spec metric widened to ×0.4–2.5 and a full-band
+> test vowel added: the 5 kHz-limited vowel can't show a large downward shift (the metric reads
+> the input up to twice as high), which had looked like a DSP failure. Still open: 15–29 % of
+> loud slices barely move on a downward shift (Pro 11: 7 %); ruled out: pitch tracking and
+> lifter (exact), envelope floor (60 vs 80 dB), a low-frequency taper. Cost: 48 poles ~15 % on
+> the pop preset (~41× → 35× realtime native).
+>
 > **`g7h-preserve-real`:** preserve on real singing. Measured on two real phrases with Preserve
 > 100 % at Transpose ±4 st (LPC formant factor, loud slices; ×1.00 = held): +4 st ×1.16 / ×1.10,
 > −4 st ×0.90 / ×0.89 — 35–60 % of the formant move leaked, while synthetic steady vowels held to
