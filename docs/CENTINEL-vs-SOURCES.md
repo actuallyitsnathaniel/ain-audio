@@ -115,6 +115,15 @@ Interactive companions (open beside chat):
 > is ~7 ms behind the audio. Extrapolating along the pitch velocity matched the vibrato amplitude
 > but tracked normal mode's pitch curve worse on real phrases (RMS 9.3 vs 5.9¢), so it isn't
 > used. Normal mode is bit-exact (24 native renders, goldens).
+>
+> **`g7j-note-bypass`:** Pro 11's per-note Bypass. Bypassed pitch classes join the scale's
+> candidate set; picking one sets the correction to zero (target = sung pitch), so a note leaves
+> and rejoins correction along the same Retune one-pole. Specs: A3 +30¢ with A bypassed comes out
+> −0.00¢ from where it was sung while C#4 −20¢ still lands (+0.43¢); A# bypassed (off the A major
+> scale) keeps A#3 −20¢ where sung (unbypassed it's pulled to A3); after a bypassed A3, a glide to
+> C#4 lands at −0.01¢ (worst 0.11¢). On the Pro 11 test vocal (chromatic, Retune 0) bypassing A
+> and B leaves those frames 17.8¢ off-grid median (dry 18.8¢, corrected 2.3¢) while every other
+> note stays at 4.1¢. Empty bypass is the old code path: goldens bit-exact.
 
 ## Strategy (locked in)
 

@@ -794,3 +794,80 @@ fn preserve_holds_through_vibrato() {
         assert!(worst < 0.04, "a slice let the shift through: {ks:?}");
     }
 }
+
+fn run_bypass(x: &[f32], bypass: &[f64]) -> Vec<f32> {
+    let mut d = Centinel::new(SR);
+    d.set_key(9.0); // A major
+    d.set_bypass_pcs(bypass);
+    let p = Params {
+        speed: 20.0,
+        humanize: 0.0,
+        preserve: 0.0,
+        ..Params::default()
+    };
+    let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+    for c in 0..x.len() / 128 {
+        let o = c * 128;
+        d.process(
+            &x[o..o + 128],
+            &x[o..o + 128],
+            &mut l[o..o + 128],
+            Some(&mut r[o..o + 128]),
+            &p,
+        );
+    }
+    l
+}
+
+fn mean_c(c: &[f64]) -> f64 {
+    c.iter().sum::<f64>() / c.len() as f64
+}
+
+#[test]
+fn bypassed_notes_pass_through_uncorrected() {
+    // A major. Bypass the root: A3 +30¢ stays +30¢ — and C#4 −20¢ still lands on C#4.
+    let y = run_bypass(&tone(2.0, |_| 57.3), &[0.0]);
+    let m = mean_c(&track(&y, 57.3, 1.2, 2.0));
+    println!("A bypassed: A3+30¢ comes out {m:+.2}¢ from where it was sung");
+    assert!(m.abs() < 0.5, "{m}");
+    let y = run_bypass(&tone(2.0, |_| 60.8), &[0.0]);
+    let m = mean_c(&track(&y, 61.0, 1.2, 2.0));
+    println!("A bypassed: C#4−20¢ lands at {m:+.2}¢");
+    assert!(m.abs() < 0.5, "{m}");
+
+    // A bypassed note off the scale is a pass-through target of its own: A#3 −20¢ would snap
+    // to A3 (80¢ away, the nearest scale note); with A# bypassed it's left where it was sung
+    let y = run_bypass(&tone(2.0, |_| 57.8), &[]);
+    let m = mean_c(&track(&y, 57.0, 1.2, 2.0));
+    println!("no bypass: A#3−20¢ lands at {m:+.2}¢ from A3");
+    assert!(m.abs() < 1.0, "{m}"); // control: it would be pulled the full 80¢
+    let y = run_bypass(&tone(2.0, |_| 57.8), &[1.0]);
+    let m = mean_c(&track(&y, 57.8, 1.2, 2.0));
+    println!("A# bypassed: A#3−20¢ comes out {m:+.2}¢ from where it was sung");
+    assert!(m.abs() < 0.5, "{m}");
+}
+
+#[test]
+fn leaving_a_bypassed_note_lands_the_next_one() {
+    // A3 +30¢ (bypassed) for 1 s, a 60 ms glide, then C#4 −20¢: the second note is corrected
+    // as if Bypass weren't there, and the first never got pulled toward it
+    let pitch = |t: f64| {
+        if t < 1.0 {
+            57.3
+        } else if t < 1.06 {
+            57.3 + (60.8 - 57.3) * (t - 1.0) / 0.06
+        } else {
+            60.8
+        }
+    };
+    let y = run_bypass(&tone(2.4, pitch), &[0.0]);
+    let first = mean_c(&track(&y, 57.3, 0.4, 0.95));
+    let second = track(&y, 61.0, 1.6, 2.3);
+    let (m, worst) = (
+        mean_c(&second),
+        second.iter().fold(0.0f64, |a, v| a.max(v.abs())),
+    );
+    println!("bypassed A3 {first:+.2}¢ as sung; then C#4 at {m:+.2}¢ (worst {worst:.2}¢)");
+    assert!(first.abs() < 0.5, "{first}");
+    assert!(m.abs() < 0.5 && worst < 1.5, "{m} {worst}");
+}

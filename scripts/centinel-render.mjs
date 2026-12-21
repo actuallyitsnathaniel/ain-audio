@@ -8,7 +8,8 @@
  *     --dry=/path/dry.wav --out=.tmp_centinel/render.wav [--base=http://127.0.0.1:3000]
  *
  * Pop preset is the default (matches FxChainRack "pop" chip). Override with --preset=nat|soft
- * or individual --speed=50 --humanize=0.18 etc.
+ * or individual --speed=50 --humanize=0.18 etc. Per-note Bypass: --bypass=0,4 (pitch classes
+ * relative to --key).
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -84,10 +85,43 @@ function parseArgs(argv) {
     else if (a.startsWith("--formant="))
       out.params.formant = Number(a.slice(10)); // formant shift, semitones
     else if (a.startsWith("--key=")) out.params.key = Number(a.slice(6));
+    else if (a.startsWith("--scale=")) out.params.scale = a.slice(8);
+    else if (a.startsWith("--bypass="))
+      // per-note Bypass: comma-separated pitch classes relative to the key
+      out.params.bypassPcs = a.slice(9).split(",").filter(Boolean).map(Number);
     else if (a.startsWith("--tracking="))
       out.params.tracking = Number(a.slice(11));
   }
   return out;
+}
+
+function writeWavStereo(path, left, right, sampleRate) {
+  const n = Math.min(left.length, right.length);
+  const dataSize = n * 2 * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write("WAVE", 8);
+  buf.write("fmt ", 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(2, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 4, 28);
+  buf.writeUInt16LE(4, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(dataSize, 40);
+  let o = 44;
+  for (let i = 0; i < n; i++) {
+    const l = Math.max(-1, Math.min(1, left[i]));
+    const r = Math.max(-1, Math.min(1, right[i]));
+    buf.writeInt16LE((l * 32767) | 0, o);
+    buf.writeInt16LE((r * 32767) | 0, o + 2);
+    o += 4;
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, buf);
 }
 
 async function main() {
@@ -149,6 +183,7 @@ async function main() {
           key: params.key,
           scale: params.scale,
           customPcs: [0, 2, 4, 5, 7, 9, 11],
+          bypassPcs: params.bypassPcs ?? [],
           inputType: params.inputType,
           ...wasm.processorOptions,
         },
@@ -178,6 +213,7 @@ async function main() {
         key: params.key,
         scale: params.scale,
         customPcs: [0, 2, 4, 5, 7, 9, 11],
+        bypassPcs: params.bypassPcs ?? [],
         midiFollow: false,
         inputType: params.inputType,
         viz: false,

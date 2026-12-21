@@ -17,7 +17,8 @@
 //!    into `ain_curves_ptr()` (`f64`, `CURVE_FIELDS` per curve) then `ain_set_curves(n)`;
 //!    for impartialer, `FLAG_KEY` / `FLAG_SCALE` / `FLAG_MODE`; for centinel, `FLAG_KEY` /
 //!    `FLAG_SCALE` / `FLAG_MIDI_FOLLOW` / `FLAG_INPUT_TYPE` / `FLAG_RESET`, and the staging area
-//!    (`ain_curves_ptr`, `f64`) + `ain_set_custom_pcs(n)` / `ain_set_midi_notes(n)`.
+//!    (`ain_curves_ptr`, `f64`) + `ain_set_custom_pcs(n)` / `ain_set_bypass_pcs(n)` /
+//!    `ain_set_midi_notes(n)`.
 //! 6. Viz: when `ain_viz_seq()` changed, copy `ain_viz_len()` floats from each `ain_viz_ptr(i)`
 //!    (buffers are `ain_viz_cap()` long; the length can change, e.g. speccomp's band count).
 //!    impartialer also has `ain_viz_ptr(2..=4)`: dry / wet column positions (`cap` long) and
@@ -413,6 +414,16 @@ pub extern "C" fn ain_set_custom_pcs(n: u32) {
     if let Device::Centinel(d) = &mut s.device {
         let n = (n as usize).min(s.curves_stage.len());
         d.set_custom_pcs(&s.curves_stage[..n]);
+    }
+}
+
+/// centinel: the first `n` staged `f64`s are the Bypass pitch classes (JS `bypassPcs`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_set_bypass_pcs(n: u32) {
+    let s = st();
+    if let Device::Centinel(d) = &mut s.device {
+        let n = (n as usize).min(s.curves_stage.len());
+        d.set_bypass_pcs(&s.curves_stage[..n]);
     }
 }
 
