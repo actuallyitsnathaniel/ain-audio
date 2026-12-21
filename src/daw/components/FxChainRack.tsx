@@ -47,7 +47,7 @@ const centerTaper = (lo: number, mid: number, hi: number) => ({
     v <= mid ? (0.5 * (Math.max(lo, v) - lo)) / (mid - lo) : 0.5 + (0.5 * (Math.min(hi, v) - mid)) / (hi - mid),
   fromNorm: (n: number) => (n <= 0.5 ? lo + (n / 0.5) * (mid - lo) : mid + ((n - 0.5) / 0.5) * (hi - mid)),
 });
-const THROAT_TAPER = centerTaper(50, 100, 180);
+const FORMANT_TAPER = centerTaper(50, 100, 180);
 const DETUNE_TAPER = centerTaper(415.3, 440, 466.2);
 import { DeviceShell } from "./DeviceShell";
 import { openContextMenu } from "./context-menu-bus";
@@ -1260,7 +1260,7 @@ function DevicePanel({
             label="nat vib"
             disabled={!p.on}
             fmt={(v) => (v > 0 ? "+" : "") + v.toFixed(1)}
-            tip="Natural Vibrato, as Auto-Tune Pro 11 (−12 to +12): shrinks or exaggerates the vibrato left after the retune. 0 = untouched."
+            tip="Natural Vibrato, as Auto-Tune Pro 11 (−12 to +12): shrinks or exaggerates the vibrato you sang before the retune corrects it. Lopsided like Pro 11: +12 roughly doubles it, −12 barely trims it. 0 = untouched."
           />
           <Knob
             value={formant}
@@ -1268,10 +1268,10 @@ function DevicePanel({
             max={1}
             defaultValue={0}
             onChange={(v) => set({ formant: v })}
-            label="formant"
+            label="preserve"
             disabled={!p.on}
             fmt={(v) => Math.round(v * 100) + "%"}
-            tip="Formant preserve — 0 = throat rides pitch · 100% = cepstral envelope copy onto splice. Helps transitions."
+            tip="Preserve (Auto-Tune Pro 11's Formant switch) — keeps your vocal character when the pitch moves. 0 = character rides the pitch · 100% = the dry voice's envelope copied onto the corrected one. Helps transitions."
           />
           <Knob
             value={p.tracking}
@@ -1313,12 +1313,12 @@ function DevicePanel({
             min={50}
             max={180}
             defaultValue={100}
-            taper={THROAT_TAPER}
+            taper={FORMANT_TAPER}
             onChange={(v) => set({ throat: Math.round(v) })}
-            label="throat"
+            label="formant"
             disabled={!p.on}
             fmt={(v) => String(Math.round(v))}
-            tip="Throat Length, as Auto-Tune Pro 11 (50–180, 100 at 12 o'clock): a longer throat lowers the formants (deeper, darker), a shorter one raises them. Works whatever Formant is set to; subtle from 70 up, strong below."
+            tip="Formant — Auto-Tune Pro 11's Throat Length (50–180, 100 at 12 o'clock): higher lowers the formants (deeper, darker), lower raises them (smaller, brighter). Works whatever Preserve is set to; subtle from 70 up, strong below."
           />
           <Knob
             value={p.detune ?? 440}
