@@ -91,9 +91,13 @@ Preserve is gain-matched to the splice bed. It opens whenever the voice is track
 splice shifts ≥ 8 ¢ (`g7h`: no longer only once the retune has settled — on real singing it
 rarely settles, so the gate sat shut and 35–60 % of a Transpose's formant move leaked), stays
 open through the park (closes on onset / phrase edge / 40 ms untracked), with a 40 ms fade. The
-envelope pair refits every 256 samples and its coefficients glide over 2 ms (were 512 / 28 ms,
-which trailed a vibrato-driven rate and wobbled preserve ±13 %). Formant 100% is ear-better
-(`g4c`).
+envelope pair refits every 256 samples (was 512 with a 28 ms glide, which trailed a
+vibrato-driven rate and wobbled preserve ±13 %). The log envelope is averaged over 20 ms before
+the fits (`g7k`), and the coefficients walk to each new fit in a straight line that lands as the
+next one arrives — the splice-rate warp still follows vibrato at the hop rate. A formant move
+makes the whiten and shape fits differ, so any fit-to-fit wobble in their gain at H1 sprays H1
+under the fundamental; the per-hop 2 ms glide on raw fits did +12…16 dB there at ±8 st on a real
+vocal (Pro 11: −0.5 dB), now +2.6…4.7. Formant 100% is ear-better (`g4c`).
 `rate=1` on the splice tap is dry. Mix knob is the only parallel blend.
 Splice joins one at a time (wait out the seam before the next ±cycle).
 Commit-fast is a fraction of Retune Speed after a hop (pop ~14ms isolated / ~17ms on a run), not a hard 8ms Cher land.

@@ -116,6 +116,26 @@ Interactive companions (open beside chat):
 > but tracked normal mode's pitch curve worse on real phrases (RMS 9.3 vs 5.9¢), so it isn't
 > used. Normal mode is bit-exact (24 native renders, goldens).
 >
+> **`g7k-formant-mud`:** chasing the downward-shift stall turned up an audible defect instead:
+> every formant move added mud under the fundamental — +15.8 dB (−8 st) / +12.0 dB (+8 st) of
+> energy below 0.8·f0 relative to the H1 band on the Pro 11 test vocal, on 95 % of loud slices;
+> Pro 11's Throat 180 adds −0.5 dB. Statically the whiten/shape pair doesn't lift there (numpy
+> replica of the fits); freezing the coefficients removed it entirely. Cause: a formant move
+> makes the two fits differ, so their combined gain at H1 is no longer exactly 1, and the
+> fit-to-fit wobble of 1024-sample analyses (window phase vs the glottal cycle, 48 poles) became
+> ±0.5 % AM of H1 — spray under f0. `g7h`'s 512 → 256 hop and 28 → 2 ms glide exposed it. Ruled
+> out: Levinson failures (none), the integer lifter, pre/de-emphasis, a hard clamp below f0,
+> filling the envelope below f0 (worse), a per-hop linear ramp alone (no change). Fix: average
+> the log envelope over 20 ms before the fits (rate warp untouched, so preserve still tracks
+> vibrato: real-phrase ±4 st and Formant +6 within 0.01 of before), plus the linear ramp. Now
+> +4.7 / +2.6 dB; spec `formant_moves_add_no_mud_under_the_fundamental` (the old filter: −21 dB
+> re H1 under f0 on a /u/ with vibrato, now −34). The stall itself is a different shape of move:
+> on fundamental-heavy low vowels Pro 11 keeps H1–H3 and tilts H4+, Centinel pulls F1 and cuts
+> H2; anchoring the low harmonics (identity under 1.5–3·f0) lost the overall move (×0.83 vs
+> Pro's ×0.64) and was dropped. Gap where Pro moves and Centinel doesn't: 11 → 16 of 100 slices;
+> median move unchanged (×0.662 vs ×0.642). About half the remaining stalls are high notes
+> (f0 370–445 Hz) where Pro stalls too (harmonics too sparse to show a formant).
+>
 > **`g7j-note-bypass`:** Pro 11's per-note Bypass. Bypassed pitch classes join the scale's
 > candidate set; picking one sets the correction to zero (target = sung pitch), so a note leaves
 > and rejoins correction along the same Retune one-pole. Specs: A3 +30¢ with A bypassed comes out
@@ -187,7 +207,7 @@ Freeze this core. Do **not** open another detector/slew/ε cut unless a listen s
   reflection coefficients interpolated by Formant amount (always stable, no dry/wet crossfade).
   ±4 st: formants at ×1.007 / ×1.004. 5 FFTs per hop instead of 8 and no per-sample polynomial
   rebuilds: 10.9× → 19.8× realtime in Chrome.
-- [ ] Optional formant *shift* (raise/lower independently) — later
+- [x] Optional formant *shift* (raise/lower independently) — `g7i` (Formant, semitones)
 
 ### G3 — Sticky / DC finish (on G1 core, not the old YIN stack)
 - [x] **Minimal sticky** (`g3b-hyst`) — keep committed note until live is closer by 0.4 st, same-side only. No orphan, no ownedSustain, no Flex/Humanize.
@@ -215,7 +235,7 @@ Freeze this core. Do **not** open another detector/slew/ε cut unless a listen s
   reflection coefficients interpolated by Formant amount (always stable, no dry/wet crossfade).
   ±4 st: formants at ×1.007 / ×1.004. 5 FFTs per hop instead of 8 and no per-sample polynomial
   rebuilds: 10.9× → 19.8× realtime in Chrome.
-- [ ] Optional formant *shift* (`1/R` pole warp / throat) — after preserve does not chew
+- [x] Optional formant *shift* (`1/R` pole warp / throat) — `g7i` (Formant, semitones)
 - [ ] **Later — Lent-adjacent cleanup audit:** do **not** gut Fairbanks/PSOLA now.
   Pop/AT path already demoted them (`CYCLE_SPLICE`). Revisit whether Fairbanks
   fallback and period-PSOLA can be slimmed once 14s/20s ears are done.

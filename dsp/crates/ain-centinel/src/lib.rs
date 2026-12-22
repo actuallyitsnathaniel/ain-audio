@@ -142,7 +142,8 @@ const FORMANT_SHIFT_MIN_CENTS: f64 = 8.0;
 const FORMANT_XFADE_MS: f64 = 40.0;
 const FORMANT_LIVE_HOLD_MS: f64 = 40.0;
 const LPC_GAIN_TAU_MS: f64 = 28.0;
-const LPC_K_TAU_MS: f64 = 2.0;
+/// Time constant of the hop-to-hop average of the formant envelope estimate.
+const LPC_ENV_TAU_MS: f64 = 20.0;
 const F_MIN_DEFAULT: f64 = 110.0;
 const F_MAX_DEFAULT: f64 = 700.0;
 const AREF: f64 = 440.0;
@@ -651,6 +652,9 @@ pub struct Centinel {
     cep_spec: Vec<Complex64>,
     cep_hann: Vec<f64>,
     lpc_k_dry: [f64; LPC_P],
+    /// per-sample steps of the linear coefficient ramp toward the latest fit (dry, wet, wt)
+    lpc_k_step: [[f64; LPC_P]; 3],
+    lpc_k_left: u32,
     lpc_k_wet: [f64; LPC_P],
     lpc_k_dry_tgt: [f64; LPC_P],
     lpc_k_wet_tgt: [f64; LPC_P],
@@ -664,6 +668,9 @@ pub struct Centinel {
     lpc_k_shape: [f64; LPC_P],
     /// Smoothed log envelope of the dry audio at the read position (`CEP_N/2 + 1` bins).
     lpc_env: Vec<f64>,
+    /// the log envelope averaged over hops (`LPC_ENV_TAU_MS`) — what the fits are taken from
+    lpc_env_avg: Vec<f64>,
+    lpc_env_have: bool,
     /// Lattice states: whitening (FIR, backward errors) and shaping (IIR), per channel.
     lat_w_l: [f64; LPC_P],
     lat_w_r: [f64; LPC_P],
@@ -677,8 +684,8 @@ pub struct Centinel {
     lpc_pre_yl: f64,
     lpc_pre_yr: f64,
     lpc_have: bool,
-    lpc_k_alpha: f64,
     lpc_gain_a: f64,
+    lpc_env_alpha: f64,
     lpc_rms_s: f64,
     lpc_rms_y: f64,
     formant_amt: f64,
@@ -833,6 +840,8 @@ impl Centinel {
             cep_spec: vec![Complex64::default(); CEP_N / 2 + 1],
             cep_hann,
             lpc_k_dry: [0.0; LPC_P],
+            lpc_k_step: [[0.0; LPC_P]; 3],
+            lpc_k_left: 0,
             lpc_k_wet: [0.0; LPC_P],
             lpc_k_dry_tgt: [0.0; LPC_P],
             lpc_k_wet_tgt: [0.0; LPC_P],
@@ -843,6 +852,8 @@ impl Centinel {
             lpc_k_fit3: [0.0; LPC_P],
             lpc_k_shape: [0.0; LPC_P],
             lpc_env: vec![0.0; CEP_N / 2 + 1],
+            lpc_env_avg: vec![0.0; CEP_N / 2 + 1],
+            lpc_env_have: false,
             lat_w_l: [0.0; LPC_P],
             lat_w_r: [0.0; LPC_P],
             lat_s_l: [0.0; LPC_P],
@@ -854,8 +865,10 @@ impl Centinel {
             lpc_pre_yl: 0.0,
             lpc_pre_yr: 0.0,
             lpc_have: false,
-            lpc_k_alpha: 1.0 - m::exp(-1.0 / js_max(1.0, (LPC_K_TAU_MS / 1000.0) * sr)),
             lpc_gain_a: 1.0 - m::exp(-1.0 / js_max(1.0, (LPC_GAIN_TAU_MS / 1000.0) * sr)),
+            // per analysis hop
+            lpc_env_alpha: 1.0
+                - m::exp(-(LPC_HOP as f64) / js_max(1.0, (LPC_ENV_TAU_MS / 1000.0) * sr)),
             lpc_rms_s: 1e-6,
             lpc_rms_y: 1e-6,
             formant_amt: 0.0,
@@ -1142,6 +1155,7 @@ impl Centinel {
         self.lpc_pre_yl = 0.0;
         self.lpc_pre_yr = 0.0;
         self.lpc_have = false;
+        self.lpc_env_have = false;
         self.lpc_rms_s = 1e-6;
         self.lpc_rms_y = 1e-6;
         self.formant_amt = 0.0;
@@ -1745,6 +1759,21 @@ impl Centinel {
         for e in self.lpc_env.iter_mut() {
             *e = js_max(*e, lo);
         }
+        // Each 1024-sample fit sees a slightly different envelope, and 48 reflection
+        // coefficients turn that into large swings; moving whiten/shape coefficients spray H1
+        // into the band under f0 (+12…16 dB on a ±8 st formant move). Average the envelope
+        // itself over ~`LPC_ENV_TAU_MS` — the splice-rate warp below still follows vibrato at
+        // the hop rate, so preserve keeps tracking.
+        let ea = self.lpc_env_alpha;
+        if self.lpc_env_have {
+            for (avg, e) in self.lpc_env_avg.iter_mut().zip(self.lpc_env.iter_mut()) {
+                *avg += (*e - *avg) * ea;
+                *e = *avg;
+            }
+        } else {
+            self.lpc_env_avg.copy_from_slice(&self.lpc_env);
+            self.lpc_env_have = true;
+        }
         // dry, then wet (warped): power spectrum → autocorrelation → Levinson. Commit only if
         // both fit, so the pair always comes from the same envelope.
         // pass 0: the preserve target — the dry one, formants scaled by `formant_factor`;
@@ -1807,6 +1836,7 @@ impl Centinel {
             self.lpc_hop = 0;
             self.lpc_rate_sum = 0.0;
             self.lpc_have = false;
+            self.lpc_env_have = false;
             return (s_l, s_r);
         }
         self.lpc_rate_sum += rate;
@@ -1821,18 +1851,32 @@ impl Centinel {
                     self.lpc_k_wet = self.lpc_k_wet_tgt;
                     self.lpc_k_wt = self.lpc_k_wt_tgt;
                 }
+                // glide to the new fit in a straight line that lands as the next fit arrives:
+                // a 2 ms step every hop was a 172 Hz staircase, sidebands H1 ± 172 Hz — under f0
+                let inv = 1.0 / LPC_HOP as f64;
+                for i in 0..LPC_P {
+                    self.lpc_k_step[0][i] = (self.lpc_k_dry_tgt[i] - self.lpc_k_dry[i]) * inv;
+                    self.lpc_k_step[1][i] = (self.lpc_k_wet_tgt[i] - self.lpc_k_wet[i]) * inv;
+                    self.lpc_k_step[2][i] = (self.lpc_k_wt_tgt[i] - self.lpc_k_wt[i]) * inv;
+                }
+                self.lpc_k_left = LPC_HOP;
                 self.lpc_have = true;
             }
         }
         if !self.lpc_have {
             return (s_l, s_r);
         }
-        let ka = self.lpc_k_alpha;
         let a = if amt < 0.001 { 0.0 } else { amt };
+        let step = self.lpc_k_left > 0;
+        if step {
+            self.lpc_k_left -= 1;
+        }
         for i in 0..LPC_P {
-            self.lpc_k_dry[i] += (self.lpc_k_dry_tgt[i] - self.lpc_k_dry[i]) * ka;
-            self.lpc_k_wet[i] += (self.lpc_k_wet_tgt[i] - self.lpc_k_wet[i]) * ka;
-            self.lpc_k_wt[i] += (self.lpc_k_wt_tgt[i] - self.lpc_k_wt[i]) * ka;
+            if step {
+                self.lpc_k_dry[i] += self.lpc_k_step[0][i];
+                self.lpc_k_wet[i] += self.lpc_k_step[1][i];
+                self.lpc_k_wt[i] += self.lpc_k_step[2][i];
+            }
             self.lpc_k_shape[i] = self.lpc_k_wt[i] + (self.lpc_k_dry[i] - self.lpc_k_wt[i]) * a;
         }
 

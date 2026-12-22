@@ -871,3 +871,91 @@ fn leaving_a_bypassed_note_lands_the_next_one() {
     assert!(first.abs() < 0.5, "{first}");
     assert!(m.abs() < 0.5 && worst < 1.5, "{m} {worst}");
 }
+
+/// A fundamental-heavy /u/ (F1 just above f0 at A3) following `pitch(t)` (MIDI).
+fn vowel_u_moving(secs: f64, pitch: impl Fn(f64) -> f64) -> Vec<f32> {
+    let env = |f: f64| {
+        [(330.0, 60.0), (900.0, 80.0), (2400.0, 120.0)]
+            .iter()
+            .map(|&(fc, bw): &(f64, f64)| {
+                let (a, b) = ((f * f - fc * fc) / (bw * fc), f / fc);
+                1.0 / (a * a + b * b).sqrt().max(1e-3)
+            })
+            .sum::<f64>()
+    };
+    let mut ph = 0.0f64;
+    (0..(secs * SR) as usize)
+        .map(|i| {
+            let f0 = midi_hz(pitch(i as f64 / SR));
+            ph += 2.0 * PI * f0 / SR;
+            let nh = (5000.0 / f0) as usize;
+            let (mut v, mut norm) = (0.0, 0.0);
+            for h in 1..=nh {
+                let a = env(h as f64 * f0) / h as f64;
+                norm += a;
+                v += a * (h as f64 * ph + (h - 1) as f64 * 0.7).sin();
+            }
+            (0.3 * v / norm) as f32
+        })
+        .collect()
+}
+
+/// Energy (dB) from 60 Hz to `lo` Hz relative to the band `[lo, hi]` (the fundamental's).
+fn sub_f0_db(x: &[f32], lo: f64, hi: f64) -> f64 {
+    let n = x.len();
+    let (mut sub, mut h1) = (0.0, 0.0);
+    let mut f = 40.0;
+    while f < hi {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, &v) in x.iter().enumerate() {
+            let w = 0.5 - 0.5 * (2.0 * PI * i as f64 / n as f64).cos();
+            let a = 2.0 * PI * f * i as f64 / SR;
+            re += w * v as f64 * a.cos();
+            im += w * v as f64 * a.sin();
+        }
+        let p = re * re + im * im;
+        if f < lo {
+            if f >= 60.0 {
+                sub += p;
+            }
+        } else {
+            h1 += p;
+        }
+        f += 5.0;
+    }
+    10.0 * (sub / h1).log10()
+}
+
+#[test]
+fn formant_moves_add_no_mud_under_the_fundamental() {
+    // A formant move makes the whiten and shape fits differ, so any fit-to-fit wobble in their
+    // combined gain at H1 sprays it into the band under f0 (a same-envelope pair cancels
+    // exactly, which is why only formant moves did it). Fit every 256 samples with a 2 ms
+    // glide, a real vocal got +12…16 dB under f0 at ±8 st (Pro 11: −0.5 dB). A
+    // fundamental-heavy /u/ with vibrato, preserve on: the band under f0 stays well below H1
+    // (the 2 ms glide: −21 dB mean, −15 dB worst).
+    let x = vowel_u_moving(2.5, |t| 57.0 + 0.4 * (2.0 * PI * 5.5 * t).sin());
+    let (lo, hi) = (0.8 * midi_hz(56.6), 1.25 * midi_hz(57.4));
+    for st in [-8.0f32, 8.0] {
+        let y = run_with(
+            &x,
+            &Params {
+                speed: 20.0,
+                preserve: 1.0,
+                formant: st,
+                humanize: 0.0,
+                ..Params::default()
+            },
+        );
+        let lv: Vec<f64> = (0..10)
+            .map(|i| {
+                let s = ((1.0 + 0.13 * i as f64) * SR) as usize;
+                sub_f0_db(&y[s..s + 4096], lo, hi)
+            })
+            .collect();
+        let m = lv.iter().sum::<f64>() / lv.len() as f64;
+        let worst = lv.iter().cloned().fold(f64::MIN, f64::max);
+        println!("formant {st:+} st: under f0 {m:+.1} dB re H1 (worst {worst:+.1} dB; input −53)");
+        assert!(m < -28.0 && worst < -22.0, "{m} {worst}");
+    }
+}
