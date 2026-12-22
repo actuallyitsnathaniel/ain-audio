@@ -1190,6 +1190,37 @@ function DevicePanel({
                   );
                 })}
               </div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                <span className="mr-1 self-center font-mono text-[10px] tracking-widest text-faint">
+                  bypass
+                </span>
+                {Array.from({ length: 12 }, (_, pc) => {
+                  const abs = (p.key + pc) % 12;
+                  const bypassed = (p.bypassPcs ?? []).includes(pc);
+                  const name = NOTE_NAMES[abs] ?? String(pc);
+                  return (
+                    <FxChip
+                      key={pc}
+                      label={name}
+                      on={bypassed}
+                      enabled={p.on && !p.midiFollow}
+                      title={
+                        "Bypass " +
+                        name +
+                        ": sung near " +
+                        name +
+                        ", the voice passes through uncorrected"
+                      }
+                      onClick={() => {
+                        const cur = new Set(p.bypassPcs ?? []);
+                        if (cur.has(pc)) cur.delete(pc);
+                        else cur.add(pc);
+                        set({ bypassPcs: [...cur].sort((a, b) => a - b) });
+                      }}
+                    />
+                  );
+                })}
+              </div>
             </>
           }
         >

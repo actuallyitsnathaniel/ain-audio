@@ -149,13 +149,14 @@ const DEVICES = {
       { name: "lowLatency", defaultValue: 0, minValue: 0, maxValue: 1, automationRate: "k-rate" },
     ],
     initConfig: true,
-    // key wraps to 0–11; any scale string (unknown → major); customPcs
-    // filtered to 0–11 on the Rust side; inputType only when known.
+    // key wraps to 0–11; any scale string (unknown → major); customPcs and
+    // bypassPcs filtered to 0–11 on the Rust side; inputType only when known.
     config(d, proc) {
       const ex = proc._ex;
       if (typeof d.key === "number") ex.ain_set_flag(FLAG_KEY, (((d.key | 0) % 12) + 12) % 12);
       if (typeof d.scale === "string") ex.ain_set_flag(FLAG_SCALE, CENTINEL_SCALES[d.scale] ?? 0);
       if (Array.isArray(d.customPcs)) ex.ain_set_custom_pcs(stageF64(proc, d.customPcs));
+      if (Array.isArray(d.bypassPcs)) ex.ain_set_bypass_pcs(stageF64(proc, d.bypassPcs));
       if (typeof d.midiFollow === "boolean") ex.ain_set_flag(FLAG_MIDI_FOLLOW, d.midiFollow ? 1 : 0);
       if (typeof d.inputType === "string" && d.inputType in CENTINEL_INPUT) {
         ex.ain_set_flag(FLAG_INPUT_TYPE, CENTINEL_INPUT[d.inputType]);

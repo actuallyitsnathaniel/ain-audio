@@ -254,6 +254,12 @@ export interface FxParams {
     /** Relative pitch classes when `scale === "custom"` (0 = key root). */
     customPcs: number[];
     /**
+     * Per-note Bypass (Pro 11): relative pitch classes (0 = key root) that pass through
+     * uncorrected — when the nearest note is one of these, Centinel leaves the voice alone.
+     * Empty = off.
+     */
+    bypassPcs?: number[];
+    /**
      * When on: held MIDI (keyboard/hardware) + sounding arrangement MIDI notes
      * become the retune targets; falls back to the scale map when none are held.
      */
@@ -1207,6 +1213,7 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
         key: fx.key,
         scale: fx.scale,
         customPcs: fx.customPcs ?? DEFAULT_CENTINEL_CUSTOM_PCS,
+        bypassPcs: fx.bypassPcs ?? [],
         midiFollow: !!fx.midiFollow,
         inputType: fx.inputType ?? "altoTenor",
         viz: !!fx.viz,
@@ -1797,6 +1804,7 @@ export const FX_DEVICES: Record<FxDeviceType, FxDeviceDef> = {
         key: 0,
         scale: "major",
         customPcs: DEFAULT_CENTINEL_CUSTOM_PCS.slice(),
+        bypassPcs: [],
         midiFollow: false,
         inputType: "altoTenor",
         speed: 20,
@@ -2018,6 +2026,11 @@ export function migrateFxDeviceStates(states: FxDeviceStateLike[]): FxDeviceStat
             ...prev,
             scale,
             customPcs: customPcs.length ? customPcs : DEFAULT_CENTINEL_CUSTOM_PCS.slice(),
+            bypassPcs: Array.isArray(prev.bypassPcs)
+              ? [...new Set((prev.bypassPcs as number[]).filter((n) => n >= 0 && n <= 11))].sort(
+                  (a, b) => a - b,
+                )
+              : [],
             key: typeof prev.key === "number" ? ((prev.key % 12) + 12) % 12 : 0,
             midiFollow: !!prev.midiFollow,
             inputType:

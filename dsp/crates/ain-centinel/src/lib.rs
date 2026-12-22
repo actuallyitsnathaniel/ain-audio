@@ -442,6 +442,40 @@ fn nearest_scale_midi(midi: f64, key: f64, pcs: &[f64]) -> f64 {
     midi + best
 }
 
+/// [`nearest_scale_midi`] over the scale notes *and* the bypassed ones (`bypass[pc]`, relative to
+/// the key like the scale): the nearest pitch, and whether that note is bypassed. A tie goes to
+/// the scale note.
+fn nearest_scale_pick(midi: f64, key: f64, pcs: &[f64], bypass: &[bool; 12]) -> (f64, bool) {
+    let pc = ((midi % 12.0) + 12.0) % 12.0;
+    let rel = (pc - key + 12.0) % 12.0;
+    let wrap = |p: f64| {
+        let mut d = p - rel;
+        if d > 6.0 {
+            d -= 12.0;
+        }
+        if d < -6.0 {
+            d += 12.0;
+        }
+        d
+    };
+    let (mut best, mut best_abs, mut by) = (0.0, f64::INFINITY, false);
+    for &p in pcs {
+        let d = wrap(p);
+        if d.abs() < best_abs {
+            (best, best_abs, by) = (d, d.abs(), bypass[(m::js_round(p) as usize) % 12]);
+        }
+    }
+    for (i, &b) in bypass.iter().enumerate() {
+        if b {
+            let d = wrap(i as f64);
+            if d.abs() < best_abs {
+                (best, best_abs, by) = (d, d.abs(), true);
+            }
+        }
+    }
+    (midi + best, by)
+}
+
 fn octave_lock(midi: f64, refm: f64) -> f64 {
     let mut mm = midi;
     // guard against NaN/∞ (the JS would spin forever; never reached with finite input)
@@ -585,6 +619,10 @@ pub struct Centinel {
     scale: Scale,
     custom: [f64; MAX_CUSTOM_PCS],
     n_custom: usize,
+    /// Per-note Bypass (Pro 11): pitch classes relative to the key that pass through
+    /// uncorrected — singing nearest one, the correction relaxes to zero
+    bypass: [bool; 12],
+    any_bypass: bool,
     midi_follow: bool,
     midi_notes: [f64; MAX_MIDI_NOTES],
     n_midi: usize,
@@ -772,6 +810,8 @@ impl Centinel {
                 c
             },
             n_custom: 7,
+            bypass: [false; 12],
+            any_bypass: false,
             midi_follow: false,
             midi_notes: [0.0; MAX_MIDI_NOTES],
             n_midi: 0,
@@ -924,6 +964,17 @@ impl Centinel {
             }
         }
         self.n_custom = n;
+    }
+    /// JS `bypassPcs`: pitch classes (0–11, relative to the key) to pass through uncorrected.
+    /// Anything else is ignored; an empty list clears Bypass.
+    pub fn set_bypass_pcs(&mut self, pcs: &[f64]) {
+        self.bypass = [false; 12];
+        for &p in pcs {
+            if (0.0..=11.0).contains(&p) {
+                self.bypass[m::js_round(p) as usize % 12] = true;
+            }
+        }
+        self.any_bypass = self.bypass.iter().any(|&b| b);
     }
     pub fn set_midi_follow(&mut self, on: bool) {
         self.midi_follow = on;
@@ -1869,7 +1920,12 @@ impl Centinel {
         }
         let sung = det + vib;
         // the target comes from the pitch as sung; only the error sees the boosted vibrato
-        let note_err = self.nearest_tgt(det, transpose, None) - transpose - sung;
+        // a bypassed note gets no pull: the correction relaxes to zero along the same one-pole
+        let note_err = if self.bypassed(det) {
+            0.0
+        } else {
+            self.nearest_tgt(det, transpose, None) - transpose - sung
+        };
         if note_err.abs() <= CORR_MAX_SEMI {
             let g =
                 flex_window(100.0 * note_err.abs(), self.flex) * js_max(0.0, js_min(1.0, amount));
@@ -1887,6 +1943,10 @@ impl Centinel {
         let off = self.detune_st;
         let mut tgt = if self.midi_follow && self.n_midi > 0 {
             nearest_midi_note(det - off, &self.midi_notes[..self.n_midi]) + off + transpose
+        } else if self.any_bypass {
+            nearest_scale_pick(det - off, self.key, self.scale_pcs(), &self.bypass).0
+                + off
+                + transpose
         } else {
             nearest_scale_midi(det - off, self.key, self.scale_pcs()) + off + transpose
         };
@@ -1894,6 +1954,19 @@ impl Centinel {
             tgt = octave_lock(tgt, r);
         }
         tgt
+    }
+
+    /// Is the note `det` is nearest to a bypassed one? (scale mode only; MIDI follow has none)
+    fn bypassed(&self, det: f64) -> bool {
+        self.any_bypass
+            && !(self.midi_follow && self.n_midi > 0)
+            && nearest_scale_pick(
+                det - self.detune_st,
+                self.key,
+                self.scale_pcs(),
+                &self.bypass,
+            )
+            .1
     }
 
     fn commit_target(&mut self, det: f64, transpose: f64) {

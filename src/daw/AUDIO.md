@@ -77,6 +77,13 @@ silence at ≤ 5 % speed, and the dry tap (Mix, bypass) slews at ≤ 0.2 %. The 
 look `READ_LOOK` ahead, so vibrato is corrected less (Retune 20: ×0.92 left vs ×0.71); held
 notes land the same. Reported latency is a typical-note estimate for the Input Type, so PDC is
 approximate in this mode — it's for monitoring while recording (I/O → through fx).
+**Bypass** (`g7j`, Pro 11's per-note Bypass, param `bypassPcs` — pitch classes relative to the
+key, empty by default) adds pass-through notes to the scale map: when the nearest candidate is a
+bypassed note, the correction target is the sung pitch, so the retune one-pole relaxes to zero
+(same Retune Speed glide in and out). A bypassed scale note stays a target for the sticky-note
+logic; a bypassed note off the scale is a pass-through target of its own (A#3 −20¢ in A major
+stays put instead of being pulled 80¢ to A3). Ignored under MIDI follow. In the rack it's the
+`bypass` chip row under `map`.
 **Tracking** (1–100, Pro 11's direction, 50 default) sets E/H acceptance. The note
 law (onsets, edges, unvoiced, leaps) still decides *when* to correct.
 Formant knob is LPC preserve amount after splice, not a PSOLA path switch.
