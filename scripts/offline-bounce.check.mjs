@@ -1,0 +1,235 @@
+#!/usr/bin/env node
+/**
+ * Offline bounce check (audit B1–B3) — the real engine in Chromium.
+ *
+ * Builds a session that touches every source kind and a custom Rust/WASM device —
+ * a synth MIDI clip, a drum pattern, an audio clip (off), an audio clip in complex
+ * warp (Signalsmith worklet), centinel on the audio track, cliplim on the master —
+ * then bounces it offline and checks:
+ *
+ *   1) length is sample-exact (music + FX tail at the live sample rate)
+ *   2) it renders faster than realtime, and isn't silent
+ *   3) two bounces match to float rounding (seeded randomness, no wall clock, worklet
+ *      messages acked before the render moves on). Not bit-exact: Chromium sums
+ *      simultaneous inputs of one node in a pointer-ordered set, so a chord or a
+ *      drum hit rounds differently run to run (~1e-6 at worst; tolerance 1e-5, −100 dBFS)
+ *   3b) pruning off devices from the offline chains changes nothing (same tolerance)
+ *   4) the live graph comes back untouched (same context, same master node, timers)
+ *   5) a cancel mid-render resolves null and writes nothing
+ *   6) the loop range renders one brace pass (+ tail)
+ *   7) latency compensation: the first sound lands on the same sample as a bounce
+ *      with no devices at all (the default master rack alone delays ~5,300 samples)
+ *   8) the Rust export stage end to end: bounceMix's actual download parses as WAVE
+ *      (24-bit dithered and 32-bit float), its samples match a fresh render (float within
+ *      the repeat tolerance, 24-bit within dither + rounding), and the report is sane
+ *
+ *   npm run dev   # then:
+ *   node scripts/offline-bounce.check.mjs [--base=http://127.0.0.1:3000]
+ */
+import { chromium } from "playwright";
+
+const arg = process.argv.find((a) => a.startsWith("--base="));
+const base = arg ? arg.slice(7) : "http://127.0.0.1:3000";
+const browser = await chromium.launch({
+  ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}),
+  args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+});
+const page = await (await browser.newContext()).newPage();
+const fails = [];
+
+try {
+  await page.goto(base + "/studio", { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => window.__ainEngine, null, { timeout: 20000 });
+  // the studio route mounts lazily (and twice under dev StrictMode): bounce once it's up,
+  // as a user would — from inside the mounted studio
+  await page.waitForFunction(() => window.__ainEngine.studioOpen, null, { timeout: 20000 });
+  await page.waitForTimeout(500);
+  const r = await page.evaluate(async () => {
+    // the app's own instance (dev hook in engine.ts) — never import a second copy
+    const e = window.__ainEngine;
+    for (let i = 0; i < 100 && e.saveStatus === "hydrating"; i++)
+      await new Promise((res) => setTimeout(res, 20));
+    await e.newProject();
+    e.arrangement.bpm = 120;
+    e.arrangement.beatsPerBar = 4;
+    e.arrangement.tracks = [];
+    e.arrangement.loop = { on: false, start: 4, end: 8 };
+
+    // a 2-second stereo tone as an imported buffer (no network)
+    const live = e.ensureCtx();
+    const sr = live.sampleRate;
+    const tone = live.createBuffer(2, sr * 2, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = tone.getChannelData(ch);
+      for (let i = 0; i < d.length; i++)
+        d[i] = 0.3 * Math.sin((2 * Math.PI * (220 + 40 * ch) * i) / sr);
+    }
+    e._importBufs["chk-tone"] = tone;
+
+    const syn = e.addTrack("midi", "synth");
+    syn.clips.push({
+      id: "c-midi", startBeat: 0, lengthBeats: 8, loop: false,
+      content: { kind: "midi", clip: { bars: 2, beatsPerBar: 4, notes: [
+        { id: "n1", pitch: 60, start: 0, length: 1, vel: 0.9 },
+        { id: "n2", pitch: 64, start: 1, length: 1, vel: 0.8 },
+        { id: "n3", pitch: 67, start: 2, length: 2, vel: 0.8 },
+        { id: "n4", pitch: 72, start: 4, length: 3, vel: 0.7 },
+      ] } },
+    });
+    const dr = e.addTrack("drum", "drums");
+    const pat = structuredClone(e.sequence);
+    for (const lane of Object.keys(pat.on)) pat.on[lane] = pat.on[lane].map((_, i) => i % 4 === 0);
+    dr.clips.push({ id: "c-drum", startBeat: 0, lengthBeats: 8, loop: true, content: { kind: "drum", pattern: pat } });
+    const au = e.addTrack("audio", "audio");
+    au.clips.push({ id: "c-aud", startBeat: 1, lengthBeats: 4, loop: false, content: { kind: "audio", bufId: "chk-tone", warpMode: "off" } });
+    au.clips.push({ id: "c-warp", startBeat: 5, lengthBeats: 2, loop: false, content: { kind: "audio", bufId: "chk-tone", warpMode: "complex", rootBpm: 120 } });
+    e.addTrackDevice(au.id, "centinel");
+    e.addMasterDevice("cliplim");
+
+    const liveCtx = e.ctx, liveMaster = e.nodes.master;
+    const fxTimerWasOn = !!e._fxTickTimer;
+    const hash = (b) => {
+      let h = 2166136261 >>> 0;
+      for (let ch = 0; ch < b.numberOfChannels; ch++) {
+        const u = new Uint32Array(b.getChannelData(ch).buffer.slice(0));
+        for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619) >>> 0;
+      }
+      return h.toString(16);
+    };
+    const maxDiff = (x, y) => {
+      if (!x || !y || x.length !== y.length) return Infinity;
+      let m = 0;
+      for (let ch = 0; ch < 2; ch++) {
+        const a = x.getChannelData(ch), b = y.getChannelData(ch);
+        for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i]));
+      }
+      return m;
+    };
+    const firstSound = (b) => {
+      const d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) if (Math.abs(d[i]) > 1e-4) return i;
+      return -1;
+    };
+    const rms = (b) => {
+      let s = 0;
+      const d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) s += d[i] * d[i];
+      return Math.sqrt(s / d.length);
+    };
+
+    const t0 = performance.now();
+    const a = await e.renderMixOffline({ range: "full" });
+    const wall = (performance.now() - t0) / 1000;
+    const b = await e.renderMixOffline({ range: "full" });
+    window.__ainNoPrune = true; // every off device built and neutralized in place
+    const np = await e.renderMixOffline({ range: "full" });
+    window.__ainNoPrune = false;
+
+    // cancel shortly after the render starts
+    const pc = e.renderMixOffline({ range: "full" });
+    setTimeout(() => e.cancelBounce(), 30);
+    const cancelled = await pc;
+
+    e.arrangement.loop.on = true;
+    const lp = await e.renderMixOffline({ range: "loop" });
+    e.arrangement.loop.on = false;
+
+    // 7) the same session with every device removed
+    const savedMaster = e._masterDevices, savedDev = e.arrangement.tracks.map((t) => t.devices);
+    e._masterDevices = [];
+    for (const t of e.arrangement.tracks) t.devices = [];
+    const bare = await e.renderMixOffline({ range: "full" });
+    e._masterDevices = savedMaster;
+    e.arrangement.tracks.forEach((t, i) => (t.devices = savedDev[i]));
+
+    return {
+      sr,
+      expectLen: Math.ceil(e.bounceLengthSec("full") * sr),
+      len: a?.length, channels: a?.numberOfChannels, secs: a ? a.length / sr : 0, wall,
+      rms: a ? rms(a) : 0, hashA: a && hash(a), hashB: b && hash(b), hashNoPrune: np && hash(np),
+      diffAB: maxDiff(a, b), diffPrune: maxDiff(a, np),
+      startFull: a ? firstSound(a) : -1, startBare: bare ? firstSound(bare) : -1,
+      masterOff: e.masterDevices().filter((d) => d.params?.on === false).length,
+      sameCtx: e.ctx === liveCtx, sameMaster: e.nodes.master === liveMaster,
+      ctxIsLive: e.ctx instanceof AudioContext, fxTimerOn: !!e._fxTickTimer, fxTimerWasOn,
+      bouncing: e.bouncing, cancelledIsNull: cancelled === null,
+      loopLen: lp?.length, loopExpect: Math.ceil(e.bounceLengthSec("loop") * sr),
+    };
+  });
+  // 8) bounceMix → the real download → parse
+  const parseWav = (buf) => {
+    const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const tag = (o) => String.fromCharCode(...buf.subarray(o, o + 4));
+    if (tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("not RIFF/WAVE");
+    let o = 12, fmt = null, data = null;
+    while (o + 8 <= buf.length) {
+      const id = tag(o), len = v.getUint32(o + 4, true);
+      if (id === "fmt ") fmt = { code: v.getUint16(o + 8, true), ch: v.getUint16(o + 10, true), sr: v.getUint32(o + 12, true), bits: v.getUint16(o + 22, true) };
+      if (id === "data") data = { off: o + 8, len };
+      o += 8 + len + (len & 1);
+    }
+    const frames = data.len / (fmt.ch * fmt.bits / 8);
+    const L = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+      const p = data.off + i * fmt.ch * (fmt.bits / 8);
+      L[i] = fmt.bits === 32 ? v.getFloat32(p, true)
+        : fmt.bits === 24 ? (((buf[p] | (buf[p + 1] << 8) | (buf[p + 2] << 16)) << 8) >> 8) / 8388608
+        : v.getInt16(p, true) / 32768;
+    }
+    return { fmt, frames, L, riffOk: v.getUint32(4, true) === buf.length - 8 };
+  };
+  const exportOnce = async (format) => {
+    const [dl, rep] = await Promise.all([
+      page.waitForEvent("download", { timeout: 60000 }),
+      page.evaluate((format) => window.__ainEngine.bounceMix("chk", { range: "full", format }), format),
+    ]);
+    const path = await dl.path();
+    const { readFileSync } = await import("node:fs");
+    return { wav: parseWav(new Uint8Array(readFileSync(path))), rep, name: dl.suggestedFilename() };
+  };
+  const ref = await page.evaluate(async () => {
+    const b = await window.__ainEngine.renderMixOffline({ range: "full" });
+    return { L: Array.from(b.getChannelData(0)), sr: b.sampleRate };
+  });
+  for (const format of ["pcm24", "float32"]) {
+    const { wav, rep, name } = await exportOnce(format);
+    let maxErr = 0;
+    for (let i = 0; i < wav.frames; i++) maxErr = Math.max(maxErr, Math.abs(wav.L[i] - ref.L[i]));
+    const lsb = format === "pcm24" ? 1 / 8388608 : 0;
+    const tol = format === "pcm24" ? 1.5 * lsb + 1e-5 : 1e-5; // dither ±1 LSB + rounding ½ + repeat
+    console.log(`8 ${format}: ${name} ${wav.fmt.bits}-bit ${wav.fmt.sr} Hz, ${wav.frames} frames, max |Δ| vs render ${maxErr.toExponential(1)}; ` +
+      `I ${rep.integrated.toFixed(2)} LUFS, LRA ${rep.lra.toFixed(1)} LU, TP ${rep.truePeak.toFixed(2)} dBTP, sample peak ${rep.samplePeak.toFixed(2)} dBFS, clipped ${rep.clipped}`);
+    if (!wav.riffOk) fails.push(`8 ${format}: RIFF size wrong`);
+    if (wav.fmt.ch !== 2 || wav.fmt.sr !== ref.sr || wav.fmt.bits !== (format === "pcm24" ? 24 : 32) || wav.fmt.code !== (format === "pcm24" ? 1 : 3))
+      fails.push(`8 ${format}: header ${JSON.stringify(wav.fmt)}`);
+    if (wav.frames !== ref.L.length) fails.push(`8 ${format}: ${wav.frames} frames, render ${ref.L.length}`);
+    if (!(maxErr <= tol)) fails.push(`8 ${format}: samples off the render by ${maxErr}`);
+    if (!(rep.integrated > -40 && rep.integrated < 0)) fails.push(`8 ${format}: integrated ${rep.integrated}`);
+    if (!(rep.truePeak >= rep.samplePeak - 0.01)) fails.push(`8 ${format}: true peak ${rep.truePeak} under sample peak ${rep.samplePeak}`);
+  }
+
+  console.log(JSON.stringify(r, null, 1));
+  if (r.len !== r.expectLen) fails.push(`1: length ${r.len} ≠ ${r.expectLen}`);
+  if (r.channels !== 2) fails.push(`1: ${r.channels} channels`);
+  if (!(r.wall < r.secs)) fails.push(`2: not faster than realtime (${r.wall.toFixed(2)} s for ${r.secs.toFixed(2)} s)`);
+  if (!(r.rms > 1e-3)) fails.push(`2: silent (rms ${r.rms})`);
+  if (!(r.diffAB <= 1e-5)) fails.push(`3: two bounces differ by ${r.diffAB}`);
+  if (!(r.diffPrune <= 1e-5)) fails.push(`3b: pruning off devices changed the render by ${r.diffPrune}`);
+  if (r.startFull !== r.startBare) fails.push(`7: first sound at ${r.startFull}, bare chain ${r.startBare} (latency not compensated)`);
+  console.log(`repeat Δ ${r.diffAB.toExponential(1)} · prune Δ ${r.diffPrune.toExponential(1)} · first sound ${r.startFull} (bare ${r.startBare})`);
+  console.log(`rendered ${r.secs.toFixed(2)} s in ${r.wall.toFixed(2)} s — ×${(r.secs / r.wall).toFixed(1)} realtime (first render, incl. setup)`);
+  if (!r.sameCtx || !r.sameMaster || !r.ctxIsLive) fails.push("4: live graph not restored");
+  if (r.fxTimerWasOn && !r.fxTimerOn) fails.push("4: FX tick timer not restarted");
+  if (r.bouncing) fails.push("4: still bouncing");
+  if (!r.cancelledIsNull) fails.push("5: cancel didn't resolve null");
+  if (r.loopLen !== r.loopExpect) fails.push(`6: loop length ${r.loopLen} ≠ ${r.loopExpect}`);
+} catch (err) {
+  fails.push("threw: " + (err?.stack || err));
+} finally {
+  await browser.close();
+}
+if (fails.length) {
+  console.error("offline-bounce check: FAIL\n  " + fails.join("\n  "));
+  process.exit(1);
+}
+console.log("offline-bounce check: ok");

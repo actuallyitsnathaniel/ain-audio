@@ -525,22 +525,50 @@ works with no helper. Open accepts either extension (trailer sniff).
 Working copy stays `localStorage` (`ain-arrangement`) + IndexedDB; Save/Open live
 in the **File** menu ([FileMenu](components/arrangement/FileMenu.tsx) +
 [SaveAinPanel](components/arrangement/SaveAinPanel.tsx)). **Bounce Mix…**
-([BounceMixPanel](components/arrangement/BounceMixPanel.tsx)) is a realtime
-`MediaRecorder` capture of the master bus: pick **Loop** (one pass of the loop
-brace) or **Full**, and **WAV** (PCM16, default — opens everywhere) or **WebM**
-(Opus). Metronome / count-in are muted for the bounce. The capture also caches
-the bounce used as the `.ain` WAV head; Save without a bounce records one first.
+([BounceMixPanel](components/arrangement/BounceMixPanel.tsx)) renders **offline**: pick **Loop**
+(one pass of the loop brace) or **Full**, and the bit depth — **16-bit** / **24-bit** (default) PCM
+with optional TPDF dither (on by default), or **32-bit float** (the render exactly, overs kept).
+Metronome / count-in are left out. When it's written, the panel shows what the export measured:
+integrated loudness, Loudness Range, max short-term and true peak (and clipped samples, if any).
+The bounce also caches the `.ain` WAV head (16-bit); Save without a bounce renders one first.
 
-It runs in real time, so it costs as long as the music (the panel says how long up
-front) — and it's **cancellable**: `engine.cancelBounce()` breaks the wait instead of
-letting it run out, stops the transport, and writes nothing (no file, no cached
-bounce). `recordMixBounce` resolves `null` and `bounceMix` resolves `false` when that
-happens. Hitting **Space** mid-bounce raises
-[BounceCancelConfirm](components/arrangement/BounceCancelConfirm.tsx) rather than
-stopping the transport — a real dialog, not `window.confirm`, which would block the
-main thread and glitch the very audio being recorded. Esc keeps it rolling. While a
-bounce runs it owns the transport: `toggleArrangement` / `seekArrangement` /
-`toggleRecord` and friends no-op so nothing gets baked into the file.
+**The render** (`renderMixOffline`) swaps an `OfflineAudioContext` in for the live one — every
+graph-bound field in `GRAPH_FIELDS` is stashed and restored — and builds the same graph: Rust/WASM
+processors registered on the offline context *first*, then the master and track chains, kits and
+sampled presets decoded, beats / complex warps pre-rendered (never the tape fallback). The
+scheduler and the FX tick are stepped on the render clock (`suspend()` every ~26 ms of audio, well
+inside the 120 ms lookahead) instead of `setInterval`. Then:
+
+- **Off devices are pruned** (`FxChain` `pruneOff`, offline only): an off device is built as a plain
+  delay of its bypass latency. Only types measured bit-exact when off are pruned (`PRUNABLE_OFF`) —
+  filter, comp and disperser still color the signal when off (audit B4), so they stay built and the
+  bounce matches what you hear. This is most of the speed: a neutralized convolver still convolves.
+- **Latency compensated:** the chains' reported delay (≈5,300 samples for the default master rack,
+  which keeps its STFT devices' delay when they're off) is rendered extra and trimmed off the head,
+  so the file starts on the downbeat and keeps its whole tail. Track ADC pads are set outright
+  offline, not glided in.
+- **Repeatable:** `rng.ts` is seeded per bounce (unison phases, sampler humanize, drum noise; reverb
+  IRs have their own stream seeded by their settings, live too, so the same reverb is the same IR
+  everywhere). Messages to the WASM devices during the render (MIDI targets, resets) are acked by
+  the shim before the render resumes, so they land on a known frame. Wall-clock cleanup
+  (`setTimeout` / `onended` disconnects) is skipped offline. Two bounces match to ~1e-6 — not bit
+  for bit, because Chromium sums simultaneous inputs in a pointer-ordered set (audit B6).
+- **Owns its transport:** `stopArrangement` / `stopSequence` no-op and `noteOn` is ignored while it
+  renders.
+
+**The export stage** is Rust (`dsp/crates/ain-export`, via `export-wav.ts`, a fresh instance of
+the page's compiled module per bounce): BS.1770-4 K-weighting, momentary (400 ms) / short-term
+(3 s) loudness, gated integrated loudness, Loudness Range (EBU Tech 3342), 4× true peak (cliplim's
+145-tap interpolator), then TPDF-dithered 16/24-bit or float WAV. It passes the EBU Tech 3341 and
+3342 minimum-requirement signals as precision specs. No JS fallback: if the module can't load,
+the bounce fails with a message.
+
+It's **cancellable**: `engine.cancelBounce()` stops the render at its next step and writes
+nothing (no file, no cached bounce); `renderMixOffline` resolves `null` and `bounceMix` resolves
+`null`. Hitting **Space** mid-bounce raises
+[BounceCancelConfirm](components/arrangement/BounceCancelConfirm.tsx) — a real dialog, not
+`window.confirm`, which would block the main thread. While a bounce runs it owns the transport:
+`toggleArrangement` / `seekArrangement` / `toggleRecord` and friends no-op.
 
 | Zip path | Contents |
 |----------|----------|

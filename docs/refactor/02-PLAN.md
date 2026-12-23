@@ -181,6 +181,14 @@ exactly as documented in AUDIO.md.
 
 ### Phase 5 — Offline bounce · ~1 week
 
+**Status (2026-12-23): ✅ done (T1 runner).** `renderMixOffline`: the same graph, devices and
+scheduler on an `OfflineAudioContext`, stepped on the render clock; off devices pruned where
+measured bit-exact; latency compensated; seeded and message-acked so bounces repeat to ~1e-6
+(audit B6 for the residue). Export stage in Rust (`ain-export`): BS.1770-4 / EBU R128 integrated
+loudness, LRA, max M/S, 4× true peak — passes the EBU Tech 3341 (1–5, 9–23) and 3342 (1–4)
+minimum requirements as precision specs — TPDF dither, 16/24/32-bit float WAV.
+`check:offline-bounce` in CI.
+
 Replace realtime bounce (`recordMixBounce`) with faster-than-realtime offline rendering: an
 `OfflineAudioContext` (T1) or the WASM engine run directly in a Worker (T2). The Bounce FSM keeps
 the same states; only the runner changes.

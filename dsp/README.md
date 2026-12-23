@@ -12,6 +12,7 @@ load, the devices pass audio through and the studio says so (`DspUnavailableBann
 | speccomp | `crates/ain-speccomp` | `speccomp-processor.js` | **refined**: `f64` real FFT, smooth bands (static curve ≤ 0.12 dB anywhere), bit-perfect transparency, 3.5–4.4× faster than JS; default WASM |
 | impartialer | `crates/ain-impartialer` | `impartialer-processor.js` | **redesigned** (peak-locked phase vocoder, per-partial exact shift, harmonic-sieve F0s, mid-spectrum decisions), default WASM — SPECTRAL.md §4.3 |
 | centinel | `crates/ain-centinel` | `centinel-processor.js` | **ported** bit-exact from the JS live path (E/H detect, cycle splice, note law, LPC formant; verified in lockstep, #53); 2.3× faster, no GC. `g7a-align` accuracy pass: read-aligned ratio, ~8¢ median from Auto-Tune (was 18); `g7b-voicing`: consonants pass through untouched, no onset wobble; `g7c-formant`: redesigned formant preserve (±0.7% under ±4 st); `g7d-autotune`: retune fitted to Auto-Tune Pro 11 (within 0.2¢ median at Retune 20), Pro 11 knob units; `g7e-throat-detune`: Natural Vibrato calibrated to Pro 11, Throat Length + Detune added; `g7g-low-latency`: Low Latency mode (~3.5–5 ms voiced delay vs 23); `g7h-preserve-real`: preserve holds on real singing (was leaking 35–60 % of a Transpose's formant move); `g7i-formant-semitones`: Formant knob in semitones at full strength (Pro 11 real-vocal refs), 48-pole envelope; `g7j-note-bypass`: per-note Bypass (Pro 11), `ain_set_bypass_pcs`; `g7k-formant-mud`: formant moves no longer spray mud under f0 (envelope averaged 20 ms, linear coefficient ramp); ~38× realtime native (pop, formant on); precision specs in `tests/precision.rs` |
+| export stage | `crates/ain-export` | `src/daw/data/audio-store.ts` `encodeWavPcm16` (removed) | **new**: ITU-R BS.1770-4 / EBU R128 integrated loudness, LRA, max momentary / short-term, 4× true peak (passes EBU Tech 3341 #1–5, 9–23 and Tech 3342 #1–4); TPDF dither (error power 0.25 LSB² everywhere on the waveform), 16/24-bit PCM and 32-bit float WAV. Main thread, one fresh instance per bounce (`export-wav.ts`) |
 
 ## Layout
 
@@ -27,7 +28,9 @@ dsp/
                           #   examples/tune.rs: sweeps the smooth-band constants against the specs
     ain-impartialer/
     ain-centinel/         #   ported with the JS's numerics (f32 storage, JS rounding), since refined
-  wasm/                   # cdylib `ain_dsp`: flat C ABI over all devices, init-only allocator
+    ain-export/           # bounce export stage (main thread, std): BS.1770-4 / R128 loudness + true
+                          #   peak, TPDF dither, WAV writer · tests/precision.rs: EBU 3341 / 3342 signals
+  wasm/                   # cdylib `ain_dsp`: flat C ABI over all devices + the export stage (ABI v6)
 ```
 
 Outside `dsp/`:

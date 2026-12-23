@@ -14,7 +14,7 @@
 // modules are copied to build/ unbundled, so they can't import shared code. fx-devices.ts drives
 // them by name — keep the two in step.
 
-const ABI_VERSION = 5;
+const ABI_VERSION = 6;
 const QUANTUM = 128; // max frames per ain_process call; longer render quanta are chunked
 const VIZ_POST_EVERY = 4; // quanta (≈ 86 Hz at 44.1 kHz: above display rate)
 const FLAG_ON = 0;
@@ -225,6 +225,18 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
 
     this.port.onmessage = (ev) => {
       const d = ev.data || {};
+      try {
+        this._onMessage(d);
+      } finally {
+        // offline bounce: the render waits for this before resuming, so the message
+        // lands on a known frame instead of wherever the render had got to
+        if (d.ack != null) this.port.postMessage({ type: "ack", ack: d.ack });
+      }
+    };
+  }
+
+  _onMessage(d) {
+    {
       if (d.type === "dispose") {
         // FxChain retired this device: stop processing so the node can be collected
         this._disposed = true;
@@ -241,7 +253,7 @@ class WasmDeviceProcessor extends AudioWorkletProcessor {
         this._ex.ain_set_flag(FLAG_VIZ, d.viz ? 1 : 0);
       }
       if (this._device.config) this._device.config(d, this);
-    };
+    }
   }
 
   process(inputs, outputs, parameters) {
