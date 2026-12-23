@@ -10,6 +10,9 @@ use std::f64::consts::PI;
 
 const SR: f64 = 48000.0;
 
+/// (seconds, dBFS peak) segments of a test signal.
+type Segs = Vec<(f64, f64)>;
+
 /// 1 kHz stereo sine, in phase on both channels, `segs` = (seconds, dBFS peak).
 fn sine_segments(sr: f64, freq: f64, segs: &[(f64, f64)]) -> Vec<f32> {
     let mut out = Vec::new();
@@ -64,7 +67,7 @@ fn k_weighting_matches_the_bs1770_table_at_48k() {
 fn ebu_3341_integrated_cases_1_to_5() {
     // run at 48 kHz and 44.1 kHz: the K-filter is designed per rate, the answers don't move
     for sr in [48000.0, 44100.0] {
-        let cases: [(&str, Vec<(f64, f64)>); 5] = [
+        let cases: [(&str, Segs); 5] = [
             ("#1", vec![(20.0, -23.0)]),
             ("#2", vec![(20.0, -33.0)]),
             ("#3", vec![(10.0, -36.0), (60.0, -23.0), (10.0, -36.0)]),
@@ -98,7 +101,7 @@ fn ebu_3341_integrated_cases_1_to_5() {
 #[test]
 fn ebu_3341_short_term_and_momentary_cases_9_10_12_13() {
     // #9: 1.34 s at −20, 1.66 s at −30, ×5 → S constant −23.0 after 3 s
-    let segs: Vec<(f64, f64)> = (0..5)
+    let segs: Segs = (0..5)
         .flat_map(|_| [(1.34, -20.0), (1.66, -30.0)])
         .collect();
     let m = meter(SR, &sine_segments(SR, 1000.0, &segs));
@@ -111,7 +114,7 @@ fn ebu_3341_short_term_and_momentary_cases_9_10_12_13() {
 
     // #12: 0.18 s at −20, 0.22 s at −30, ×25 → M constant −23.0 after 1 s.
     // Blocks are 100 ms apart, the pattern 400 ms: every block holds exactly one period.
-    let segs: Vec<(f64, f64)> = (0..25)
+    let segs: Segs = (0..25)
         .flat_map(|_| [(0.18, -20.0), (0.22, -30.0)])
         .collect();
     let m = meter(SR, &sine_segments(SR, 1000.0, &segs));
@@ -250,7 +253,7 @@ fn ebu_3341_true_peak_cases_20_to_23() {
 
 #[test]
 fn ebu_3342_loudness_range_cases_1_to_4() {
-    let cases: [(&str, Vec<(f64, f64)>, f64); 4] = [
+    let cases: [(&str, Segs, f64); 4] = [
         ("#1", vec![(20.0, -20.0), (20.0, -30.0)], 10.0),
         ("#2", vec![(20.0, -20.0), (20.0, -15.0)], 5.0),
         ("#3", vec![(20.0, -40.0), (20.0, -20.0)], 20.0),

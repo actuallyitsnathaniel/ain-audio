@@ -451,8 +451,6 @@ pub extern "C" fn ain_max_curves() -> u32 {
     MAX_CURVES as u32
 }
 
-/// Runtime for the wasm build: an init-only bump allocator. (Panics: std + `panic = "abort"`
-/// → trap, which the shim turns into silence + `{type:"error"}`.)
 // ───────────────────────────── export stage (v6) ─────────────────────────────
 
 /// Frames per `ain_export_push`.
@@ -573,6 +571,8 @@ pub extern "C" fn ain_export_finish() -> *const f64 {
     e.report.as_ptr()
 }
 
+/// Runtime for the wasm build: an init-only bump allocator. (Panics: std + `panic = "abort"`
+/// → trap, which the shim turns into silence + `{type:"error"}`.)
 #[cfg(target_arch = "wasm32")]
 mod rt {
     use core::alloc::{GlobalAlloc, Layout};
