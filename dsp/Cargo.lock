@@ -34,8 +34,16 @@ dependencies = [
  "ain-centinel",
  "ain-cliplim",
  "ain-dsp-core",
+ "ain-export",
  "ain-impartialer",
  "ain-speccomp",
+]
+
+[[package]]
+name = "ain-export"
+version = "0.1.0"
+dependencies = [
+ "ain-dsp-core",
 ]
 
 [[package]]

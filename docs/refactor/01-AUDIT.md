@@ -4,7 +4,7 @@ Snapshot audit taken 2026-12-10 against commit `9ab1c82` ("ui scale re-work. now
 Every finding cites a file and line so it can be re-checked. Severity: **S1** = breaks audio or
 loses user data · **S2** = scaling ceiling / latent bug · **S3** = hygiene.
 
-## 0. Status (updated 2026-12-12)
+## 0. Status (updated 2026-12-23)
 
 The findings below are the snapshot as audited; this table is where their status lives.
 
@@ -24,7 +24,8 @@ The findings below are the snapshot as audited; this table is where their status
 | A9 | ✅ smooth bands: boundary error 3.1 → 0.06 dB, ≤ 0.12 dB anywhere (Rust speccomp) |
 | A1–A3, A6 | ⏳ Phase 2 (spectral ports + SAB channels) |
 | T1–T3, R5, U1, U2 | ⏳ Phases 3–4 |
-| B1–B3 | ⏳ Phase 5 (offline bounce) |
+| B1–B3 | ✅ offline bounce: `OfflineAudioContext` render on the render clock, lossless, sample-exact length, latency-compensated, loop state never touched; Rust export stage (`ain-export`: BS.1770-4 / R128 metering, TPDF dither, 16/24/32f WAV); `check:offline-bounce` |
+| B4–B6, X1 | ⏳ found during the offline bounce (§3.6) |
 | P1 | ⏳ ADR-0002 (cross-origin isolation), lands with the first SAB consumer |
 | P2 | ⏳ label/measure with Phase 2's capture rework |
 
@@ -117,6 +118,15 @@ audio timing, and meters/waveforms are imperative rather than React state.
 | H1 | S3 | Dead code / dependency: `src/components/{navbar,footer,video-background}` have no importers; `react-router@8` is a top-level dependency nothing imports (routing uses `react-router-dom@7`, which pins its own `react-router@7`). | `grep` finds no importer; `npm ls react-router`. Fixed in #44 (deleted, plus the orphaned `riley-bg` video) |
 | P2 | S3 | `ScriptProcessorNode` capture fallback is still live (main thread). Fine as a fallback; it should be measured and labelled, not silently taken. | `engine.ts:3324` |
 | P3 | S1 | **Production builds shipped no AudioWorklet files** (found 2026-12-11 while wiring the WASM asset). Since `d2d7d26` (Aug 2026) every `addModule` URL was built inside `workletModuleUrl(rel)` as `new URL(rel, import.meta.url)`; Vite only emits assets for the literal `new URL("./x.js", import.meta.url)` pattern, so `build/assets/` had none of the five processors. In production impartialer, speccomp, centinel and cliplim passed audio through unprocessed (the device builder's passthrough fallback), and recording fell back to the main-thread ScriptProcessor. Nothing failed loudly: dev was fine, the build passed. | `engine.ts` `workletModuleUrl` and its five call sites. Fixed in #45: literal `new URL` at each call site, worklets never inlined, `check:build-assets` in CI |
+
+### 3.6 Found during the offline bounce (2026-12-23)
+
+| ID | Sev | Finding | Where |
+| --- | --- | --- | --- |
+| B4 | S2 | **Filter, comp and disperser color the signal when off.** "Off" neutralizes in place instead of bypassing: the filter becomes a 20 kHz lowpass at Q 0.5 (≤ 0.002 difference on a pad), the comp keeps its DynamicsCompressor in the path (~20 samples of lookahead delay plus color), the disperser keeps its allpass chain (phase shift, up to 0.1 difference). Heard live today; the offline bounce matches it on purpose (these three are never pruned). Every other device is bit-exact when off — measured device by device. Fix: a true bypass (wet 0 / dry 1 crossfade, or route around), with the click-free toggle kept. | `fx-devices.ts` `filterParamsToBiquad` (`on: false`), `buildComp`, `buildDisperser`; `fx-chain.ts` `PRUNABLE_OFF` |
+| B5 | S2 | **True peak goes over the master ceiling.** A bounce with cliplim on the master (ceiling −0.5 dBTP) measured +0.03 dBTP: something after the device chain (the fixed safety limiter + makeup / master gain) lets peaks back over. A mastering ceiling that isn't the last stage isn't a ceiling. | `engine.ts` `buildGraph` (anOut → limiter → limMakeup → master), `applyLimiter` |
+| B6 | S3 | **Bounces aren't bit-exact run to run, by ~1e-6.** Chromium sums a node's simultaneous inputs from a pointer-keyed set, so a chord or several drum lanes hitting at once round differently each render. Everything the engine controls is deterministic now (seeded randomness, acked worklet messages, no wall-clock timers in the render); this residue isn't. `check:offline-bounce` allows 1e-5 (−100 dBFS). Only a single engine summing in a fixed order (Phase 4, T2) removes it. | Chromium `AudioNodeInput` |
+| X1 | S3 | **Main-thread timers and `onended` disconnects are wall-clock.** Offline they raced the render (notes cut mid-tail, filter ringing clipped); now skipped while a bounce renders. Live they're harmless cleanup, but they're the same class of bug as T1. | `engine.ts` `releaseVoice`, `voiceDrum`, `synthDrum`, sample voices, audio clips |
 
 ## 4. Implicit state machines found
 

@@ -7,6 +7,8 @@
 // Ported from the prototype js/engine.js (verified clean). Framework-agnostic:
 // this module owns the Web Audio graph; React subscribes via on()/off().
 
+import { rand, seedRandom, unseed } from "./rng";
+import { exportWav, type BounceReport, type WavFormat } from "./export-wav";
 import { ensureWasmDsp } from "./dsp-wasm";
 import type { Track } from "./data/tracks";
 import { PRESETS, type SampledPreset } from "./data/presets";
@@ -49,7 +51,6 @@ import {
   patchAudio,
   canPersistOpus,
   encodePersistable,
-  encodeWavPcm16,
   lastPersistCodec,
   sniffMime,
   inferLibraryKind,
@@ -97,7 +98,14 @@ import {
   type AudioCapabilityReport,
 } from "./audio-capability";
 import { FxChain, newFxId, type FxDeviceState } from "./fx-chain";
-import { FX_DEVICES, FX_DEVICE_TYPES, migrateFxDeviceStates, type FxDeviceType } from "./fx-devices";
+import {
+  FX_DEVICES,
+  FX_DEVICE_TYPES,
+  collectWorkletAcks,
+  drainWorkletAcks,
+  migrateFxDeviceStates,
+  type FxDeviceType,
+} from "./fx-devices";
 import {
   BUILTIN_PATCHES,
   patchFromPreset,
@@ -794,6 +802,9 @@ class AudioEngine {
   }
 
   private ensureCtx(): AudioContext {
+    // an offline bounce has swapped its OfflineAudioContext in (see `renderMixOffline`):
+    // never create, resume or re-sink while it renders
+    if (this._offline) return this.ctx!;
     if (!this.ctx) {
       const Ctor =
         window.AudioContext ||
@@ -861,7 +872,7 @@ class AudioEngine {
     // ── the modular master FxChain: sum → [devices] → anOut ──
     // Seeded from the persisted device list. The limiter tail above is NOT in the
     // chain (it's the fixed safety stage).
-    this._masterFx = new FxChain(c, n.sum, n.anOut);
+    this._masterFx = new FxChain(c, n.sum, n.anOut, { pruneOff: this.offlinePrune() });
     this._masterFx.setDevices(
       this._masterDevices.map((d) => structuredClone(d)),
     );
@@ -889,8 +900,11 @@ class AudioEngine {
 
   /** ~30 Hz tick for EQ dynamics + per-device analysers (independent of transport). */
   private ensureFxTick() {
-    if (this._fxTickTimer) return;
-    this._fxTickTimer = window.setInterval(() => {
+    if (this._fxTickTimer || this._offline) return; // offline: ticked on the render clock
+    this._fxTickTimer = window.setInterval(() => this.fxTick(), 16);
+  }
+  private fxTick() {
+    {
       this._masterFx?.tick();
       for (const id of Object.keys(this._arrStrips)) {
         this._arrStrips[id]?.fx.tick();
@@ -915,7 +929,7 @@ class AudioEngine {
           this._pitchFxLoopPass = -1;
         }
       }
-    }, 16);
+    }
   }
 
   private _centinelMidiSig = "";
@@ -1689,7 +1703,7 @@ class AudioEngine {
     const buf = c.createBuffer(1, len, c.sampleRate);
     const d = buf.getChannelData(0);
     if (type === "white") {
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      for (let i = 0; i < len; i++) d[i] = rand() * 2 - 1;
     } else {
       let b0 = 0,
         b1 = 0,
@@ -1699,7 +1713,7 @@ class AudioEngine {
         b5 = 0,
         b6 = 0;
       for (let i = 0; i < len; i++) {
-        const w = Math.random() * 2 - 1;
+        const w = rand() * 2 - 1;
         b0 = 0.99886 * b0 + w * 0.0555179;
         b1 = 0.99332 * b1 + w * 0.0750759;
         b2 = 0.969 * b2 + w * 0.153852;
@@ -1873,7 +1887,7 @@ class AudioEngine {
       for (let i = 0; i < uni; i++) {
         const k = uni === 1 ? 0 : (i / (uni - 1)) * 2 - 1; // −1 … +1 across the stack
         const o = c.createOscillator();
-        const ph = uniPhase > 0.001 ? Math.random() * uniPhase * Math.PI * 2 : 0;
+        const ph = uniPhase > 0.001 ? rand() * uniPhase * Math.PI * 2 : 0;
         setOscillatorWave(c, o, wave, ph);
         o.frequency.value = freqOf(semi);
         o.detune.value = cents + k * uniDet;
@@ -1936,7 +1950,7 @@ class AudioEngine {
           preset.humanize > 0 &&
           s.detune
         )
-          s.detune.value = (Math.random() * 2 - 1) * preset.humanize;
+          s.detune.value = (rand() * 2 - 1) * preset.humanize;
         // playback window (0..1 of the buffer). loop region defaults to the window.
         const dur = zone.buf.duration;
         const a = Math.min(0.999, Math.max(0, p.sample.start ?? 0));
@@ -2008,7 +2022,8 @@ class AudioEngine {
       } catch {
         /* start(duration) already bounds the buffer */
       }
-      sampleSrc.onended = () => {
+      if (!this._offline)
+        sampleSrc.onended = () => {
         try {
           vg.disconnect();
           vf.disconnect();
@@ -2105,6 +2120,10 @@ class AudioEngine {
         /* already stopped */
       }
     });
+    // Live: free the voice once it's silent. Offline the render runs ahead of the wall
+    // clock (and may start late), so a timer could cut a note mid-render — the whole
+    // offline graph is dropped with its context instead.
+    if (this._offline) return;
     const delayMs = (Math.max(0, stopAt - c.currentTime) + 0.1) * 1000;
     setTimeout(() => {
       try {
@@ -2307,6 +2326,7 @@ class AudioEngine {
     return !!t && (t.kind === "midi" || t.kind === "drum");
   }
   noteOn(midi: number, vel?: number, channelId?: string) {
+    if (this._offline) return; // a bounce is rendering on the offline graph
     vel = vel == null ? 1 : vel;
     const cid = this.liveCid(channelId);
     // Studio with no MIDI/drum destination: stay silent. Do not fall through to
@@ -4025,7 +4045,7 @@ class AudioEngine {
       pan.connect(an);
       // in → [devices] → adc → gain → pan → sum. Seeded from the track's persisted device
       // list (empty = clean passthrough).
-      const fx = new FxChain(c, input, adc);
+      const fx = new FxChain(c, input, adc, { pruneOff: this.offlinePrune() });
       fx.setDevices((t.devices || []).map((d) => structuredClone(d)));
       fx.applyAll(this.bpm);
       s = this._arrStrips[t.id] = { in: input, gain, pan, fx, an, adc };
@@ -4058,7 +4078,12 @@ class AudioEngine {
     for (const id of Object.keys(this._arrStrips)) {
       const s = this._arrStrips[id];
       const sec = Math.min(1, Math.max(0, (maxL - (lat[id] ?? 0)) / sr));
-      s.adc.delayTime.setTargetAtTime(sec, t, 0.02);
+      if (this._offline) {
+        // offline: aligned from sample 0 — a glide from 0 would misplace (and bend) the
+        // first notes of shorter-latency tracks
+        s.adc.delayTime.cancelScheduledValues(0);
+        s.adc.delayTime.value = sec;
+      } else s.adc.delayTime.setTargetAtTime(sec, t, 0.02);
     }
   }
   private anyTrackSolo(): boolean {
@@ -4890,7 +4915,8 @@ class AudioEngine {
     } catch {
       /* fine */
     }
-    src.onended = () => {
+    if (!this._offline)
+      src.onended = () => {
       try {
         vg.disconnect();
         vf.disconnect();
@@ -4984,7 +5010,8 @@ class AudioEngine {
     g.connect(n.sum);
     o.start(when);
     o.stop(when + 0.05);
-    o.onended = () => {
+    if (!this._offline)
+      o.onended = () => {
       try {
         g.disconnect();
       } catch {
@@ -5016,7 +5043,8 @@ class AudioEngine {
       } catch {
         /* fine */
       }
-      node.onended = () => {
+      if (!this._offline)
+        node.onended = () => {
         pending--;
         if (pending > 0) return;
         try {
@@ -5117,7 +5145,7 @@ class AudioEngine {
         ns.buffer = sharedNoise;
         const playDur = Math.max(0.04, filtEnd - (t + off) + 0.02);
         const startOff = this.audioPrefs.voiceHumanize
-          ? Math.random() * Math.max(0.01, sharedNoise.duration - playDur)
+          ? rand() * Math.max(0.01, sharedNoise.duration - playDur)
           : Math.min(sharedNoise.duration * 0.25, i * 0.011);
         const g = c.createGain();
         g.gain.setValueAtTime(0, t + off);
@@ -5162,7 +5190,7 @@ class AudioEngine {
         const filtEnd = throughFilt(pre, g, tone.tailFilt, t, ampEnd);
         const playDur = Math.max(0.04, Math.max(ampEnd, filtEnd) - t + 0.02);
         const startOff = this.audioPrefs.voiceHumanize
-          ? Math.random() * Math.max(0.01, sharedNoise.duration - playDur)
+          ? rand() * Math.max(0.01, sharedNoise.duration - playDur)
           : 0;
         ns.start(t, startOff, playDur);
         track(ns, Math.max(ampEnd, filtEnd) + 0.05);
@@ -5625,7 +5653,7 @@ class AudioEngine {
     downloadBlob(blob, filename);
   }
 
-  /** Last realtime mix bounce (MediaRecorder blob), used as .ain preview source. */
+  /** Last mix bounce as WAV, used as the .ain preview source. */
   private _lastMixBounce: { bytes: ArrayBuffer; mime: string } | null = null;
 
   hasMixBounce(): boolean {
@@ -5653,11 +5681,7 @@ class AudioEngine {
   /** Seconds of master FX / reverb tail recorded after the last beat. */
   private static BOUNCE_TAIL_SEC = 1.5;
 
-  /**
-   * How long a bounce will take in wall-clock seconds — it's a realtime capture, so
-   * this is exactly as long as the music (plus the FX tail). Shown before you start
-   * so the wait is expected rather than mistaken for a hang.
-   */
+  /** Length of the bounced file in seconds: the music plus the FX tail. */
   bounceLengthSec(range: "loop" | "full" = "full"): number {
     const span = this.bounceSpan(range);
     if (!span) return 0;
@@ -5668,185 +5692,274 @@ class AudioEngine {
   }
 
   /**
-   * Abort an in-flight bounce: the transport stops now, no file is written, and no
-   * bounce is cached (so a later `.ain` save won't embed a half-recorded mix).
+   * Abort an in-flight bounce: the render stops at its next step, no file is written,
+   * and no bounce is cached (so a later `.ain` save won't embed a half-rendered mix).
    */
   cancelBounce(): void {
     if (!this.bouncing || this._bounceCancelled) return;
     this._bounceCancelled = true;
-    if (this.sequencePlaying) this.stopArrangement();
-    this._bounceWake?.(); // break the realtime wait instead of running it out
     this.emit("transport");
   }
 
-  /**
-   * Realtime mix bounce: record the master bus while playing the arrangement
-   * (full FX / MIDI / drums — whatever you hear). Returns the recorded blob and
-   * caches it for `.ain` preview embedding, or null if it was cancelled.
-   *
-   * `range: "loop"` plays one pass of the loop brace (no wrap). `range: "full"`
-   * (default when the brace is off) plays from 0 through the arrangement end.
-   */
   bouncing = false;
   /** Bumped per bounce, so UI asking about "this bounce" can't leak into the next. */
   bounceId = 0;
+  /** 0…1 while a bounce renders (UI progress). */
+  bounceProgress = 0;
   private _bounceCancelled = false;
-  /** Set while the bounce is waiting out its realtime length; see `cancelBounce`. */
-  private _bounceWake: (() => void) | null = null;
-  async recordMixBounce(
+  /** Set while an offline bounce has its context swapped in — see `renderMixOffline`. */
+  private _offline: OfflineAudioContext | null = null;
+
+  /**
+   * Fields bound to one AudioContext's graph or to the transport clock. An offline
+   * bounce stashes the live values, renders with fresh ones on its own context, and
+   * puts the live ones back — the decoded-buffer and patch caches stay shared.
+   */
+  /** Seed for the bounce's randomness (`rng.ts`) — fixed, so bounces repeat. */
+  private static BOUNCE_SEED = 0x41494e31; // "AIN1"
+  private static GRAPH_FIELDS = [
+    "ctx", "nodes", "_masterFx", "_arrStrips", "_startedAudio", "_seqVoices",
+    "_monoVoices", "_stretch", "_stretchFired", "_spectralWorkletsReady",
+    "_fxTickTimer", "_schedTimer", "_scheduledThrough", "_seqAnchorTime",
+    "_seqAnchorBeat", "_metroThrough", "_pitchFxLoopPass", "_pendingLaunch",
+    "_centinelMidiSig", "_liveVoices", "_srcs", "_libPreview", "sequencePlaying",
+    "transportMode", "arrangeMode", "loopOn", "bpm", "countInBars", "metronome",
+    "_noiseBufs", // built from the seed offline, so bounces repeat across reloads
+  ] as const;
+
+  /**
+   * Offline mix bounce: render the arrangement faster than realtime on an
+   * `OfflineAudioContext` — the same graph, devices (the Rust/WASM ones included)
+   * and scheduler as playback, stepped on the render clock instead of `setInterval`.
+   * Lossless float, sample-exact length, deterministic. Returns the rendered master
+   * (post safety limiter + master volume, what you hear), or null if cancelled.
+   *
+   * `range: "loop"` renders one pass of the loop brace (no wrap); `"full"` from beat 0
+   * through the arrangement end. Both add `BOUNCE_TAIL_SEC` of FX tail.
+   */
+  async renderMixOffline(
     opts: { range?: "loop" | "full" } = {},
-  ): Promise<Blob | null> {
+  ): Promise<AudioBuffer | null> {
     if (this.bouncing) throw new Error("Bounce already in progress");
-    const c = this.ensureCtx();
-    const n = this.nodes;
-    if (!n) throw new Error("Audio engine not ready");
-    if (typeof MediaRecorder === "undefined")
-      throw new Error("This browser can’t record a mixdown (no MediaRecorder)");
-
-    const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-      ? "audio/webm;codecs=opus"
-      : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : MediaRecorder.isTypeSupported("audio/mp4")
-          ? "audio/mp4"
-          : "";
-    if (!mime) throw new Error("No supported MediaRecorder audio type");
-
     const range = opts.range ?? "full";
     const span = this.bounceSpan(range);
     if (!span)
       throw new Error(
         "Turn on the loop brace (or set a range) before bouncing the loop",
       );
-    const durationMs = this.bounceLengthSec(range) * 1000;
-
+    const live = this.ensureCtx();
     if (this.sequencePlaying) this.stopArrangement();
     this.cancelRecordArming(); // a bounce owns the transport; abandon a pending take
+    this.panicMidiNotes();
+    this.stopLibraryPreview();
     this.bouncing = true;
     this.bounceId++;
+    this.bounceProgress = 0;
     this._bounceCancelled = false;
     this.emit("transport");
 
-    const dest = c.createMediaStreamDestination();
-    n.master.connect(dest);
-
-    const chunks: BlobPart[] = [];
-    const rec = new MediaRecorder(dest.stream, { mimeType: mime });
-    rec.ondataavailable = (e) => {
-      if (e.data.size) chunks.push(e.data);
+    const sr = live.sampleRate; // render at the rate you've been hearing
+    const outLen = Math.ceil(this.bounceLengthSec(range) * sr);
+    // latency compensation: the chains' reported delay (STFT devices keep it when off —
+    // ~5,300 samples for the default master rack) is rendered extra and trimmed off the
+    // head, so the file starts on the downbeat and keeps its whole tail
+    const latency =
+      FxChain.latencyOf(this._masterDevices, sr) +
+      Math.max(
+        0,
+        ...this.arrangement.tracks.map((t) => FxChain.latencyOf(t.devices || [], sr)),
+      );
+    const length = outLen + latency;
+    const off = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: sr });
+    const self = this as unknown as Record<string, unknown>;
+    const stash = new Map<string, unknown>();
+    for (const k of AudioEngine.GRAPH_FIELDS) stash.set(k, self[k]);
+    if (this._fxTickTimer) clearInterval(this._fxTickTimer); // live ticker would tick offline chains
+    const swap: Record<string, unknown> = {
+      ctx: off, nodes: null, _masterFx: null, _arrStrips: {}, _startedAudio: {},
+      _seqVoices: [], _monoVoices: new Map(), _stretch: {}, _stretchFired: {},
+      _spectralWorkletsReady: null, _fxTickTimer: 0, _schedTimer: 0,
+      _pendingLaunch: null, _centinelMidiSig: "", _liveVoices: {}, _srcs: null,
+      _libPreview: null, sequencePlaying: false, transportMode: "track",
+      _noiseBufs: {},
     };
-    const finished = new Promise<Blob>((resolve, reject) => {
-      rec.onstop = () => resolve(new Blob(chunks, { type: mime }));
-      rec.onerror = () => reject(new Error("Mix recording failed"));
-    });
-
-    // Don't bake count-in / metronome / loop-wrap into the download.
-    const savedCountIn = this.countInBars;
-    const savedMetro = this.metronome;
-    this.countInBars = 0;
-    this.metronome = false;
-
+    for (const [k, v] of Object.entries(swap)) self[k] = v;
+    this._offline = off;
+    seedRandom(AudioEngine.BOUNCE_SEED); // same session → same bits, every bounce
+    collectWorkletAcks(true); // every device message lands before the next rendered frame
     try {
-      rec.start(100);
+      // ── preparing: everything async on this context, before the clock starts ──
+      // Register the Rust/WASM processors on the offline context BEFORE any chain is
+      // built, so every custom device is the real one from its first sample (a device
+      // built before registration is a passthrough that never remounts offline).
+      await this.ensureSpectralWorklets();
+      this.buildGraph();
       this.arrangeMode = true;
       this.bpm = this.arrangement.bpm;
       this.loopOn = false; // one pass — no brace wrap mid-bounce
-      this.warmArrangement();
-      this.playSequence(span.start);
-      // wait out the music in real time, but stay interruptible — an uninterruptible
-      // timer here is what made a cancel look like a freeze (the UI sat on "Bouncing…"
-      // until the full length elapsed, recording silence once the transport stopped).
-      await new Promise<void>((resolve) => {
-        if (this._bounceCancelled) return resolve();
-        const t = window.setTimeout(resolve, durationMs);
-        this._bounceWake = () => {
-          clearTimeout(t);
-          resolve();
-        };
-      });
-      if (this.sequencePlaying) this.stopArrangement();
-      if (!this._bounceCancelled)
-        await new Promise<void>((r) => setTimeout(r, 250)); // flush into recorder
-      if (rec.state !== "inactive") rec.stop();
-      const blob = await finished;
-      if (this._bounceCancelled) return null; // discard — nothing written, nothing cached
-      this._lastMixBounce = {
-        bytes: await blob.arrayBuffer(),
-        mime: blob.type || mime,
+      this.countInBars = 0; // don't bake count-in / metronome into the file
+      this.metronome = false;
+      await this.warmArrangementAsync();
+      // beats / complex warps rendered up front: the scheduler plays the rendered
+      // buffers, never the tape fallback a live warp plays while it warms up
+      await this.prerenderWarps(this.arrangement.tracks.flatMap((t) => t.clips));
+      for (const t of this.arrangement.tracks) this.trackStrip(t);
+      if (this._bounceCancelled) return null;
+
+      // ── rendering: step the scheduler + FX tick on the render clock ──
+      // A render quantum is 128 frames; suspend about every SCHED_INTERVAL of audio
+      // time (well inside SCHED_AHEAD, so nothing is scheduled late).
+      const stepFrames =
+        128 * Math.max(1, Math.round(((AudioEngine.SCHED_INTERVAL / 1000) * sr) / 128));
+      let cancelled = false;
+      let lastEmit = 0;
+      const step = (frame: number) => {
+        void off.suspend(frame / sr).then(() => {
+          if (this._bounceCancelled) {
+            cancelled = true; // leave it suspended: nothing more renders, it's dropped
+            settle(null);
+            return;
+          }
+          this.schedTick();
+          this.fxTick();
+          const p = frame / length;
+          if (p - lastEmit >= 0.05) {
+            lastEmit = p;
+            this.bounceProgress = p;
+            this.emit("transport");
+          }
+          if (frame + stepFrames < length) step(frame + stepFrames);
+          // messages posted this step (MIDI targets, resets) reach their devices
+          // before the render moves on
+          void Promise.all(drainWorkletAcks()).then(() => off.resume());
+        });
       };
-      return blob;
+      let settle: (b: AudioBuffer | null) => void = () => {};
+      const done = new Promise<AudioBuffer | null>((res) => (settle = res));
+      this.playSequence(span.start);
+      this.fxTick();
+      if (stepFrames < length) step(stepFrames);
+      await Promise.all(drainWorkletAcks()); // config from the build, first MIDI targets
+      off.startRendering().then(
+        (buf) => settle(cancelled ? null : buf),
+        () => settle(null),
+      );
+      const buf = await done;
+      if (!buf || this._bounceCancelled) return null;
+      if (!latency) return buf;
+      const out = new AudioBuffer({ numberOfChannels: 2, length: outLen, sampleRate: sr });
+      for (let ch = 0; ch < 2; ch++)
+        out.copyToChannel(buf.getChannelData(ch).subarray(latency, latency + outLen), ch);
+      return out;
     } finally {
-      this._bounceWake = null;
-      this.countInBars = savedCountIn;
-      this.metronome = savedMetro;
-      try {
-        n.master.disconnect(dest);
-      } catch {
-        /* fine */
-      }
+      unseed();
+      collectWorkletAcks(false);
+      this._offline = null;
+      for (const [k, v] of stash) self[k] = v;
+      this._fxTickTimer = 0;
+      this.ensureFxTick();
       this.bouncing = false;
+      this.bounceProgress = 0;
       this.emit("transport");
+      this.emit("state");
     }
   }
 
-  /** Decode last bounce (or record one) → PCM16 WAV for the .ain playable head. */
-  private async ensureAinPreviewWav(): Promise<ArrayBuffer> {
-    if (!this._lastMixBounce && !(await this.recordMixBounce()))
-      throw new Error("Bounce cancelled — nothing was saved");
-    const bounce = this._lastMixBounce;
-    if (!bounce) throw new Error("Couldn't capture mix bounce for .ain preview");
-    const c = this.ensureCtx();
-    let buf: AudioBuffer;
-    try {
-      buf = await c.decodeAudioData(bounce.bytes.slice(0));
-    } catch {
-      throw new Error(
-        "Couldn't decode mix bounce for .ain preview (try Bounce Mix… first)",
-      );
-    }
-    return encodeWavPcm16(buf);
+  /** Prune off devices from offline chains (`FxChain` pruneOff). Dev hook to compare. */
+  private offlinePrune(): boolean {
+    return (
+      !!this._offline &&
+      (window as unknown as { __ainNoPrune?: boolean }).__ainNoPrune !== true
+    );
   }
+
+  /** `warmArrangement`, awaited: every kit and sampled preset decoded before rendering. */
+  private async warmArrangementAsync(): Promise<void> {
+    const jobs: Promise<unknown>[] = [];
+    const kits = new Set<string>();
+    for (const t of this.arrangement.tracks) {
+      if (t.kind === "midi" && t.presetId) {
+        const p = this.resolvePatch(t.presetId);
+        const pid = p.sample?.presetId;
+        if (pid && this.samplePresets.some((pr) => pr.id === pid))
+          jobs.push(this.loadPreset(pid));
+      }
+      for (const clip of t.clips) {
+        if (clip.content.kind !== "drum") continue;
+        const kitId = clip.content.pattern.kitId || this.kit.id;
+        if (kits.has(kitId)) continue;
+        kits.add(kitId);
+        const kit = findKit(kitId);
+        if (kit) jobs.push(this.loadKit(kit));
+      }
+    }
+    await Promise.all(jobs);
+  }
+
+  /** 16-bit WAV (Rust export stage, dithered) for the .ain playable head. */
+  private async ainPreviewOf(buf: AudioBuffer): Promise<ArrayBuffer> {
+    return (await (await exportWav(buf, "pcm16")).wav.arrayBuffer());
+  }
+
+  /** PCM16 WAV of the last bounce (or a fresh one) for the .ain playable head. */
+  private async ensureAinPreviewWav(): Promise<ArrayBuffer> {
+    if (!this._lastMixBounce) {
+      const buf = await this.renderMixOffline();
+      if (!buf) throw new Error("Bounce cancelled — nothing was saved");
+      this._lastMixBounce = { bytes: await this.ainPreviewOf(buf), mime: "audio/wav" };
+    }
+    return this._lastMixBounce.bytes;
+  }
+
+  /** What the last bounce measured (loudness, peaks, clipping), until the next one. */
+  lastBounceReport: BounceReport | null = null;
+  /** "writing" while the export stage encodes a finished render. */
+  bouncePhase: "idle" | "rendering" | "writing" = "idle";
 
   /**
-   * Realtime mix bounce → download. Default format is PCM WAV (opens in every
-   * DAW). `webm` keeps the raw MediaRecorder Opus/WebM (or m4a on Safari).
+   * Offline mix bounce → WAV download, through the Rust export stage (`export-wav.ts`):
+   * 16- / 24-bit PCM with TPDF dither (default) or 32-bit float, metered to BS.1770-4.
    * Also refreshes the cached bounce used when saving `.ain`.
    *
-   * @returns true when a file was written, false when the bounce was cancelled.
+   * @returns the measurement when a file was written, null when cancelled.
    */
   async bounceMix(
     name = "mix",
-    opts: { range?: "loop" | "full"; format?: "wav" | "webm" } = {},
-  ): Promise<boolean> {
-    const format = opts.format ?? "wav";
-    const blob = await this.recordMixBounce({ range: opts.range ?? "full" });
-    if (!blob) return false; // cancelled
+    opts: { range?: "loop" | "full"; format?: WavFormat; dither?: boolean } = {},
+  ): Promise<BounceReport | null> {
+    this.bouncePhase = "rendering";
+    let buf: AudioBuffer | null;
+    try {
+      buf = await this.renderMixOffline({ range: opts.range ?? "full" });
+    } catch (e) {
+      this.bouncePhase = "idle";
+      throw e;
+    }
+    if (!buf) {
+      this.bouncePhase = "idle";
+      this.emit("transport");
+      return null; // cancelled
+    }
     const base = name
       .trim()
       .replace(/[^\w-]+/g, "-")
       .replace(/-+/g, "-")
       .replace(/^-|-$/g, "")
       .slice(0, 64) || "mix";
-
-    if (format === "wav") {
-      const c = this.ensureCtx();
-      // Prefer the cached copy — decodeAudioData detaches its input buffer.
-      const src = this._lastMixBounce?.bytes.slice(0) ?? (await blob.arrayBuffer());
-      let buf: AudioBuffer;
-      try {
-        buf = await c.decodeAudioData(src);
-      } catch {
-        throw new Error("Couldn't decode mix bounce to WAV");
-      }
-      const wav = encodeWavPcm16(buf);
-      downloadBlob(new Blob([wav], { type: "audio/wav" }), `${base}.wav`);
-      return true;
+    this.bouncePhase = "writing";
+    this.emit("transport");
+    try {
+      const { wav, report } = await exportWav(buf, opts.format ?? "pcm24", {
+        dither: opts.dither,
+      });
+      this._lastMixBounce = { bytes: await this.ainPreviewOf(buf), mime: "audio/wav" };
+      this.lastBounceReport = report;
+      downloadBlob(wav, `${base}.wav`);
+      return report;
+    } finally {
+      this.bouncePhase = "idle";
+      this.emit("transport");
     }
-
-    const mime = blob.type;
-    const ext = mime.includes("mp4") ? "m4a" : "webm";
-    downloadBlob(blob, `${base}.${ext}`);
-    return true;
   }
 
   /**
@@ -6689,7 +6802,8 @@ class AudioEngine {
     this.sequencePlaying = true;
     this._pitchFxLoopPass = -1;
     this.resetPitchFx();
-    let start = c.currentTime + 0.08; // small headroom before first note
+    // small headroom before the first note — none offline, where nothing is late
+    let start = c.currentTime + (this._offline ? 0 : 0.08);
     // count-in: schedule N bars of metronome click BEFORE the transport rolls, and push
     // the anchor forward by that duration so playback starts on the downbeat after it.
     if (this.arrangeMode && this.countInBars > 0) {
@@ -6707,16 +6821,20 @@ class AudioEngine {
     this._scheduledThrough = start;
     this._metroThrough = this._seqAnchorBeat - 1; // so the first in-song beat clicks
     if (this._schedTimer) clearInterval(this._schedTimer);
-    this._schedTimer = window.setInterval(
-      () => this.schedTick(),
-      AudioEngine.SCHED_INTERVAL,
-    );
+    this._schedTimer = 0;
+    // offline, `renderMixOffline` steps schedTick on the render clock instead
+    if (!this._offline)
+      this._schedTimer = window.setInterval(
+        () => this.schedTick(),
+        AudioEngine.SCHED_INTERVAL,
+      );
     this.schedTick();
     this.emit("transport");
     this.emit("state");
   }
 
   stopSequence() {
+    if (this._offline) return; // an offline bounce owns its transport until it finishes
     // capture the stop beat BEFORE clearing the playing flag (finishRecording needs it)
     const endBeat =
       this.arrangeMode && this.sequencePlaying && this.ctx
@@ -6820,6 +6938,7 @@ class AudioEngine {
     this.playSequence(fromBeat);
   }
   stopArrangement() {
+    if (this._offline) return; // an offline bounce owns its transport until it finishes
     this.stopLibraryPreview();
     this.stopSequence();
     this.arrangeMode = false;
@@ -7423,27 +7542,13 @@ class AudioEngine {
     this.saveArr();
   }
 
-  // Consolidate the selected clips on each track into ONE clip spanning their extent
-  // (⌘J). Per track: the merged clip runs from the earliest start to the latest end;
-  // its content is the source clips laid end-to-end (gaps become silence). MIDI/drum
-  // merge notes at their offsets; audio consolidation keeps the FIRST clip's source
-  // (a true audio bounce is out of scope — flagged).
-  // Render one track's selected audio clips into a single stereo buffer spanning
-  // [startBeat, startBeat + lenBeats). Ableton-consolidate semantics: clip-level
-  // gain/rate/trim/loop/reverse are printed; track FX / vol / pan are NOT (they keep
-  // applying live to the bounced clip). Returns null when no clip has a decoded buffer.
-  private async renderAudioSpan(
-    sel: ArrClip[],
-    startBeat: number,
-    lenBeats: number,
-  ): Promise<AudioBuffer | null> {
-    const c = this.ensureCtx();
-    const bd = 60 / this.arrangement.bpm; // bounce at the ARRANGEMENT's tempo, playing or not
-    const sr = c.sampleRate;
-    const frames = Math.max(1, Math.ceil(lenBeats * bd * sr));
-    const off = new OfflineAudioContext(2, frames, sr);
-    // bounce quality: WAIT for beats/complex renders instead of printing the fallback
-    for (const clip of sel) {
+  /**
+   * Render every beats / complex warp in `clips` into the warp cache now (the
+   * scheduler then plays the rendered buffer). Bounces wait for this instead of
+   * printing the varispeed fallback a live warp plays while it warms up.
+   */
+  private async prerenderWarps(clips: ArrClip[]): Promise<void> {
+    for (const clip of clips) {
       if (clip.content.kind !== "audio" || !clip.content.bufId) continue;
       const cc = clip.content;
       const mode = warpModeOf(cc);
@@ -7468,6 +7573,29 @@ class AudioEngine {
         }
       }
     }
+  }
+
+  // Consolidate the selected clips on each track into ONE clip spanning their extent
+  // (⌘J). Per track: the merged clip runs from the earliest start to the latest end;
+  // its content is the source clips laid end-to-end (gaps become silence). MIDI/drum
+  // merge notes at their offsets; audio consolidation keeps the FIRST clip's source
+  // (a true audio bounce is out of scope — flagged).
+  // Render one track's selected audio clips into a single stereo buffer spanning
+  // [startBeat, startBeat + lenBeats). Ableton-consolidate semantics: clip-level
+  // gain/rate/trim/loop/reverse are printed; track FX / vol / pan are NOT (they keep
+  // applying live to the bounced clip). Returns null when no clip has a decoded buffer.
+  private async renderAudioSpan(
+    sel: ArrClip[],
+    startBeat: number,
+    lenBeats: number,
+  ): Promise<AudioBuffer | null> {
+    const c = this.ensureCtx();
+    const bd = 60 / this.arrangement.bpm; // bounce at the ARRANGEMENT's tempo, playing or not
+    const sr = c.sampleRate;
+    const frames = Math.max(1, Math.ceil(lenBeats * bd * sr));
+    const off = new OfflineAudioContext(2, frames, sr);
+    // bounce quality: WAIT for beats/complex renders instead of printing the fallback
+    await this.prerenderWarps(sel);
     let any = false;
     for (const clip of sel) {
       const s = this.audioClipSource(clip, bd, this.arrangement.bpm);
@@ -8381,7 +8509,9 @@ class AudioEngine {
     // live COMPLEX warp: keep the per-clip stretch node warm; once ready it plays this
     // clip pitch-locked (the buffer path below is only the async warm-up fallback)
     const isComplex = warpModeOf(cc) === "complex";
-    if (isComplex) this.ensureStretchNode(clip);
+    // offline the pre-rendered warp is the source of truth: a live node finishing its
+    // load mid-render would take over at a different frame each bounce
+    if (isComplex && !this._offline) this.ensureStretchNode(clip);
     const st = isComplex ? this._stretch[clip.id] : undefined;
     const useLive = !!(st && st.ready && st.node);
     const s = this.audioClipSource(clip, bd, this.bpm, { noWarpSwap: useLive });
@@ -8480,7 +8610,8 @@ class AudioEngine {
         if (remain <= 0.001) return;
         src.start(when, Math.min(offSec, s.endSec - 0.001), remain);
       }
-      src.onended = () => {
+      if (!this._offline)
+        src.onended = () => {
         try {
           g.disconnect();
         } catch {

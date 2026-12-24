@@ -11,7 +11,7 @@
 /// Math functions used by device ports. Thin re-exports so device code reads like
 /// the JS it was ported from (`m::exp` ↔ `Math.exp`).
 pub mod m {
-    pub use libm::{ceil, cos, exp, floor, log, log10, pow, sin, sqrt, tanh};
+    pub use libm::{ceil, cos, exp, floor, log, log10, pow, round, sin, sqrt, tan, tanh};
 
     /// `Math.round` for finite inputs: rounds half up (towards +∞), unlike
     /// `f64::round` which rounds half away from zero. Matters for exact ports.
@@ -59,6 +59,7 @@ pub mod m {
     }
 }
 
+pub mod fir;
 pub mod stft;
 
 /// Values smaller than this in a recursive path are flushed to zero.

@@ -33,7 +33,7 @@ Index:
 8. [Audio input device](#8-audio-input-device)
 9. [Web MIDI access](#9-web-midi-access)
 10. [Worklet / WASM module loading](#10-worklet--wasm-module-loading)
-11. [Realtime bounce](#11-realtime-bounce)
+11. [Bounce](#11-bounce)
 12. [Library preview](#12-library-preview)
 13. [Undo / redo](#13-undo--redo)
 14. [Synth voice](#14-synth-voice)
@@ -380,33 +380,37 @@ silence and never silently; a *runtime* trap silences only that node and reports
 swapped mid-stream without a click) · the shim never throws from `process()` · after `ain_init` the instance's memory never
 grows (sealed allocator), so the shim's views stay valid.
 
-## 11. Realtime bounce
+## 11. Bounce
 
-**As-is** — `bouncing`, `bounceId`, `_bounceCancelled`, `_bounceWake`, `_lastMixBounce`
-(`recordMixBounce`, `engine.ts:5474-5566`; `cancelBounce`, `engine.ts:5452`). Runs the real
-transport and records `master` via `MediaRecorder` for `durationMs` measured by `setTimeout`.
-See audit B1–B3.
-
-**Target** (runner swaps to offline in Phase 5; states stay):
+**Implemented (Phase 5, offline)** — `bouncing`, `bounceId`, `bounceProgress`, `bouncePhase`
+(`idle | rendering | writing`), `_bounceCancelled`, `_offline`, `lastBounceReport`
+(`renderMixOffline`, `bounceMix`, `cancelBounce` in `engine.ts`; the export stage in
+`export-wav.ts` → `dsp/crates/ain-export`). The runner swapped; the states are the target's.
 
 ```mermaid
 stateDiagram-v2
   [*] --> idle
-  idle --> preparing: BOUNCE(range) [span valid]
   idle --> idle: BOUNCE [no span] / error "turn on the brace"
-  preparing --> rendering: graph + recorder ready / Transport → bouncing
+  idle --> preparing: BOUNCE(range, format) [span valid] / stash live graph, seed rng, collect acks
+  preparing --> rendering: WASM registered → graph + strips built → kits / presets / warps ready
+  preparing --> idle: CANCEL / restore live graph
+  rendering --> rendering: suspend step / schedTick + fxTick, await worklet acks, resume
   rendering --> cancelling: CANCEL
-  rendering --> encoding: render complete (audio clock, not setTimeout)
-  cancelling --> idle: runner stopped / discard
-  encoding --> done: blob ready / cache for .ain preview
-  encoding --> failed: encoder error
-  done --> idle: ACK
-  failed --> idle: ACK
+  cancelling --> idle: next step / leave the context suspended (dropped), restore, write nothing
+  rendering --> writing: render complete (audio clock) / restore live graph, trim latency
+  writing --> done: Rust export: meter + encode → download, cache .ain preview
+  writing --> failed: export error (module unavailable — no JS fallback)
+  done --> idle: report shown
+  failed --> idle: error shown
 ```
 
-**Invariants:** saved settings (count-in, metronome, **loop brace**) restored on every exit path ·
-cancelled bounces write nothing · `bounceId` scopes UI to its own bounce · lossless export is
-lossless end-to-end (fixes B1).
+**Invariants:** every live field the render touches (`GRAPH_FIELDS`) is stashed and restored on
+every exit path — the live context, master node and FX ticker come back unchanged · count-in,
+metronome and loop brace are only ever set on the offline copy, so they can't leak · cancelled
+bounces write nothing · `bounceId` scopes UI to its own bounce · while rendering, nothing
+outside the bounce moves its transport (`stopArrangement` / `stopSequence` no-op, `noteOn`
+ignored) · lossless end-to-end: float render → Rust export (fixes B1) · the file starts on the
+downbeat (chain latency rendered extra and trimmed).
 
 ## 12. Library preview
 

@@ -25,6 +25,13 @@
 //!    F0 markers (`ain_impartialer::MAX_TRACKS` long, unused = −1). centinel: 0 / 1 / 2 =
 //!    detected / target / output pitch histories.
 //!
+//! 7. **Export stage** (v6, main thread, its own instance per bounce — never a device
+//!    instance): `ain_export_begin(sr, format, dither, seed)`, then per chunk write up to
+//!    `ain_export_chunk()` frames into `ain_export_in_ptr(0/1)` and `ain_export_push(n)` →
+//!    that many bytes at `ain_export_out_ptr()`; `ain_export_header(frames)` puts the WAVE
+//!    header there; `ain_export_finish()` → `REPORT_FIELDS` `f64`s (see [`ExportReport`]).
+//!    Memory can grow during these calls: rebuild views after each one.
+//!
 //! No wasm-bindgen, no imports, no strings across the boundary (decision D2). Built with `std`
 //! since ADR-0003 (rustfft needs it): wasm32-unknown-unknown's std has no imports, and with
 //! `panic = "abort"` a panic is still a trap.
@@ -45,7 +52,8 @@ use core::cell::UnsafeCell;
 /// v4: impartialer (device 3): `FLAG_KEY` / `FLAG_SCALE` / `FLAG_MODE`, `ain_viz_ptr(2..=4)`.
 /// v5: centinel (device 4): `FLAG_MIDI_FOLLOW` / `FLAG_INPUT_TYPE` / `FLAG_RESET`,
 /// `ain_set_custom_pcs` / `ain_set_midi_notes` (read the `f64` staging area).
-pub const ABI_VERSION: u32 = 5;
+/// v6: export stage (`ain_export_*`): loudness / true peak / dither / WAVE writer.
+pub const ABI_VERSION: u32 = 6;
 
 pub const DEVICE_CLIPLIM: u32 = 1;
 /// option: 0 = low quality (2048/512), 1 = high (4096/1024)
@@ -443,6 +451,126 @@ pub extern "C" fn ain_max_curves() -> u32 {
     MAX_CURVES as u32
 }
 
+// ───────────────────────────── export stage (v6) ─────────────────────────────
+
+/// Frames per `ain_export_push`.
+pub const EXPORT_CHUNK: usize = 16384;
+/// `f64`s `ain_export_finish` returns, in this order.
+pub const REPORT_FIELDS: usize = 7;
+/// Field order of the report: integrated LUFS, LRA LU, max momentary LUFS, max short-term
+/// LUFS, true peak dBTP, sample peak dBFS, clipped samples (integer formats).
+pub type ExportReport = [f64; REPORT_FIELDS];
+
+struct Export {
+    meter: ain_export::Loudness,
+    q: ain_export::Quantizer,
+    fmt: ain_export::Format,
+    sr: f64,
+    in_l: Vec<f32>,
+    in_r: Vec<f32>,
+    out: Vec<u8>,
+    report: ExportReport,
+}
+
+struct ExportGlobal(UnsafeCell<Option<Export>>);
+// SAFETY: as `Global` — one instance, one thread, exports never re-entered.
+unsafe impl Sync for ExportGlobal {}
+static EXPORT: ExportGlobal = ExportGlobal(UnsafeCell::new(None));
+
+#[allow(clippy::mut_from_ref)]
+fn ex() -> &'static mut Option<Export> {
+    // SAFETY: see `ExportGlobal`.
+    unsafe { &mut *EXPORT.0.get() }
+}
+
+/// Start an export: `format` 0 = 16-bit, 1 = 24-bit, 2 = 32-bit float; `dither` 1 = TPDF
+/// (integer formats); `seed` for the dither.
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_export_begin(sample_rate: f64, format: u32, dither: u32, seed: u32) -> i32 {
+    let Some(fmt) = ain_export::Format::from_code(format) else {
+        return ERR_BAD_ARGS;
+    };
+    if !(8000.0..=768_000.0).contains(&sample_rate) {
+        return ERR_BAD_ARGS;
+    }
+    *ex() = Some(Export {
+        meter: ain_export::Loudness::new(sample_rate),
+        q: ain_export::Quantizer::new(fmt, dither != 0, seed as u64 | ((seed as u64) << 32)),
+        fmt,
+        sr: sample_rate,
+        in_l: vec![0.0; EXPORT_CHUNK],
+        in_r: vec![0.0; EXPORT_CHUNK],
+        out: Vec::with_capacity(EXPORT_CHUNK * 2 * 4),
+        report: [0.0; REPORT_FIELDS],
+    });
+    OK
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_export_chunk() -> u32 {
+    EXPORT_CHUNK as u32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_export_in_ptr(ch: u32) -> *mut f32 {
+    match ex() {
+        Some(e) if ch == 0 => e.in_l.as_mut_ptr(),
+        Some(e) => e.in_r.as_mut_ptr(),
+        None => core::ptr::null_mut(),
+    }
+}
+
+/// Meter + encode the first `n` frames of the input buffers; returns the byte count now at
+/// `ain_export_out_ptr()` (0 on bad args).
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_export_push(n: u32) -> u32 {
+    let Some(e) = ex() else { return 0 };
+    let n = n as usize;
+    if n > EXPORT_CHUNK {
+        return 0;
+    }
+    e.meter.process(&e.in_l[..n], &e.in_r[..n]);
+    e.out.clear();
+    e.q.write(&e.in_l[..n], &e.in_r[..n], &mut e.out);
+    e.out.len() as u32
+}
+
+/// The WAVE header for `frames` stereo frames, at `ain_export_out_ptr()`; returns its length.
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_export_header(frames: u32) -> u32 {
+    let Some(e) = ex() else { return 0 };
+    e.out.clear();
+    ain_export::wav::header(e.fmt, 2, e.sr as u32, frames, &mut e.out);
+    e.out.len() as u32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_export_out_ptr() -> *const u8 {
+    match ex() {
+        Some(e) => e.out.as_ptr(),
+        None => core::ptr::null(),
+    }
+}
+
+/// Finish metering → `REPORT_FIELDS` `f64`s (see [`ExportReport`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn ain_export_finish() -> *const f64 {
+    let Some(e) = ex() else {
+        return core::ptr::null();
+    };
+    let r = e.meter.finish();
+    e.report = [
+        r.integrated,
+        r.lra,
+        r.max_momentary,
+        r.max_short_term,
+        r.true_peak,
+        r.sample_peak,
+        e.q.clipped as f64,
+    ];
+    e.report.as_ptr()
+}
+
 /// Runtime for the wasm build: an init-only bump allocator. (Panics: std + `panic = "abort"`
 /// → trap, which the shim turns into silence + `{type:"error"}`.)
 #[cfg(target_arch = "wasm32")]
@@ -541,5 +669,47 @@ mod tests {
         assert_eq!(ain_process(129, PROC_STEREO_OUT), ERR_BAD_ARGS);
         ain_set_flag(FLAG_ON, 0);
         assert_eq!(ain_process(128, 0), OK);
+    }
+
+    #[test]
+    fn export_abi_matches_the_crate() {
+        let sr = 48000.0;
+        let n = 40_000usize; // > 2 chunks
+        let l: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.03).sin() * 0.7).collect();
+        let r: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.05).cos() * 0.6).collect();
+        assert_eq!(ain_export_begin(sr, 1, 1, 7), OK);
+        let mut bytes = Vec::new();
+        let hl = ain_export_header(n as u32) as usize;
+        // SAFETY: the export owns these buffers; lengths come from the exports.
+        bytes.extend_from_slice(unsafe { core::slice::from_raw_parts(ain_export_out_ptr(), hl) });
+        for c in (0..n).step_by(EXPORT_CHUNK) {
+            let m = EXPORT_CHUNK.min(n - c);
+            unsafe {
+                core::slice::from_raw_parts_mut(ain_export_in_ptr(0), m)
+                    .copy_from_slice(&l[c..c + m]);
+                core::slice::from_raw_parts_mut(ain_export_in_ptr(1), m)
+                    .copy_from_slice(&r[c..c + m]);
+            }
+            let b = ain_export_push(m as u32) as usize;
+            bytes
+                .extend_from_slice(unsafe { core::slice::from_raw_parts(ain_export_out_ptr(), b) });
+        }
+        let rep = unsafe { core::slice::from_raw_parts(ain_export_finish(), REPORT_FIELDS) };
+
+        let mut meter = ain_export::Loudness::new(sr);
+        meter.process(&l, &r);
+        let want = meter.finish();
+        let mut direct = Vec::new();
+        ain_export::wav::header(ain_export::Format::Pcm24, 2, 48000, n as u32, &mut direct);
+        let seed = 7u64 | (7u64 << 32);
+        ain_export::Quantizer::new(ain_export::Format::Pcm24, true, seed).write(
+            &l,
+            &r,
+            &mut direct,
+        );
+        assert_eq!(bytes, direct);
+        assert_eq!(rep[0].to_bits(), want.integrated.to_bits());
+        assert_eq!(rep[4].to_bits(), want.true_peak.to_bits());
+        assert_eq!(ain_export_begin(sr, 9, 0, 0), ERR_BAD_ARGS);
     }
 }

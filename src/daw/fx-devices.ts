@@ -8,6 +8,7 @@
 // A device is BYPASSED by neutralizing its nodes (not by removing it from the chain), so
 // toggling on/off never reorders/reconnects — exactly the old rack's model.
 
+import { prng } from "./rng";
 import {
   createFxVizSlot,
   ingestFxVizMessage,
@@ -325,6 +326,49 @@ export interface FxParams {
 }
 
 // A live device instance: the in/out boundary + an apply() closure over its own nodes.
+// ── worklet messages, acknowledged during an offline bounce ──
+// A port message reaches the audio thread whenever it gets there; offline the render
+// runs ahead, so a mid-render message (MIDI targets, a correction reset) would land
+// on a different frame each bounce. While an offline render collects acks, each
+// message carries an id the WASM shim echoes back, and the render waits for every
+// ack before it resumes.
+let ackSeq = 0;
+let ackSink: Promise<void>[] | null = null;
+/** Start (true) or stop (false) collecting acks for messages posted to devices. */
+export function collectWorkletAcks(on: boolean): void {
+  ackSink = on ? [] : null;
+}
+/** Outstanding acks since the last drain. */
+export function drainWorkletAcks(): Promise<void>[] {
+  const a = ackSink ?? [];
+  if (ackSink) ackSink = [];
+  return a;
+}
+function postToDevice(node: AudioWorkletNode, msg: Record<string, unknown>): void {
+  if (!ackSink) {
+    node.port.postMessage(msg);
+    return;
+  }
+  const ack = ++ackSeq;
+  ackSink.push(
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        node.port.removeEventListener("message", onMsg);
+        resolve();
+      };
+      const onMsg = (ev: MessageEvent) => {
+        const d = ev.data as { type?: string; ack?: number } | null;
+        if (d?.type === "ack" && d.ack === ack) done();
+      };
+      const timer = setTimeout(done, 2000); // a dead processor never acks — don't hang
+      node.port.addEventListener("message", onMsg);
+      node.port.start();
+    }),
+  );
+  node.port.postMessage({ ...msg, ack });
+}
+
 export interface FxDeviceNodes {
   in: GainNode;
   out: AudioNode;
@@ -361,7 +405,7 @@ function retireWorkletNode(node: AudioWorkletNode) {
   }
   try {
     node.port.onmessage = null;
-    node.port.postMessage({ type: "dispose" });
+    postToDevice(node, { type: "dispose" });
     node.port.close();
   } catch {
     /* port already closed */
@@ -388,6 +432,16 @@ export function makeReverbIR(ctx: AudioContext, opts: number | ReverbIrOpts): Au
   const len = Math.max(1, Math.floor(sr * decay * (1 + size * 0.35)));
   const buf = ctx.createBuffer(2, len, sr);
   const early = size > 0.001 ? Math.floor(sr * (0.01 + size * 0.05)) : 0;
+  // its own noise stream, seeded by the settings: the same reverb is the same IR every
+  // time it's built — live, after a reload, and in an offline bounce (which also keeps
+  // building one from shifting the engine's shared randomness)
+  const rand = prng(
+    Math.round(decay * 1000) * 73856093 ^
+      Math.round(size * 1000) * 19349663 ^
+      Math.round(damping * 1000) * 83492791 ^
+      Math.round(diffusion * 1000) * 2654435761 ^
+      sr,
+  );
   for (let ch = 0; ch < 2; ch++) {
     const data = buf.getChannelData(ch);
     let lp = 0;
@@ -397,11 +451,11 @@ export function makeReverbIR(ctx: AudioContext, opts: number | ReverbIrOpts): Au
         early > 0 && i < early ? 1 + size * (1 - i / early) * 1.2 : 1;
       // size=0 → original exponent 2.2
       const env = Math.pow(1 - t, 2.2 - size * 0.6) * earlyBoost;
-      const white = Math.random() * 2 - 1;
+      const white = rand() * 2 - 1;
       // size=0 · damping=0 → original constant 0.32 one-pole
       const lpCoef = 0.32 * (1 - damping * t * 0.9);
       lp += lpCoef * (white - lp);
-      const scatter = diffusion > 0.001 ? (Math.random() * 2 - 1) * diffusion * 0.3 : 0;
+      const scatter = diffusion > 0.001 ? (rand() * 2 - 1) * diffusion * 0.3 : 0;
       data[i] = (lp + scatter) * env;
     }
   }
@@ -985,7 +1039,7 @@ function buildSpectralWorklet(
     viz,
     setMidiTargets: (notes) => {
       try {
-        node?.port.postMessage({ type: "midi", notes });
+        if (node) postToDevice(node, { type: "midi", notes });
       } catch {
         /* node gone */
       }
@@ -1021,7 +1075,7 @@ function buildImpartialer(ctx: AudioContext): FxDeviceNodes {
       node.parameters.get("bandMid")?.setTargetAtTime(fx.mid ?? 1, t, 0.03);
       node.parameters.get("bandHi")?.setTargetAtTime(fx.hi ?? 0.4, t, 0.03);
       node.parameters.get("hits")?.setTargetAtTime(fx.hits ?? 0.75, t, 0.03);
-      node.port.postMessage({
+      postToDevice(node, {
         type: "config",
         on: fx.on,
         key: fx.key,
@@ -1051,7 +1105,7 @@ function buildSpeccomp(ctx: AudioContext): FxDeviceNodes {
       node.parameters.get("mix")?.setTargetAtTime(mix, t, 0.03);
       node.parameters.get("tilt")?.setTargetAtTime(fx.tilt, t, 0.03);
       node.parameters.get("focus")?.setTargetAtTime(fx.focus, t, 0.03);
-      node.port.postMessage({
+      postToDevice(node, {
         type: "config",
         on: fx.on,
         viz: !!fx.viz,
@@ -1170,14 +1224,14 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
     viz,
     setMidiTargets: (notes) => {
       try {
-        node?.port.postMessage({ type: "midi", notes });
+        if (node) postToDevice(node, { type: "midi", notes });
       } catch {
         /* node gone */
       }
     },
     resetCorrection: () => {
       try {
-        node?.port.postMessage({ type: "reset" });
+        if (node) postToDevice(node, { type: "reset" });
       } catch {
         /* node gone */
       }
@@ -1207,7 +1261,7 @@ function buildCentinel(ctx: AudioContext): FxDeviceNodes {
       node.parameters.get("formant")?.setTargetAtTime(fx.formant ?? 0, t, 0.03);
       node.parameters.get("detune")?.setTargetAtTime(fx.detune ?? 440, t, 0.03);
       node.parameters.get("lowLatency")?.setValueAtTime(fx.lowLatency ? 1 : 0, t);
-      node.port.postMessage({
+      postToDevice(node, {
         type: "config",
         on: fx.on,
         key: fx.key,
@@ -1248,7 +1302,7 @@ function buildCliplim(ctx: AudioContext): FxDeviceNodes {
       node.parameters.get("lookahead")?.setTargetAtTime(fx.lookahead, t, 0.03);
       node.parameters.get("release")?.setTargetAtTime(fx.release, t, 0.03);
       node.parameters.get("mix")?.setTargetAtTime(mix, t, 0.03);
-      node.port.postMessage({ type: "config", on: fx.on, viz: !!fx.viz });
+      postToDevice(node, { type: "config", on: fx.on, viz: !!fx.viz });
     },
     () => "low",
     () => wasmProcessorFor("cliplim", ctx),

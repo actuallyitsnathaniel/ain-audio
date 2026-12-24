@@ -29,10 +29,10 @@ npm run check:dsp-wasm-live   # WASM devices live + the 404 → passthrough + no
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
 npm run check:fx-dispose && npm run check:record-arming \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
-  && npm run check:monitor-fx
+  && npm run check:monitor-fx && npm run check:offline-bounce
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, the five browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, the six browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -58,6 +58,11 @@ The live site is **`src/daw/`**. Almost everything is there.
   `worklets/wasm-device-processor.js` (the generic shim) per AudioContext; if it can't load, the
   devices pass audio through and `DspUnavailableBanner` (top of the studio) says so. Audible design
   changes go in their own PRs with an ear check.
+- **Bounce** (`renderMixOffline` / `bounceMix`, `src/daw/AUDIO.md`): offline render on an
+  `OfflineAudioContext` (context swapped in, `GRAPH_FIELDS` restored), then the Rust export stage
+  `dsp/crates/ain-export` via `export-wav.ts` (BS.1770-4 loudness, true peak, TPDF dither, WAV).
+  Anything new that's random, timer-driven or posts to a worklet must stay deterministic offline
+  (`rng.ts`, `_offline` guards, acked `postToDevice`) — `check:offline-bounce` catches it.
 - **Hooks** (`src/daw/hooks/`): `useEngine(events?)` (subscribe + re-render), `useRafLoop(fn)`
   (rAF loop with a stall fallback), `useMediaQuery(q)`.
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)

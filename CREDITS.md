@@ -56,6 +56,15 @@ point of use in the code/docs.
 
 Implemented from scratch, following these published techniques:
 
+- **[ITU-R BS.1770-4](https://www.itu.int/rec/R-REC-BS.1770)** — loudness and true-peak
+  measurement; **[EBU R 128](https://tech.ebu.ch/publications/r128) / [Tech 3341](https://tech.ebu.ch/publications/tech3341)
+  / [Tech 3342](https://tech.ebu.ch/publications/tech3342)** — EBU Mode windows, gating, Loudness
+  Range and the minimum-requirement test signals the specs synthesize
+  (`dsp/crates/ain-export`). The K-weighting at any sample rate uses the analog prototype
+  parameters (shelf f0 1681.97 Hz / 3.9998 dB / Q 0.70718; high-pass f0 38.135 Hz / Q 0.50033)
+  as published in [libebur128](https://github.com/jiixyj/libebur128) (MIT) — parameters only,
+  no code; the specs check them against BS.1770-4's 48 kHz table.
+
 - **[Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/)** — Robert Bristow-Johnson.
   Biquad coefficients + magnitude response for the filter graphs
   (`src/daw/components/audio-lab/filter-math.ts`, `FilterGraph.tsx`).

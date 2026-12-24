@@ -16,3 +16,4 @@ ain-cliplim.workspace = true
 ain-speccomp.workspace = true
 ain-impartialer.workspace = true
 ain-centinel.workspace = true
+ain-export.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "ain-export"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Bounce export stage: BS.1770-4 / EBU R128 loudness + true peak, TPDF dither, WAV writer"
+
+[dependencies]
+ain-dsp-core.workspace = true

@@ -27,7 +27,7 @@
 
 extern crate alloc;
 
-use ain_dsp_core::{flush_denormal, js_or_zero, m};
+use ain_dsp_core::{fir, flush_denormal, js_or_zero, m};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -110,42 +110,11 @@ impl Default for Params {
 
 // ───────────────────────────── FIR design ─────────────────────────────
 
-/// Modified Bessel function I0 (series), for the Kaiser window.
-fn bessel_i0(x: f64) -> f64 {
-    let mut sum = 1.0;
-    let mut term = 1.0;
-    let q = x * x / 4.0;
-    for k in 1..64 {
-        term *= q / (k * k) as f64;
-        sum += term;
-        if term < sum * 1e-17 {
-            break;
-        }
-    }
-    sum
-}
-
 /// Kaiser-windowed-sinc lowpass at the hi rate, cutoff `fc_base` (fraction of the *base*
-/// sample rate), normalized to unit DC gain.
+/// sample rate), normalized to unit DC gain (shared design: `ain_dsp_core::fir`).
 fn design_lowpass(taps: usize, fc_base: f64, beta: f64) -> Vec<f64> {
-    let mid = (taps - 1) as f64 / 2.0;
-    let fc = fc_base / OS as f64; // cycles per hi-rate sample
-    let mut h: Vec<f64> = (0..taps)
-        .map(|i| {
-            let t = i as f64 - mid;
-            let sinc = if t == 0.0 {
-                2.0 * fc
-            } else {
-                m::sin(2.0 * core::f64::consts::PI * fc * t) / (core::f64::consts::PI * t)
-            };
-            let r = t / mid;
-            sinc * bessel_i0(beta * m::sqrt(m::max(0.0, 1.0 - r * r))) / bessel_i0(beta)
-        })
-        .collect();
-    let s: f64 = h.iter().sum();
-    for v in &mut h {
-        *v /= s;
-    }
+    let mut h = vec![0.0; taps];
+    fir::design_lowpass_into(&mut h, fc_base, beta, OS);
     h
 }
 
@@ -162,27 +131,7 @@ fn polyphase<const K: usize>(h: &[f64]) -> [[f64; K]; OS] {
 
 // ───────────────────────────── building blocks ─────────────────────────────
 
-/// Dot product with four independent accumulators (lets the compiler use SIMD and overlap
-/// the adds; summation order is fixed, so results are deterministic).
-#[inline]
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    let n = a.len().min(b.len());
-    let (a, b) = (&a[..n], &b[..n]);
-    let mut acc = [0.0f64; 4];
-    let chunks = n / 4;
-    for c in 0..chunks {
-        let k = c * 4;
-        acc[0] += a[k] * b[k];
-        acc[1] += a[k + 1] * b[k + 1];
-        acc[2] += a[k + 2] * b[k + 2];
-        acc[3] += a[k + 3] * b[k + 3];
-    }
-    let mut tail = 0.0;
-    for k in chunks * 4..n {
-        tail += a[k] * b[k];
-    }
-    (acc[0] + acc[1]) + (acc[2] + acc[3]) + tail
-}
+use fir::dot;
 
 /// Mirrored ring buffer: every sample is written twice, so the last `K` samples are always one
 /// contiguous slice (oldest → newest) — no wrap-around inside the FIR loops.

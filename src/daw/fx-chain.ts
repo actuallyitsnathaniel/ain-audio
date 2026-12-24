@@ -25,6 +25,16 @@ function cosineCurve(a: number, b: number, n = 64): Float32Array {
   return c;
 }
 
+// Off devices that are exactly transparent on a fresh context, so an offline chain can
+// build them as a plain delay of their bypass latency (`pruneOff`). Measured bit-exact
+// against the device built in place (scripts/offline-bounce.check.mjs). NOT here: filter,
+// comp and disperser still color the signal when off (the comp keeps its lookahead, the
+// disperser its allpass phase) — a bounce must match what you hear, so they stay built.
+const PRUNABLE_OFF = new Set<FxDeviceType>([
+  "delay", "chorus", "comb", "crush", "reverb", "eq",
+  "impartialer", "speccomp", "centinel", "cliplim",
+]);
+
 let _fxid = 0;
 export const newFxId = () => "fx" + (_fxid++).toString(36) + Date.now().toString(36);
 
@@ -53,6 +63,15 @@ export class FxChain {
     private ctx: AudioContext,
     private input: AudioNode,
     private output: AudioNode,
+    /**
+     * Offline bounce only: a device that's off is built as a plain delay of its bypass
+     * latency (unity gain when it has none) instead of the device neutralized in place.
+     * On a fresh context an off device never moved its wet/dry gains, so it's exactly
+     * transparent — pruning it renders the same bits without running its DSP (a
+     * convolver into a wet gain of 0). Live chains keep the device so toggling is
+     * click-free.
+     */
+    private opts: { pruneOff?: boolean } = {},
   ) {
     this.ducker = ctx.createGain();
     this.ducker.connect(output);
@@ -143,9 +162,28 @@ export class FxChain {
   // set the whole chain from serialized state (rebuilds live devices; used on load)
   setDevices(states: FxDeviceState[]) {
     this._retiring.push(...this.live); // retired by the instant rewire below
-    this.live = states.map((s) => ({ state: s, nodes: FX_DEVICES[s.type].build(this.ctx) }));
+    this.live = states.map((s) => ({ state: s, nodes: this.build(s) }));
     this.wire(true);
     this.applyAll(120);
+  }
+
+  private build(s: FxDeviceState): FxDeviceNodes {
+    const def = FX_DEVICES[s.type];
+    if (
+      !this.opts.pruneOff ||
+      !PRUNABLE_OFF.has(s.type) ||
+      (s.params as { on?: boolean } | null)?.on !== false
+    )
+      return def.build(this.ctx);
+    const sr = this.ctx.sampleRate;
+    const L = FxChain.latencyOf([s], sr);
+    let node: AudioNode;
+    if (L > 0) {
+      const d = this.ctx.createDelay(Math.max(1, L / sr + 0.01));
+      d.delayTime.value = L / sr;
+      node = d;
+    } else node = this.ctx.createGain();
+    return { in: node, out: node, apply: () => {} } as unknown as FxDeviceNodes;
   }
 
   /**
@@ -239,13 +277,21 @@ export class FxChain {
    * delay when bypassed (STFT / lookahead) still count — matches neutralize-in-place.
    */
   latencySamples(sampleRate = this.ctx.sampleRate): number {
+    return FxChain.latencyOf(
+      this.live.map((d) => d.state),
+      sampleRate,
+    );
+  }
+
+  /** Reported latency (samples) of a chain built from `states`, without building it. */
+  static latencyOf(states: FxDeviceState[], sampleRate: number): number {
     let sum = 0;
-    for (const d of this.live) {
-      const def = FX_DEVICES[d.state.type];
+    for (const st of states) {
+      const def = FX_DEVICES[st.type];
       if (def.latencySamples == null) continue;
       const L =
         typeof def.latencySamples === "function"
-          ? def.latencySamples(d.state.params, sampleRate)
+          ? def.latencySamples(st.params, sampleRate)
           : def.latencySamples;
       sum += Math.max(0, L | 0);
     }
