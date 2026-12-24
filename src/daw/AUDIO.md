@@ -25,8 +25,9 @@ Built once in `buildGraph()` on first user gesture (`ensureCtx`). Top-to-bottom 
 - **Phase-lock invariant (do not break):** the A/B pair starts both buffer sources on the _same_
   context sample (`startSources`). The reorderable rack is strictly the `sum → … → anOut`
   segment — it never touches the track-source plumbing or the source-start timing.
-- **`anOut`** is the output analyser (spectrum, meters). It sits _before_ the safety limiter, so
-  meters read the program signal, not the limited signal.
+- **`anOut`** is the output analyser (spectrum, meters). It sits _before_ the master fader and the
+  safety limiter, so meters read the program signal, not the limited signal. The fixed tail is
+  `anOut → master (fader) → safety limiter → destination`: the limiter is the true last stage.
 
 ## Modular FX device system
 
@@ -141,8 +142,8 @@ inverses (legacy `vol` values just re-derive a position). **Per-strip metering**
 has a post-fader/post-FX `AnalyserNode` tapped off `pan` (`_arrStrips[].an`); `engine.trackLevel(id)`
 → `{rms, peak}` dB. `engine.masterLevel()` reads **either** tap per the `masterMeterPost` toggle
 (`setMasterMeterPost`, persisted `ain-master-meter`): **pre** = `anOut` (program level before the
-safety limiter + master fader — what the chain produces), **post** = `anPost` off the final
-`master` node (after limiter + makeup + fader — what leaves the speakers). Toggle is the pre/post
+master fader + safety limiter — what the chain produces), **post** = `anPost` off the final
+node (after fader + limiter — what leaves the speakers). Toggle is the pre/post
 chip in the master header. The
 [TrackFader](components/arrangement/TrackFader.tsx) draws an integrated meter behind the groove
 (RMS fill + 1.4 s peak-hold tick + clip latch at ~0 dBFS) via `useRafLoop` — imperative, never
@@ -202,12 +203,21 @@ chain the peak is unpredictable. Two guards, deliberately separate:
 1. **Crush auto-gain** (the crush device's `autoGain` param, default on) — the device's `apply`
    trims its makeup gain by `1/sqrt(1 + drive·3.5)` as drive rises, so driving the waveshaper
    changes _grit_, not _loudness_. Toggleable per the "auto" button on the CRUSH device.
-2. **Safety limiter** (`engine.limiter`, default on) — a brickwall `DynamicsCompressorNode`
-   (ratio 20:1, fast attack, ceiling ≈ −1.5 dBFS) in the **fixed tail after `anOut`**, _outside_
-   the master chain so it can never be moved, removed, or bypassed by reordering. Catches any
-   peak regardless of device order. User-toggleable (off = audition raw output, at their own risk).
-   `engine.getReduction()` returns its live gain reduction (dB) — the LIMIT device's "peak" LED
-   lights when it engages (rAF-driven, imperative, lint-safe).
+2. **Safety limiter** (`engine.limiter`, default on, ceiling −1.5 dBTP) — the **last stage of the
+   fixed tail**, after the master fader, _outside_ the master chain so it can never be moved,
+   removed, or bypassed by reordering, and nothing after it can push a peak back over (audit B5:
+   the fader and a makeup gain used to follow it, and a bounce measured +0.03 dBTP over a −0.5
+   ceiling). It's **cliplim's Rust true-peak limiter** (`mountSafety`), no makeup: bit-transparent
+   under the ceiling, true peak held within 0.1 dB for content to 20 kHz (cliplim's precision
+   specs), 1.5 ms lookahead, detail restore off (at its default it re-injects transients ~2.5 dB
+   over the ceiling — audit B7). With the master fader at +6 dB into it, a bounce reads
+   −1.50 dBTP (`check:offline-bounce` #9). Until the Rust processors are registered on the context
+   — or if they can't load — a native `DynamicsCompressorNode` at the ceiling stands in so the
+   output is never unprotected (sample-peak only, with the spec's automatic makeup, so it's the
+   fallback, not the stage). Bounces count its lookahead in their latency compensation.
+   User-toggleable (off = cliplim off: an exact delay, audition raw output at your own risk).
+   `engine.getReduction()` returns its live gain reduction (dB, from cliplim's in/out peaks) — the
+   LIMIT device's "peak" LED lights when it engages (rAF-driven, imperative, lint-safe).
 
 ## Click safety (declick) — how the engine matches pro-DAW practice
 

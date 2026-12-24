@@ -48,7 +48,7 @@ export function FxRack({ hint }: { hint?: string }) {
         readViz={(id) => engine.readMasterFxViz(id)}
         tail={
           <>
-            {/* fixed master-bus safety limiter — never reordered, lives after the chain */}
+            {/* fixed master-bus safety limiter — never reordered, the last stage (after the fader): cliplim's Rust true-peak limiter */}
             <div className="flex shrink-0 items-center px-0.5 font-mono text-[17.5px] text-faint" aria-hidden>
               ▸
             </div>

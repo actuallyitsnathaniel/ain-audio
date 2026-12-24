@@ -9,7 +9,7 @@
 
 import { rand, seedRandom, unseed } from "./rng";
 import { exportWav, type BounceReport, type WavFormat } from "./export-wav";
-import { ensureWasmDsp } from "./dsp-wasm";
+import { ensureWasmDsp, wasmRegistered } from "./dsp-wasm";
 import type { Track } from "./data/tracks";
 import { PRESETS, type SampledPreset } from "./data/presets";
 import {
@@ -104,7 +104,9 @@ import {
   collectWorkletAcks,
   drainWorkletAcks,
   migrateFxDeviceStates,
+  type FxDeviceNodes,
   type FxDeviceType,
+  type FxParams,
 } from "./fx-devices";
 import {
   BUILTIN_PATCHES,
@@ -290,8 +292,11 @@ interface GraphNodes {
   // the reorderable fx live in the master FxChain (sum → [devices] → anOut)
   // ── fixed tail (never reordered) ──
   anOut: AnalyserNode; // pre-limiter program level (spectrum + pre-limiter master meter)
-  limiter: DynamicsCompressorNode; // brickwall safety, always last
-  limMakeup: GainNode;
+  /** the safety limiter's slot, after master volume — the true last stage */
+  safetyIn: GainNode;
+  safetyOut: GainNode;
+  /** native fallback stage, only while the Rust processors aren't registered */
+  safetyNative: DynamicsCompressorNode | null;
   master: GainNode;
   anPost: AnalyserNode; // post-limiter final output (post-limiter master meter)
   /** Low-latency input monitor bus — skips FX + safety compressor → destination. */
@@ -844,23 +849,25 @@ class AudioEngine {
     n.gMix.connect(n.sum);
     n.gMaster.connect(n.sum);
 
-    // ── fixed tail (never reordered): anOut → safety limiter → master → out ──
+    // ── fixed tail (never reordered): anOut → master volume → safety limiter → out ──
+    // The ceiling is the last word: nothing after it can push a peak back over (audit B5 —
+    // master volume and a makeup gain used to sit after the limiter).
     n.anOut = c.createAnalyser();
     n.anOut.fftSize = 2048;
     n.anOut.smoothingTimeConstant = 0.82;
-    n.limiter = c.createDynamicsCompressor();
-    n.limMakeup = c.createGain();
     n.master = c.createGain();
     n.master.gain.value = this.masterVol;
-    n.anOut.connect(n.limiter);
-    n.limiter.connect(n.limMakeup);
-    n.limMakeup.connect(n.master);
-    n.master.connect(c.destination);
+    n.safetyIn = c.createGain();
+    n.safetyOut = c.createGain();
+    n.safetyNative = null;
+    n.anOut.connect(n.master);
+    n.master.connect(n.safetyIn);
+    n.safetyOut.connect(c.destination);
     // post-limiter meter tap off the final output node (measure only)
     n.anPost = c.createAnalyser();
     n.anPost.fftSize = 2048;
     n.anPost.smoothingTimeConstant = 0;
-    n.master.connect(n.anPost);
+    n.safetyOut.connect(n.anPost);
 
     // Input monitor bypasses track/master FX and the DynamicsCompressor (those add
     // audible delay). Direct to destination; level follows armed track vol/mute.
@@ -878,14 +885,19 @@ class AudioEngine {
     );
     this._masterFx.applyAll(this.bpm);
     this.applyWet(true);
-    this.applyLimiter();
-    // Warm spectral worklets; re-apply so passthrough fallbacks remount
+    this.mountSafety();
+    // Warm spectral worklets; re-apply so passthrough fallbacks remount (and the safety
+    // limiter moves from its native fallback to the Rust true-peak limiter)
     void this.ensureSpectralWorklets().then((ok) => {
-      if (ok) this._masterFx?.applyAll(this.bpm);
+      if (!ok) return;
+      this._masterFx?.applyAll(this.bpm);
+      if (!this._safety) this.mountSafety();
     });
     this.ensureFxTick();
   }
   private _masterFx: FxChain | null = null;
+  /** The safety limiter when it's the Rust true-peak limiter (cliplim); null = native fallback. */
+  private _safety: FxDeviceNodes | null = null;
   private _fxTickTimer = 0;
   /** Arrangement loop-pass index — bump → reset centinel sticky state. */
   private _pitchFxLoopPass = -1;
@@ -1072,27 +1084,84 @@ class AudioEngine {
     }
   }
 
-  // SAFETY LIMITER — the fixed, always-last brickwall tail (NOT in the chain). Catches
-  // any peak regardless of device order. Bypassed (threshold 0 / ratio 1) only if disabled.
+  // SAFETY LIMITER — the fixed tail after master volume (NOT in the chain): the true last
+  // stage, so no peak can come back over the ceiling (audit B5). It's cliplim's Rust
+  // true-peak limiter — bit-transparent under the ceiling, true peak held within 0.1 dB
+  // for content to 20 kHz (cliplim precision specs) — with no makeup gain. Until the Rust
+  // processors are registered on this context (or if they can't load) a native
+  // compressor at the ceiling stands in, so the output is never unprotected; it only sees
+  // sample peaks and applies the spec's automatic makeup, which is why it isn't the stage.
+  /** cliplim settings for the safety stage: the user's ceiling + on/off, the rest fixed. */
+  private safetyParams(): FxParams["cliplim"] {
+    return {
+      ...(FX_DEVICES.cliplim.defaults() as FxParams["cliplim"]),
+      on: this.limiter.on,
+      ceiling: this.limiter.ceiling,
+      lookahead: AudioEngine.SAFETY_LOOKAHEAD_MS,
+      release: 120,
+      // no detail restore: at its default (0.55) it puts transients ~2.5 dB back over the
+      // ceiling under heavy limiting (audit B7) — a safety stage stays transparent
+      preserve: 0,
+      viz: true, // input / output peaks → the LIMIT indicator
+    };
+  }
+  /** Safety-limiter lookahead: enough for the true-peak detector to hold the ceiling. */
+  private static SAFETY_LOOKAHEAD_MS = 1.5;
+
+  /** (Re)build the safety stage: cliplim when the Rust processors are registered. */
+  private mountSafety() {
+    const n = this.nodes;
+    const c = this.ctx;
+    if (!n || !c) return;
+    try {
+      n.safetyIn.disconnect();
+    } catch {
+      /* not connected */
+    }
+    this._safety?.dispose?.();
+    this._safety = null;
+    n.safetyNative = null;
+    if (wasmRegistered(c)) {
+      const dev = FX_DEVICES.cliplim.build(c);
+      dev.apply(this.safetyParams(), c, this.bpm);
+      n.safetyIn.connect(dev.in);
+      dev.out.connect(n.safetyOut);
+      this._safety = dev;
+    } else {
+      n.safetyNative = c.createDynamicsCompressor();
+      n.safetyIn.connect(n.safetyNative);
+      n.safetyNative.connect(n.safetyOut);
+    }
+    this.applyLimiter();
+  }
+
+  /** Safety-stage latency in samples (cliplim's lookahead + oversampling), for bounces. */
+  safetyLatencySamples(sampleRate: number): number {
+    return FxChain.latencyOf(
+      [{ id: "safety", type: "cliplim", params: this.safetyParams() } as FxDeviceState],
+      sampleRate,
+    );
+  }
+
   private applyLimiter() {
     const n = this.nodes;
     if (!n) return;
+    if (this._safety) {
+      this._safety.apply(this.safetyParams(), this.ctx!, this.bpm);
+      return;
+    }
+    const lim = n.safetyNative;
+    if (!lim) return;
     const t = this.ctx!.currentTime;
     if (this.limiter.on) {
-      n.limiter.threshold.setTargetAtTime(this.limiter.ceiling, t, 0.02);
-      n.limiter.ratio.setTargetAtTime(20, t, 0.02);
-      n.limiter.knee.setTargetAtTime(0, t, 0.02);
-      n.limiter.attack.setTargetAtTime(0.002, t, 0.02);
-      n.limiter.release.setTargetAtTime(0.12, t, 0.02);
-      n.limMakeup.gain.setTargetAtTime(
-        db2lin(-this.limiter.ceiling * 0.25),
-        t,
-        0.02,
-      );
+      lim.threshold.setTargetAtTime(this.limiter.ceiling, t, 0.02);
+      lim.ratio.setTargetAtTime(20, t, 0.02);
+      lim.knee.setTargetAtTime(0, t, 0.02);
+      lim.attack.setTargetAtTime(0.002, t, 0.02);
+      lim.release.setTargetAtTime(0.12, t, 0.02);
     } else {
-      n.limiter.threshold.setTargetAtTime(0, t, 0.02);
-      n.limiter.ratio.setTargetAtTime(1, t, 0.02);
-      n.limMakeup.gain.setTargetAtTime(1, t, 0.02);
+      lim.threshold.setTargetAtTime(0, t, 0.02);
+      lim.ratio.setTargetAtTime(1, t, 0.02);
     }
   }
 
@@ -1390,7 +1459,14 @@ class AudioEngine {
   // Current gain reduction (dB, ≤ 0) being applied by the safety limiter — for a
   // "LIMIT" activity indicator. 0 when idle / no graph.
   getReduction(): number {
-    return this.nodes ? this.nodes.limiter.reduction : 0;
+    const v = this._safety?.viz;
+    if (v && v.n > 0) {
+      // newest column of cliplim's input / output peak history
+      const pin = v.a[v.n - 1] ?? 0;
+      const pout = v.b[v.n - 1] ?? 0;
+      return pin > 1e-6 && pout < pin ? 20 * Math.log10(Math.max(pout, 1e-6) / pin) : 0;
+    }
+    return this.nodes?.safetyNative ? this.nodes.safetyNative.reduction : 0;
   }
 
   // ── analysis ──
@@ -5725,6 +5801,7 @@ class AudioEngine {
     "_centinelMidiSig", "_liveVoices", "_srcs", "_libPreview", "sequencePlaying",
     "transportMode", "arrangeMode", "loopOn", "bpm", "countInBars", "metronome",
     "_noiseBufs", // built from the seed offline, so bounces repeat across reloads
+    "_safety",
   ] as const;
 
   /**
@@ -5764,6 +5841,7 @@ class AudioEngine {
     // ~5,300 samples for the default master rack) is rendered extra and trimmed off the
     // head, so the file starts on the downbeat and keeps its whole tail
     const latency =
+      this.safetyLatencySamples(sr) + // the safety limiter is the Rust one offline (WASM first)
       FxChain.latencyOf(this._masterDevices, sr) +
       Math.max(
         0,
@@ -5782,6 +5860,7 @@ class AudioEngine {
       _pendingLaunch: null, _centinelMidiSig: "", _liveVoices: {}, _srcs: null,
       _libPreview: null, sequencePlaying: false, transportMode: "track",
       _noiseBufs: {},
+      _safety: null,
     };
     for (const [k, v] of Object.entries(swap)) self[k] = v;
     this._offline = off;
