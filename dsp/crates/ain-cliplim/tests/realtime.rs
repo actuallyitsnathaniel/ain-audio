@@ -106,10 +106,10 @@ fn output_respects_ceiling_with_lookahead_and_no_soft_knee() {
 fn latency_is_oversampling_plus_detector_plus_lookahead() {
     let dev = Cliplim::new(SR);
     // clip-only: the 4× round trip; limiting: + true-peak detector + hold guard + lookahead
-    assert_eq!(dev.latency_samples(0.0), OS_DELAY);
+    assert_eq!(dev.latency_samples(0.0), 2 * OS_DELAY);
     assert_eq!(
         dev.latency_samples(2.0),
-        OS_DELAY + TP_DELAY + HOLD_GUARD + 88
+        OS_DELAY + 2 * (TP_DELAY + HOLD_GUARD + 88)
     ); // round(88.2)
 }
 

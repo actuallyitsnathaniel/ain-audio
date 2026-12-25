@@ -17,7 +17,14 @@
 //!    and above it the clipper's harmonics no longer fold back as aliases.
 //! 3. **Preserve**: the difference between the (delayed) input and the limited/clipped signal,
 //!    high-passed at 2.8 kHz, is mixed back by `preserve` (Au5-style detail restore of what
-//!    *both* stages removed — by design this can exceed the ceiling).
+//!    *both* stages removed).
+//! 4. **The ceiling holds after the restore**: the restored signal goes through the same
+//!    true-peak lookahead limiter again (stereo-linked), so detail comes back as emphasis
+//!    *inside* the ceiling. (It used to be allowed over "by design": +5 dB on drums limited
+//!    hard — audit B7.) A hard clip can't do it: band-limiting a clipped multi-dB over
+//!    overshoots again by ~2 dB, which is why stage 1 is gain-based too. With lookahead off
+//!    there's nothing to look ahead with, so stage 4 is the 4× hard clip — best effort.
+//!    Always in the path, so latency doesn't move with `preserve`.
 //! 4. **Dry/wet** against a dry delay equal to the whole latency, so blends don't comb.
 //!
 //! Latency (`latency_samples`): `OS_DELAY` (36) always, plus `TP_DELAY` + `HOLD_GUARD` +
@@ -188,6 +195,12 @@ impl Delay {
         self.w = if self.w + 1 == n { 0 } else { self.w + 1 };
         self.buf[r]
     }
+    /// The sample written `d` samples before the last `tick`'s (`d = 0` → that sample).
+    #[inline]
+    fn at(&self, d: usize) -> f64 {
+        let n = self.buf.len();
+        self.buf[(self.w + 2 * n - 1 - d) % n]
+    }
 }
 
 /// Sliding-window minimum over a variable window: O(1) amortized, fixed capacity.
@@ -308,12 +321,121 @@ impl PeakPick {
     }
 }
 
-/// Per-channel state.
-struct Channel {
+/// Per-channel state of one true-peak lookahead limiter.
+struct LimChannel {
     /// gain-path delay (true-peak detector alignment + lookahead)
     pre: Delay,
     tp_hist: History<TP_PHASE_TAPS>,
     tp_pick: PeakPick,
+}
+
+/// Stereo-linked true-peak lookahead limiter (stage 1, and stage 4 after the restore).
+struct TpLimiter {
+    l: LimChannel,
+    r: LimChannel,
+    /// base samples since either input exceeded the detector's no-peak bound
+    tp_cool: usize,
+    min: SlidingMin,
+    avg: BoxAvg,
+    /// released gain (pre box filter)
+    rel_state: f64,
+    n: u64,
+}
+
+/// One block's limiter settings.
+struct LimCfg {
+    ceiling: f64,
+    tp_bound: f64,
+    hold: usize,
+    rel: f64,
+    pre_d: usize,
+}
+
+impl TpLimiter {
+    fn new(max_total: usize, max_look: usize) -> Self {
+        Self {
+            l: LimChannel {
+                pre: Delay::new(max_total + 1),
+                tp_hist: History::new(),
+                tp_pick: PeakPick::default(),
+            },
+            r: LimChannel {
+                pre: Delay::new(max_total + 1),
+                tp_hist: History::new(),
+                tp_pick: PeakPick::default(),
+            },
+            tp_cool: usize::MAX / 2,
+            min: SlidingMin::new(max_look + 2 * HOLD_GUARD + 2),
+            avg: BoxAvg::new(max_look + 2),
+            rel_state: 1.0,
+            n: 0,
+        }
+    }
+
+    /// One stereo sample: the inputs `pre_d` samples ago times the lookahead gain.
+    #[inline]
+    fn step(
+        &mut self,
+        xl: f64,
+        xr: f64,
+        c: &LimCfg,
+        tp_up: &[[f64; TP_PHASE_TAPS]; OS],
+    ) -> (f64, f64) {
+        self.n += 1;
+        self.l.tp_hist.push(xl);
+        self.r.tp_hist.push(xr);
+        self.tp_cool = if m::max(xl.abs(), xr.abs()) > c.tp_bound {
+            0
+        } else {
+            self.tp_cool.saturating_add(1)
+        };
+        let mut peak = 0.0f64;
+        if self.tp_cool < TP_PHASE_TAPS {
+            for ph in tp_up {
+                let pl = self.l.tp_pick.push(self.l.tp_hist.dot(ph));
+                let pr = self.r.tp_pick.push(self.r.tp_hist.dot(ph));
+                peak = m::max(peak, m::max(pl, pr));
+            }
+        } else {
+            // every sample in the detector's span is under ceiling / Σ|h|: no interpolated
+            // value can reach the ceiling (exact), so skip the FIR
+            self.l.tp_pick = PeakPick::default();
+            self.r.tp_pick = PeakPick::default();
+        }
+        let target = if peak > c.ceiling {
+            c.ceiling / peak
+        } else {
+            1.0
+        };
+        let held = self.min.push(self.n, target, c.hold);
+        // release toward 1, never above what the window demands
+        let mut r = self.rel_state + (1.0 - self.rel_state) * c.rel;
+        if r > 1.0 - 1e-12 {
+            r = 1.0;
+        }
+        self.rel_state = if held < r { held } else { r };
+        let g = self.avg.push(self.rel_state);
+        (
+            self.l.pre.tick(xl, c.pre_d) * g,
+            self.r.pre.tick(xr, c.pre_d) * g,
+        )
+    }
+}
+
+/// Per-channel state.
+struct Channel {
+    /// stage 2: the soft clip at the ceiling
+    clip: Clipper,
+    /// stage 4 with lookahead off: the hard ceiling clip after the detail restore
+    ceil: Clipper,
+    /// dry delayed by the whole latency
+    dry: Delay,
+    /// preserve high-pass state
+    lp: f64,
+}
+
+/// One 4× oversampled ADAA clipper (delta method: exact passthrough below the ceiling).
+struct Clipper {
     os_hist: History<OS_PHASE_TAPS>,
     /// previous interpolated sample (ADAA)
     prev_u: f64,
@@ -323,22 +445,26 @@ struct Channel {
     dec_pos: usize,
     /// hi-rate samples since the last non-zero delta (decimator skipped when idle)
     dec_idle: usize,
-    /// base samples since the gained signal last exceeded the no-clip bound
+    /// base samples since the input last exceeded the no-clip bound
     cool: usize,
-    /// gained signal delayed by `OS_DELAY` (aligns with the decimated delta)
+    /// input delayed by `OS_DELAY` (aligns with the decimated delta)
     post: Delay,
-    /// dry delayed by the whole latency
-    dry: Delay,
-    /// preserve high-pass state
-    lp: f64,
 }
 
 impl Channel {
     fn new(max_total: usize) -> Self {
         Self {
-            pre: Delay::new(max_total + 1),
-            tp_hist: History::new(),
-            tp_pick: PeakPick::default(),
+            clip: Clipper::new(),
+            ceil: Clipper::new(),
+            dry: Delay::new(max_total + 1),
+            lp: 0.0,
+        }
+    }
+}
+
+impl Clipper {
+    fn new() -> Self {
+        Self {
             os_hist: History::new(),
             prev_u: 0.0,
             dec: vec![0.0; 2 * DEC_TAPS],
@@ -346,13 +472,26 @@ impl Channel {
             dec_idle: usize::MAX / 2,
             cool: usize::MAX / 2,
             post: Delay::new(OS_DELAY + 1),
-            dry: Delay::new(max_total + 1),
-            lp: 0.0,
         }
     }
 
-    /// Push one base sample of the gained signal through the 4× soft clipper; return the
-    /// decimated clipped-off delta, aligned with the gained signal `OS_DELAY` samples ago.
+    /// `x` through the clipper: the input `OS_DELAY` samples ago minus its clipped-off delta.
+    #[inline]
+    fn run(
+        &mut self,
+        x: f64,
+        up: &[[f64; OS_PHASE_TAPS]; OS],
+        down: &[f64],
+        ceiling: f64,
+        soft: f64,
+        bound: f64,
+    ) -> f64 {
+        let d = self.clip_delta(x, up, down, ceiling, soft, bound);
+        self.post.tick(x, OS_DELAY) - d
+    }
+
+    /// Push one base sample through the 4× clipper; return the decimated clipped-off delta,
+    /// aligned with the input `OS_DELAY` samples ago.
     #[inline]
     fn clip_delta(
         &mut self,
@@ -426,15 +565,12 @@ pub struct Cliplim {
     no_clip_ratio: f64,
     /// 1 / (largest Σ|h| over the true-peak detector's phases)
     no_peak_ratio: f64,
-    /// base samples since either input exceeded the detector's no-peak bound
-    tp_cool: usize,
     l: Channel,
     r: Channel,
-    min: SlidingMin,
-    avg: BoxAvg,
-    /// released gain (pre box filter)
-    rel_state: f64,
-    n: u64,
+    /// stage 1: the true-peak lookahead limiter
+    lim: TpLimiter,
+    /// stage 4: the same limiter after the detail restore
+    lim2: TpLimiter,
     hp_coeff: f64,
     /// `config.on`: false forces mix 0 (delayed dry; latency kept).
     pub on: bool,
@@ -503,7 +639,7 @@ impl Cliplim {
     /// All memory is allocated here; `process` never allocates.
     pub fn new(sample_rate: f64) -> Self {
         let max_look = m::ceil((sample_rate * MAX_LOOK_MS) / 1000.0) as usize;
-        let max_total = TP_DELAY + HOLD_GUARD + max_look + OS_DELAY + 1;
+        let max_total = 2 * (TP_DELAY + HOLD_GUARD + max_look) + 2 * OS_DELAY + 1;
         let os_h = design_lowpass(OS_TAPS, 0.5, 8.0);
         let tp_h = design_lowpass(TP_TAPS, 0.5, 8.0);
         let os_up = polyphase::<OS_PHASE_TAPS>(&os_h);
@@ -522,15 +658,12 @@ impl Cliplim {
                     .iter()
                     .map(|ph| ph.iter().map(|c| c.abs()).sum::<f64>())
                     .fold(0.0, m::max),
-            tp_cool: usize::MAX / 2,
             tp_up,
             no_clip_ratio: 1.0 / l1,
             l: Channel::new(max_total),
             r: Channel::new(max_total),
-            min: SlidingMin::new(max_look + 2 * HOLD_GUARD + 2),
-            avg: BoxAvg::new(max_look + 2),
-            rel_state: 1.0,
-            n: 0,
+            lim: TpLimiter::new(max_total, max_look),
+            lim2: TpLimiter::new(max_total, max_look),
             hp_coeff: 1.0 - m::exp((-2.0 * core::f64::consts::PI * 2800.0) / sample_rate),
             on: true,
             viz: true,
@@ -551,11 +684,13 @@ impl Cliplim {
     /// Total latency in samples for a lookahead in ms (what the host must compensate).
     pub fn latency_samples(&self, lookahead_ms: f32) -> usize {
         let look = self.look_samples(lookahead_ms as f64);
+        // stage 1 limiter + soft clip + stage 4 (the limiter again, or the hard clip when
+        // there's no lookahead)
         OS_DELAY
             + if look > 0 {
-                TP_DELAY + HOLD_GUARD + look
+                2 * (TP_DELAY + HOLD_GUARD + look)
             } else {
-                0
+                OS_DELAY
             }
     }
 
@@ -583,75 +718,74 @@ impl Cliplim {
         } else {
             0
         };
-        let total = pre_d + OS_DELAY;
+        // stage 4 delay: the limiter again, or the hard clip without lookahead
+        let s4 = if limiting { pre_d } else { OS_DELAY };
+        let total = pre_d + OS_DELAY + s4;
         let stereo = out_r.is_some();
-        self.avg.set_window(window);
+        self.lim.avg.set_window(window);
+        self.lim2.avg.set_window(window);
         let bound = ceiling * self.no_clip_ratio;
         let tp_bound = ceiling * self.no_peak_ratio;
+        let cfg = LimCfg {
+            ceiling,
+            tp_bound,
+            hold,
+            rel,
+            pre_d,
+        };
 
         for i in 0..in_l.len() {
             let xl = js_or_zero(in_l[i]) as f64;
             let xr = js_or_zero(in_r[i]) as f64;
-            self.n += 1;
 
             // 1 · true-peak lookahead gain (stereo-linked)
-            let g = if limiting {
-                self.l.tp_hist.push(xl);
-                self.r.tp_hist.push(xr);
-                self.tp_cool = if m::max(xl.abs(), xr.abs()) > tp_bound {
-                    0
-                } else {
-                    self.tp_cool.saturating_add(1)
-                };
-                let mut peak = 0.0f64;
-                if self.tp_cool < TP_PHASE_TAPS {
-                    for ph in &self.tp_up {
-                        let pl = self.l.tp_pick.push(self.l.tp_hist.dot(ph));
-                        let pr = self.r.tp_pick.push(self.r.tp_hist.dot(ph));
-                        peak = m::max(peak, m::max(pl, pr));
-                    }
-                } else {
-                    // every sample in the detector's span is under ceiling / Σ|h|: no interpolated
-                    // value can reach the ceiling (exact), so skip the FIR
-                    self.l.tp_pick = PeakPick::default();
-                    self.r.tp_pick = PeakPick::default();
-                }
-                let target = if peak > ceiling { ceiling / peak } else { 1.0 };
-                let held = self.min.push(self.n, target, hold);
-                // release toward 1, never above what the window demands
-                let mut r = self.rel_state + (1.0 - self.rel_state) * rel;
-                if r > 1.0 - 1e-12 {
-                    r = 1.0;
-                }
-                self.rel_state = if held < r { held } else { r };
-                self.avg.push(self.rel_state)
+            let (gl, gr) = if limiting {
+                self.lim.step(xl, xr, &cfg, &self.tp_up)
             } else {
-                1.0
+                (xl, xr)
             };
 
-            let gl = self.l.pre.tick(xl, pre_d) * g;
-            let gr = self.r.pre.tick(xr, pre_d) * g;
-
             // 2 · 4× oversampled soft clip, delta method (exact passthrough below the ceiling)
-            let dl = self
+            let yl = self
                 .l
-                .clip_delta(gl, &self.os_up, &self.os_down, ceiling, soft, bound);
-            let yl = self.l.post.tick(gl, OS_DELAY) - dl;
+                .clip
+                .run(gl, &self.os_up, &self.os_down, ceiling, soft, bound);
             let yr = if stereo {
-                let dr = self
-                    .r
-                    .clip_delta(gr, &self.os_up, &self.os_down, ceiling, soft, bound);
-                self.r.post.tick(gr, OS_DELAY) - dr
+                self.r
+                    .clip
+                    .run(gr, &self.os_up, &self.os_down, ceiling, soft, bound)
             } else {
                 0.0
             };
 
-            // 3 · preserve (HP of input − processed) · 4 · dry/wet at full latency
-            let ol = self.finish(true, xl, yl, preserve, mix, total);
+            // 3 · preserve: HP of (input − processed), aligned past stages 1–2
+            let rl = self.restore(true, xl, yl, preserve, pre_d + OS_DELAY);
+            let rr = if stereo {
+                self.restore(false, xr, yr, preserve, pre_d + OS_DELAY)
+            } else {
+                0.0
+            };
+
+            // 4 · the ceiling holds after the restore
+            let (wl, wr) = if limiting {
+                self.lim2.step(rl, rr, &cfg, &self.tp_up)
+            } else {
+                let (up, down) = (&self.os_up, &self.os_down);
+                let wl = self.l.ceil.run(rl, up, down, ceiling, 0.0, bound);
+                let wr = if stereo {
+                    self.r.ceil.run(rr, up, down, ceiling, 0.0, bound)
+                } else {
+                    0.0
+                };
+                (wl, wr)
+            };
+
+            // 5 · dry / wet at the full latency
+            let ol = Self::mix_out(self.l.dry.at(total), wl, mix);
             out_l[i] = ol;
             let mut or = 0.0f32;
             if let Some(o) = out_r.as_deref_mut() {
-                or = self.finish(false, xr, yr, preserve, mix, total);
+                or = Self::mix_out(self.r.dry.at(total), wr, mix);
                 o[i] = or;
             }
 
@@ -674,22 +808,20 @@ impl Cliplim {
         }
     }
 
+    /// Stage 3 for one channel: writes the dry history (read back by [`Self::mix_out`]) and
+    /// returns `processed` + `preserve` × the high-passed part of what stages 1–2 removed.
     #[inline]
-    fn finish(
-        &mut self,
-        left: bool,
-        x: f64,
-        processed: f64,
-        preserve: f64,
-        mix: f64,
-        total: usize,
-    ) -> f32 {
+    fn restore(&mut self, left: bool, x: f64, processed: f64, preserve: f64, d: usize) -> f64 {
         let hp_coeff = self.hp_coeff;
         let ch = if left { &mut self.l } else { &mut self.r };
-        let dry = ch.dry.tick(x, total);
-        let removed = dry - processed; // what limiting + clipping took away
+        let dry_p = ch.dry.tick(x, d);
+        let removed = dry_p - processed; // what limiting + clipping took away
         ch.lp = flush_denormal(ch.lp + hp_coeff * (removed - ch.lp));
-        let wet = processed + (removed - ch.lp) * preserve;
+        processed + (removed - ch.lp) * preserve
+    }
+
+    #[inline]
+    fn mix_out(dry: f64, wet: f64, mix: f64) -> f32 {
         let y = if mix < 0.0001 {
             dry
         } else if mix >= 1.0 {
