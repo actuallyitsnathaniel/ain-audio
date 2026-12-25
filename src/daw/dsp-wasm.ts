@@ -124,6 +124,11 @@ export function wasmProcessorFor(
   return { name: WASM_PROCESSORS[device], processorOptions: { module: compiled } };
 }
 
+/** True when the Rust processors are registered on `ctx` (no node is built). */
+export function wasmRegistered(ctx: BaseAudioContext): boolean {
+  return !!compiled && shimContexts.has(ctx);
+}
+
 /** Load state, for the UI notice and the checks. */
 export function dspStatus() {
   return { loaded: !!compiled, failed: failure !== null, failure, wasmNodesBuilt };

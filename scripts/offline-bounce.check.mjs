@@ -17,11 +17,15 @@
  *   4) the live graph comes back untouched (same context, same master node, timers)
  *   5) a cancel mid-render resolves null and writes nothing
  *   6) the loop range renders one brace pass (+ tail)
- *   7) latency compensation: the first sound lands on the same sample as a bounce
- *      with no devices at all (the default master rack alone delays ~5,300 samples)
+ *   7) latency compensation: the bounce lines up sample-for-sample with one that has no
+ *      devices at all (cross-correlation lag 0; the default master rack alone delays
+ *      ~5,300 samples). A threshold "first sound" would be fooled by linear-phase FIR
+ *      pre-ringing, so it's the lag of the best match
  *   8) the Rust export stage end to end: bounceMix's actual download parses as WAVE
  *      (24-bit dithered and 32-bit float), its samples match a fresh render (float within
  *      the repeat tolerance, 24-bit within dither + rounding), and the report is sane
+ *   9) the safety limiter is the last stage (audit B5): with master volume pushed past
+ *      unity the bounce's true peak still holds the ceiling; switched off, it goes over
  *
  *   npm run dev   # then:
  *   node scripts/offline-bounce.check.mjs [--base=http://127.0.0.1:3000]
@@ -105,10 +109,17 @@ try {
       }
       return m;
     };
-    const firstSound = (b) => {
-      const d = b.getChannelData(0);
-      for (let i = 0; i < d.length; i++) if (Math.abs(d[i]) > 1e-4) return i;
-      return -1;
+    // lag of `x` against `ref` (±600 samples) maximizing their correlation over 2 s
+    const bestLag = (x, ref) => {
+      const a = x.getChannelData(0), b = ref.getChannelData(0);
+      const n = Math.min(a.length, b.length, Math.round(2 * x.sampleRate)) - 1200;
+      let best = 0, bestC = -Infinity;
+      for (let L = -600; L <= 600; L++) {
+        let c = 0;
+        for (let i = 600; i < n; i++) c += a[i + L] * b[i];
+        if (c > bestC) { bestC = c; best = L; }
+      }
+      return best;
     };
     const rms = (b) => {
       let s = 0;
@@ -134,10 +145,16 @@ try {
     const lp = await e.renderMixOffline({ range: "loop" });
     e.arrangement.loop.on = false;
 
-    // 7) the same session with every device removed
+    // 7) compensation, on the devices that report their latency: the default master rack
+    // (its STFT devices keep their delay off) + cliplim on, vs no devices at all. Left out:
+    // filter / comp / disperser, which aren't transparent off (audit B4 — the off disperser
+    // is a frequency-dependent delay no compensation can line up), and centinel, whose
+    // reported latency is an estimate (its splice delay follows the pitch)
     const savedMaster = e._masterDevices, savedDev = e.arrangement.tracks.map((t) => t.devices);
-    e._masterDevices = [];
     for (const t of e.arrangement.tracks) t.devices = [];
+    e._masterDevices = savedMaster.filter((d) => !["filter", "comp", "disperser"].includes(d.type));
+    const comp = await e.renderMixOffline({ range: "full" });
+    e._masterDevices = [];
     const bare = await e.renderMixOffline({ range: "full" });
     e._masterDevices = savedMaster;
     e.arrangement.tracks.forEach((t, i) => (t.devices = savedDev[i]));
@@ -148,7 +165,7 @@ try {
       len: a?.length, channels: a?.numberOfChannels, secs: a ? a.length / sr : 0, wall,
       rms: a ? rms(a) : 0, hashA: a && hash(a), hashB: b && hash(b), hashNoPrune: np && hash(np),
       diffAB: maxDiff(a, b), diffPrune: maxDiff(a, np),
-      startFull: a ? firstSound(a) : -1, startBare: bare ? firstSound(bare) : -1,
+      lag: comp && bare ? bestLag(comp, bare) : null,
       masterOff: e.masterDevices().filter((d) => d.params?.on === false).length,
       sameCtx: e.ctx === liveCtx, sameMaster: e.nodes.master === liveMaster,
       ctxIsLive: e.ctx instanceof AudioContext, fxTimerOn: !!e._fxTickTimer, fxTimerWasOn,
@@ -208,6 +225,26 @@ try {
     if (!(rep.truePeak >= rep.samplePeak - 0.01)) fails.push(`8 ${format}: true peak ${rep.truePeak} under sample peak ${rep.samplePeak}`);
   }
 
+  // 9) the ceiling holds after master volume
+  const tp = await page.evaluate(async () => {
+    const e = window.__ainEngine;
+    const vol0 = e.masterVol, lim0 = { ...e.limiter };
+    e.setMasterVol(2.0); // +6 dB into the limiter
+    e.setLimiter({ on: true, ceiling: -1.5 });
+    return { vol0, lim0 };
+  });
+  const loud = (await exportOnce("float32")).rep;
+  await page.evaluate(() => window.__ainEngine.setLimiter({ on: false }));
+  const open = (await exportOnce("float32")).rep;
+  await page.evaluate(({ vol0, lim0 }) => {
+    const e = window.__ainEngine;
+    e.setMasterVol(vol0);
+    e.setLimiter(lim0);
+  }, tp);
+  console.log(`9 master +6 dB: limiter on → TP ${loud.truePeak.toFixed(2)} dBTP, sample peak ${loud.samplePeak.toFixed(2)} (ceiling −1.5); off → ${open.truePeak.toFixed(2)} dBTP`);
+  if (!(loud.truePeak <= -1.5 + 0.1)) fails.push(`9: true peak ${loud.truePeak} over the −1.5 ceiling`);
+  if (!(open.truePeak > -1.5)) fails.push(`9: limiter off but true peak ${open.truePeak} (toggle didn't reach the stage?)`);
+
   console.log(JSON.stringify(r, null, 1));
   if (r.len !== r.expectLen) fails.push(`1: length ${r.len} ≠ ${r.expectLen}`);
   if (r.channels !== 2) fails.push(`1: ${r.channels} channels`);
@@ -215,8 +252,8 @@ try {
   if (!(r.rms > 1e-3)) fails.push(`2: silent (rms ${r.rms})`);
   if (!(r.diffAB <= 1e-5)) fails.push(`3: two bounces differ by ${r.diffAB}`);
   if (!(r.diffPrune <= 1e-5)) fails.push(`3b: pruning off devices changed the render by ${r.diffPrune}`);
-  if (r.startFull !== r.startBare) fails.push(`7: first sound at ${r.startFull}, bare chain ${r.startBare} (latency not compensated)`);
-  console.log(`repeat Δ ${r.diffAB.toExponential(1)} · prune Δ ${r.diffPrune.toExponential(1)} · first sound ${r.startFull} (bare ${r.startBare})`);
+  if (r.lag !== 0) fails.push(`7: bounce is ${r.lag} samples off the device-free one (latency not compensated)`);
+  console.log(`repeat Δ ${r.diffAB.toExponential(1)} · prune Δ ${r.diffPrune.toExponential(1)} · lag vs device-free ${r.lag}`);
   console.log(`rendered ${r.secs.toFixed(2)} s in ${r.wall.toFixed(2)} s — ×${(r.secs / r.wall).toFixed(1)} realtime (first render, incl. setup)`);
   if (!r.sameCtx || !r.sameMaster || !r.ctxIsLive) fails.push("4: live graph not restored");
   if (r.fxTimerWasOn && !r.fxTimerOn) fails.push("4: FX tick timer not restarted");
