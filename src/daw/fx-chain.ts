@@ -25,12 +25,12 @@ function cosineCurve(a: number, b: number, n = 64): Float32Array {
   return c;
 }
 
-// Off devices that are exactly transparent on a fresh context, so an offline chain can
-// build them as a plain delay of their bypass latency (`pruneOff`). Measured bit-exact
-// against the device built in place (scripts/offline-bounce.check.mjs). NOT here: filter,
-// comp and disperser still color the signal when off (the comp keeps its lookahead, the
-// disperser its allpass phase) — a bounce must match what you hear, so they stay built.
+// Off devices that are exactly transparent, so an offline chain can build them as a plain
+// delay of their bypass latency (`pruneOff`). Measured bit-exact against the device built in
+// place (scripts/offline-bounce.check.mjs). That's every device now: filter, comp and
+// disperser used to color the signal when off (audit B4) until they got an exact bypass.
 const PRUNABLE_OFF = new Set<FxDeviceType>([
+  "filter", "comp", "disperser",
   "delay", "chorus", "comb", "crush", "reverb", "eq",
   "impartialer", "speccomp", "centinel", "cliplim",
 ]);

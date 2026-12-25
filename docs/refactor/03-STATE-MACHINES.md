@@ -529,8 +529,9 @@ stateDiagram-v2
 
 **Invariants:** the graph is never cut while the chain output is audible · every removed device
 reaches `disposed` (no orphans still connected downstream) · a disposed worklet processor returns
-`false` so the browser can collect it · bypass never rewires
-(neutralize in place via `apply` — today's rule, keep it) · bursts of edits produce one rewire.
+`false` so the browser can collect it · bypass never rewires (in place via `apply`) and off is the
+dry signal exactly (exact dry/wet ramps where a device has no dry path of its own — audit B4) ·
+bursts of edits produce one rewire.
 
 ## 16. Persistence / save
 

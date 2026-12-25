@@ -21,6 +21,8 @@
  *      devices at all (cross-correlation lag 0; the default master rack alone delays
  *      ~5,300 samples). A threshold "first sound" would be fooled by linear-phase FIR
  *      pre-ringing, so it's the lag of the best match
+ *   10) every device is exactly transparent off (audit B4): one at a time, built in place
+ *      vs pruned to its bypass delay, bit for bit
  *   8) the Rust export stage end to end: bounceMix's actual download parses as WAVE
  *      (24-bit dithered and 32-bit float), its samples match a fresh render (float within
  *      the repeat tolerance, 24-bit within dither + rounding), and the report is sane
@@ -145,14 +147,13 @@ try {
     const lp = await e.renderMixOffline({ range: "loop" });
     e.arrangement.loop.on = false;
 
-    // 7) compensation, on the devices that report their latency: the default master rack
-    // (its STFT devices keep their delay off) + cliplim on, vs no devices at all. Left out:
-    // filter / comp / disperser, which aren't transparent off (audit B4 — the off disperser
-    // is a frequency-dependent delay no compensation can line up), and centinel, whose
+    // 7) compensation: the whole default master rack (its STFT devices keep their delay off)
+    // + cliplim on, vs no devices at all. Every off device is exact now (filter / comp /
+    // disperser got an exact bypass — audit B4). Left out: centinel on a track, whose
     // reported latency is an estimate (its splice delay follows the pitch)
     const savedMaster = e._masterDevices, savedDev = e.arrangement.tracks.map((t) => t.devices);
     for (const t of e.arrangement.tracks) t.devices = [];
-    e._masterDevices = savedMaster.filter((d) => !["filter", "comp", "disperser"].includes(d.type));
+    e._masterDevices = savedMaster;
     const comp = await e.renderMixOffline({ range: "full" });
     e._masterDevices = [];
     const bare = await e.renderMixOffline({ range: "full" });
@@ -244,6 +245,35 @@ try {
   console.log(`9 master +6 dB: limiter on → TP ${loud.truePeak.toFixed(2)} dBTP, sample peak ${loud.samplePeak.toFixed(2)} (ceiling −1.5); off → ${open.truePeak.toFixed(2)} dBTP`);
   if (!(loud.truePeak <= -1.5 + 0.1)) fails.push(`9: true peak ${loud.truePeak} over the −1.5 ceiling`);
   if (!(open.truePeak > -1.5)) fails.push(`9: limiter off but true peak ${open.truePeak} (toggle didn't reach the stage?)`);
+
+  // 10) each default device off, built in place vs pruned — bit for bit, one at a time
+  const perDevice = await page.evaluate(async () => {
+    const e = window.__ainEngine;
+    const saved = e._masterDevices, savedDev = e.arrangement.tracks.map((t) => t.devices);
+    for (const t of e.arrangement.tracks) t.devices = [];
+    const out = {};
+    for (const d of saved) {
+      if (d.params?.on !== false) continue;
+      e._masterDevices = [d];
+      window.__ainNoPrune = false;
+      const p = await e.renderMixOffline({ range: "full" });
+      window.__ainNoPrune = true;
+      const u = await e.renderMixOffline({ range: "full" });
+      window.__ainNoPrune = false;
+      let m = 0;
+      for (let ch = 0; ch < 2; ch++) {
+        const a = p.getChannelData(ch), b = u.getChannelData(ch);
+        for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i]));
+      }
+      out[d.type] = m;
+    }
+    e._masterDevices = saved;
+    e.arrangement.tracks.forEach((t, i) => (t.devices = savedDev[i]));
+    return out;
+  });
+  console.log("10 off, built vs pruned (max |Δ|): " + Object.entries(perDevice).map(([k, v]) => `${k} ${v === 0 ? "0" : v.toExponential(1)}`).join(" · "));
+  for (const [k, v] of Object.entries(perDevice))
+    if (!(v <= 1e-5)) fails.push(`10: ${k} isn't transparent off (Δ ${v})`);
 
   console.log(JSON.stringify(r, null, 1));
   if (r.len !== r.expectLen) fails.push(`1: length ${r.len} ≠ ${r.expectLen}`);
