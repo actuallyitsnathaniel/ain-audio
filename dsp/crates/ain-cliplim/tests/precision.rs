@@ -290,7 +290,7 @@ fn gain_ramps_linearly_into_a_peak_and_never_overshoots() {
     let mut dev = Cliplim::new(SR);
     let y = run(&mut dev, &x, &p);
     let lat = dev.latency_samples(look_ms);
-    let look = lat - OS_DELAY - TP_DELAY - HOLD_GUARD;
+    let look = (lat - OS_DELAY) / 2 - TP_DELAY - HOLD_GUARD;
     let ceil = 10f64.powf(-6.0206 / 20.0);
     let g: Vec<f64> = (2000 + lat..7000 + lat)
         .map(|i| y[i] as f64 / x[i - lat] as f64)
@@ -374,4 +374,94 @@ fn release_follows_its_time_constant() {
         (t63 as f64 - want as f64).abs() < want as f64 * 0.15 + 100.0,
         "t63 {t63} vs {want}"
     );
+}
+
+#[test]
+fn detail_restore_never_breaks_the_ceiling() {
+    // Audit B7: preserve mixes back a high-passed copy of what limiting + clipping removed.
+    // It used to be allowed over the ceiling "by design" — drums limited hard came out
+    // ~2.5 dB over. Now the restored signal goes through a hard ceiling clip, so the true
+    // peak holds for every preserve amount, on transients the limiter works hardest on.
+    let n = SR as usize * 2;
+    let mut seed = 0x1234_5678u32;
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed as f64 / u32::MAX as f64) * 2.0 - 1.0
+    };
+    // kick (pitch-dropping sine) + snare-ish noise burst every 0.25 s, driven ~+8 dBFS
+    let mut drums = vec![0.0f32; n];
+    let hit = (SR * 0.25) as usize;
+    for start in (0..n).step_by(hit) {
+        for k in 0..(SR * 0.2) as usize {
+            if start + k >= n {
+                break;
+            }
+            let t = k as f64 / SR;
+            let env = (-t * 18.0).exp();
+            let f = 50.0 + 120.0 * (-t * 30.0).exp();
+            let kick = (2.0 * std::f64::consts::PI * f * t).sin() * env;
+            let snare = rnd() * (-t * 40.0).exp() * 0.6;
+            drums[start + k] += (2.4 * (kick + snare)) as f32;
+        }
+    }
+    let x = lowpass(&drums, 19_500.0); // true-peak meters are specified to 20 kHz
+    let mut worst = f64::MIN;
+    for preserve in [0.0f32, 0.55, 1.0] {
+        for look in [1.5f32, 5.0] {
+            let mut dev = Cliplim::new(SR);
+            let p = Params {
+                ceiling: -1.5,
+                preserve,
+                lookahead: look,
+                ..Params::default()
+            };
+            let y = run(&mut dev, &x, &p);
+            // skip the first hit: it lands on sample 0, before the lookahead has any pre-roll
+            let over = db(true_peak(&y[hit / 2..])) - (-1.5);
+            println!("preserve {preserve:.2} look {look} ms: true peak {over:+.3} dB vs ceiling");
+            worst = worst.max(over);
+        }
+    }
+    println!("worst {worst:.3} dB");
+    assert!(worst < 0.1, "true peak over the ceiling by {worst:.3} dB");
+
+    // …and the restore still restores: energy above 2.8 kHz (where it works) rises with
+    // preserve, inside the ceiling
+    let hf = |y: &[f32]| {
+        let h = highpass(y, 2800.0);
+        10.0 * (h.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / h.len() as f64).log10()
+    };
+    let at = |preserve: f32| {
+        let mut dev = Cliplim::new(SR);
+        let p = Params {
+            ceiling: -1.5,
+            preserve,
+            lookahead: 1.5,
+            ..Params::default()
+        };
+        hf(&run(&mut dev, &x, &p)[hit / 2..])
+    };
+    let (h0, h55, h1) = (at(0.0), at(0.55), at(1.0));
+    println!(
+        "HF (>2.8 kHz) energy: preserve 0 {h0:.2} dB, 0.55 {:+.2} dB, 1 {:+.2} dB",
+        h55 - h0,
+        h1 - h0
+    );
+    assert!(
+        h55 - h0 > 1.0 && h1 > h55,
+        "detail restore no longer adds detail"
+    );
+}
+
+/// One-pole high-pass (for the detail-restore measurement).
+fn highpass(x: &[f32], hz: f64) -> Vec<f32> {
+    let a = (-2.0 * std::f64::consts::PI * hz / SR).exp();
+    let (mut lp, mut out) = (0.0f64, Vec::with_capacity(x.len()));
+    for &v in x {
+        lp = (1.0 - a) * v as f64 + a * lp;
+        out.push((v as f64 - lp) as f32);
+    }
+    out
 }

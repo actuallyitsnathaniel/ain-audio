@@ -11,7 +11,7 @@ Offline render speed of each custom DSP device (Rust/WASM, the only implementati
 
 | Device | Best render (ms) | Speed |
 | --- | --- | --- |
-| cliplim | 246 | 81.3× |
+| cliplim | 246 | 81.3× (×67 after the B7 second limiter stage, 2026-12-25) |
 | speccomp | 172 | 116.1× |
 | impartialer | 374 | 53.4× |
 | centinel | 1306 | 15.3× |

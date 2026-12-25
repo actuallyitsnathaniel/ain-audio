@@ -1286,7 +1286,12 @@ function cliplimLatencySamples(params: unknown, sampleRate: number): number {
   const look = Math.round((ms / 1000) * sampleRate);
   // 4× oversampling round trip always, plus the true-peak detector + hold guard when the
   // lookahead stage is on.
-  return CLIPLIM_OS_DELAY + (look > 0 ? CLIPLIM_TP_DELAY + CLIPLIM_HOLD_GUARD + look : 0);
+  // limiter + soft clip + the ceiling after the detail restore: the limiter again, or the
+  // hard clip when there's no lookahead (dsp/crates/ain-cliplim `latency_samples`)
+  return (
+    CLIPLIM_OS_DELAY +
+    (look > 0 ? 2 * (CLIPLIM_TP_DELAY + CLIPLIM_HOLD_GUARD + look) : CLIPLIM_OS_DELAY)
+  );
 }
 
 function buildCliplim(ctx: AudioContext): FxDeviceNodes {

@@ -53,7 +53,7 @@ blob into it (ramped via `setTargetAtTime`, click-safe). Adding a new effect = o
 | `eq` | Native biquad cascade | Pro-Q–style parametric EQ: up to 12 bands, shapes (bell/LS/HS/LC/HC/notch/BP/tilt), drag/Q editor, solo, per-band **dyn**, accurate response curve (incl. live dyn), input RTA, **ST/M/S**. Shared `BandCurveEditor` with speccomp. |
 | `impartialer` | AudioWorklet (STFT, Rust/WASM) | Polyphonic spectral pitch mapper: peak-locked phase vocoder, each partial region shifted by its own β (exact fractional shift), harmonic-sieve F0 tracks move whole harmonic groups, decisions on the mid spectrum (stereo image kept). Snap / remap with hysteresis, residual = non-sinusoidal texture, strength blended in-STFT, **< 100 Hz sinusoidal-bass key lock** (always wet). See [SPECTRAL.md](SPECTRAL.md) §4. |
 | `centinel` | AudioWorklet (E/H + cycle splice, Rust/WASM) | Expired US5973252A: recursive E/H period → rate convert + ±1 `Cycle_period` + Decay. **Input type** sets E/H fMin–fMax. LPC formant preserve after splice (whenever tracked and shifting, `g7h`). Presets: **pop** · nat · soft · robot. |
-| `cliplim` | AudioWorklet | 4× oversampled (ADAA) soft clipper + true-peak lookahead limiter + Au5-style **preserve** (highpassed delta restore). Ceiling / soft / look / rel / mix. Reports lookahead latency; mini-ADC aligned. Peak-scope viz. |
+| `cliplim` | AudioWorklet | 4× oversampled (ADAA) soft clipper + true-peak lookahead limiter + Au5-style **preserve** (highpassed delta restore), then the limiter again so the **ceiling holds after the restore** (audit B7: it used to let drums out +5 dB over; now ≤ 0.02 dB at any preserve, and preserve still adds ~2 dB of top-end detail). Ceiling / soft / look / rel / mix. Reports its latency; mini-ADC aligned. Peak-scope viz. |
 | `speccomp` | AudioWorklet (STFT) | Per-band spectral compressor (magnitude gains, phase intact). Thresh / ratio / tilt / focus / quality. See [SPECTRAL.md](SPECTRAL.md). |
 
 **Centinel control law** (`g7d`, fitted to Auto-Tune Pro 11 renders) — per sample, from the
@@ -189,7 +189,9 @@ decision layers; see [SPECTRAL.md](SPECTRAL.md)). Never a monolith engine rewrit
 **Latency:** `FxDeviceDef` may declare optional `latencySamples` (`number` or
 `(params, sampleRate) => number`). Native devices omit it (treat as 0). Spectral
 devices report FFT size; `centinel` reports `N/2` (1024 @ N=2048); `cliplim`
-reports `36` (oversampling) plus `22 + lookahead` when limiting. **Mini-ADC is wired:** each track strip has a post-FX
+reports `36` (the soft clip's oversampling) plus `2 × (22 + lookahead)` when limiting — the
+limiter runs before the clip and again after the detail restore — or another `36` (the hard ceiling
+clip) with lookahead off. **Mini-ADC is wired:** each track strip has a post-FX
 `DelayNode` that pads shorter tracks up to the longest peer latency at the sum bus
 (`engine.refreshTrackAdc`). Devices that keep delay when bypassed (STFT / centinel /
 cliplim) still count toward the sum. They also mix dry/wet against a matching
@@ -209,8 +211,8 @@ chain the peak is unpredictable. Two guards, deliberately separate:
    the fader and a makeup gain used to follow it, and a bounce measured +0.03 dBTP over a −0.5
    ceiling). It's **cliplim's Rust true-peak limiter** (`mountSafety`), no makeup: bit-transparent
    under the ceiling, true peak held within 0.1 dB for content to 20 kHz (cliplim's precision
-   specs), 1.5 ms lookahead, detail restore off (at its default it re-injects transients ~2.5 dB
-   over the ceiling — audit B7). With the master fader at +6 dB into it, a bounce reads
+   specs), 1.5 ms lookahead (≈ 4.8 ms total at 44.1 kHz, still under the old compressor's hidden
+   6 ms), detail restore off — a safety stage stays transparent. With the master fader at +6 dB into it, a bounce reads
    −1.50 dBTP (`check:offline-bounce` #9). Until the Rust processors are registered on the context
    — or if they can't load — a native `DynamicsCompressorNode` at the ceiling stands in so the
    output is never unprotected (sample-peak only, with the spec's automatic makeup, so it's the

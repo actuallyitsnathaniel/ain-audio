@@ -26,7 +26,8 @@ The findings below are the snapshot as audited; this table is where their status
 | T1–T3, R5, U1, U2 | ⏳ Phases 3–4 |
 | B1–B3 | ✅ offline bounce: `OfflineAudioContext` render on the render clock, lossless, sample-exact length, latency-compensated, loop state never touched; Rust export stage (`ain-export`: BS.1770-4 / R128 metering, TPDF dither, 16/24/32f WAV); `check:offline-bounce` |
 | B5 | ✅ fixed tail is `master fader → safety limiter → out`, no makeup; the safety limiter is cliplim's Rust true-peak limiter (native compressor only until WASM registers); `check:offline-bounce` #9: −1.50 dBTP at a −1.5 ceiling with the fader +6 dB |
-| B4, B6, B7, X1 | ⏳ found during the offline bounce / B5 (§3.6) |
+| B7 | ✅ cliplim runs its true-peak limiter again after the detail restore: true peak ≤ 0.016 dB over the ceiling at preserve 0 / 0.55 / 1 (was +5.0 / +7.7 dB), preserve still adds +2.1 / +3.0 dB above 2.8 kHz; latency +22 + lookahead; spec `detail_restore_never_breaks_the_ceiling` |
+| B4, B6, X1 | ⏳ found during the offline bounce / B5 (§3.6) |
 | P1 | ⏳ ADR-0002 (cross-origin isolation), lands with the first SAB consumer |
 | P2 | ⏳ label/measure with Phase 2's capture rework |
 
