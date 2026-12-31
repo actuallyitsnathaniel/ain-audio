@@ -303,6 +303,21 @@ export interface TransportView {
   context: string;
 }
 
+/** The lab player (the home / project-page A/B track player) as React sees it: plain copied
+ * data, read through `useLab()`. Whether it's playing is the transport's (`tp.labPlaying`). */
+export interface LabView {
+  /** display fields of the current track, copied — the catalogue objects are never handed out */
+  track: { id: string; kind: "pair" | "single"; title: string; subtitle: string; notes: string; art: string } | null;
+  loading: boolean;
+  ready: boolean;
+  error: string | null;
+  duration: number;
+  /** the A/B dial: 0 = mix, 1 = master */
+  wet: number;
+  levelMatch: boolean;
+  lmDb: number;
+}
+
 export type EngineEvent =
   | "state"
   | "wet"
@@ -676,6 +691,22 @@ class AudioEngine {
   /** the transport state, for UI and checks */
   transportState(): TransportState {
     return this._tp;
+  }
+  /** The lab player as plain copied data, for `useLab()` (hooks/useLab.ts). */
+  labView(): LabView {
+    const t = this.track;
+    return {
+      track: t
+        ? { id: t.id, kind: t.kind, title: t.title, subtitle: t.subtitle, notes: t.notes, art: t.art }
+        : null,
+      loading: this.loading,
+      ready: this.ready,
+      error: this.error,
+      duration: this.duration,
+      wet: this.wet,
+      levelMatch: this.levelMatch,
+      lmDb: this.lmDb,
+    };
   }
   /** The transport as plain copied data, for `useTransport()` (hooks/useTransport.ts). A
    * fresh object every call; the snapshot store keeps the old one while nothing changed. */

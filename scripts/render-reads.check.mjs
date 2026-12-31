@@ -33,6 +33,7 @@ const CHECKED = {
     "followPlayhead", "launchQuant", "pendingLaunch()", "libraryPreviewing()",
     "transportState()", "contextState()",
   ],
+  lab: ["track", "buffers", "loading", "ready", "error", "duration", "levelMatch", "lmDb", "wet"],
 };
 const FIELDS = new Map();
 for (const [mod, list] of Object.entries(CHECKED))

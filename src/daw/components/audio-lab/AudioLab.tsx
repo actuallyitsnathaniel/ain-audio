@@ -2,7 +2,7 @@ import { useRef } from "react";
 import type { Levels } from "../../engine";
 import { engine } from "../../engine";
 import { jlmTrack } from "../../data/tracks";
-import { useEngine } from "../../hooks/useEngine";
+import { useLab } from "../../hooks/useLab";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { PlayButton } from "../PlayButton";
 import { TimeReadout } from "../TimeReadout";
@@ -17,8 +17,8 @@ import { FxRack } from "./FxRack";
 import { LabErrorBanner } from "./LabErrorBanner";
 
 export function AudioLab() {
-  const eng = useEngine(["state", "track"]);
-  const cur = eng.track || jlmTrack;
+  const lab = useLab();
+  const cur = lab.track || jlmTrack;
   const isPair = cur.kind === "pair";
   const levels = useRef<{ mix: Levels; master: Levels }>({
     mix: { rms: -90, peak: -90 },
@@ -99,14 +99,14 @@ export function AudioLab() {
                 <button
                   className={
                     "mt-3 block w-full rounded-[3px] border px-2.5 py-2.25 font-mono text-[13px] tracking-[0.07em] transition-all duration-150 " +
-                    (eng.levelMatch
+                    (lab.levelMatch
                       ? "border-accent bg-accent font-semibold text-[#111]"
                       : "border-line2 text-dim hover:border-dim hover:text-daw-text")
                   }
-                  onClick={() => engine.setLevelMatch(!eng.levelMatch)}
+                  onClick={() => engine.setLevelMatch(!lab.levelMatch)}
                   title="boosts the mix branch by the measured RMS difference so you compare tone, not loudness — meters stay honest"
                 >
-                  LEVEL MATCH +{(eng.lmDb || 1.7).toFixed(1)} dB
+                  LEVEL MATCH +{(lab.lmDb || 1.7).toFixed(1)} dB
                 </button>
               ) : null}
             </div>

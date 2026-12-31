@@ -84,7 +84,7 @@ The live site is **`src/daw/`**. Almost everything is there.
   `dsp/crates/ain-export` via `export-wav.ts` (BS.1770-4 loudness, true peak, TPDF dither, WAV).
   Anything new that's random, timer-driven or posts to a worklet must stay deterministic offline
   (`rng.ts`, `_offline` guards, acked `postToDevice`) — `check:offline-bounce` catches it.
-- **Hooks** (`src/daw/hooks/`): `useTransport()` (immutable transport snapshot over
+- **Hooks** (`src/daw/hooks/`): `useTransport()` and `useLab()` (immutable snapshots over
   `useSyncExternalStore`, `engine/snapshot.ts`), `useEngine(events?)` (subscribe + re-render —
   being replaced module by module, 02-PLAN 3.4), `useRafLoop(fn)` (rAF loop with a stall
   fallback), `useMediaQuery(q)`. **In render, read the snapshot hooks, not engine fields**
@@ -92,10 +92,13 @@ The live site is **`src/daw/`**. Almost everything is there.
   Handlers, effects and rAF callbacks may read the engine — they want the live value.
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)
   wraps both the home and the project route.
-- **Home sections**: `Hero`, `ProjectsSection`, `AudioLabSection`, `PressSection`, `ContactSection`
-  (assembled by `DawHome`).
-- **Audio Lab**: `components/audio-lab/{AudioLab, ABDial, FxRack, LabErrorBanner}` +
-  `components/preset-lab.tsx`.
+- **Home sections**: `Hero`, `ContactSection` (hire), `ProjectsSection`, `PressSection` (assembled
+  by `DawHome`). There is no Audio Lab section on the home page any more.
+- **Lab player** (the phase-locked A/B track player, `engine.play/pause/toggle`): lives on JLM's
+  project page (`DawProjectPage` → `ProjectLab`: `PlayButton`, `Waveform`, `ABDial`, `Spectrum`,
+  `LabErrorBanner`) and the transport bar's mini transport. `components/audio-lab/AudioLab.tsx`
+  (and the `RollLab` piano-roll inside it) is **not mounted anywhere** — orphaned since the home
+  lab section went. `FxRack` and `Instrument` from that folder are used by the studio.
 - **Primitives**: `components/{Knob, LevelMeter, Spectrum, Waveform, DeviceShell, SectionHead,
   RoleChip, PlayButton, TimeReadout, TrackSection, Discography}`.
 - **Data** (typed, art via Vite imports): `src/daw/data/{projects, discography, site, tracks}.ts`.

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { engine } from "./engine";
 import { jlmTrack } from "./data/tracks";
-import { useEngine } from "./hooks/useEngine";
 import { useTransport } from "./hooks/useTransport";
+import { useLab } from "./hooks/useLab";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useRafLoop } from "./hooks/useRafLoop";
 import { scrollToId } from "./lab-utils";
@@ -25,7 +25,7 @@ const NAV: NavItem[] = [
 // track and play state.
 function MiniTransport() {
   const ref = useRef<HTMLSpanElement>(null);
-  const eng = useEngine(["state", "track"]);
+  const lab = useLab();
   const tp = useTransport();
   useRafLoop(() => {
     if (!ref.current) return;
@@ -37,8 +37,8 @@ function MiniTransport() {
   });
   // Only surface the global transport once JLM is actually engaged (loaded/playing);
   // it's the only audio, so before that there's nothing to transport.
-  if (!eng.ready) return null;
-  const cur = eng.track || jlmTrack;
+  if (!lab.ready) return null;
+  const cur = lab.track || jlmTrack;
   return (
     <div className="group relative flex h-8 items-center gap-2.5 rounded-[3px] border border-line bg-inset px-3">
       <button
@@ -46,7 +46,7 @@ function MiniTransport() {
         onClick={() => engine.toggle()}
         aria-label="play / pause"
       >
-        {eng.loading ? (
+        {lab.loading ? (
           <span className="play-spinner small" />
         ) : tp.labPlaying ? (
           <span className="icon-pause small" />
@@ -59,7 +59,7 @@ function MiniTransport() {
       </span>
       <span className="pointer-events-none absolute top-[calc(100%+9px)] left-0 z-60 hidden whitespace-nowrap rounded-[3px] border border-line2 bg-panel2 px-[10px] py-[6px] font-mono text-[11px] text-daw-text shadow-[0_6px_20px_-8px_rgba(0,0,0,0.8)] group-hover:block">
         ▸ {cur ? cur.title : "—"} ·{" "}
-        {eng.loading ? "loading" : tp.labPlaying ? "playing" : "paused"}
+        {lab.loading ? "loading" : tp.labPlaying ? "playing" : "paused"}
       </span>
     </div>
   );
