@@ -31,6 +31,8 @@
     "check:build-assets": "node scripts/build-assets.check.mjs",
     "check:context-fsm": "node scripts/context-fsm.check.mjs",
     "check:transport-fsm": "node scripts/transport-fsm.check.mjs",
+    "check:record-fsm": "node scripts/record-fsm.check.mjs",
+    "check:record-take": "node scripts/record-take.check.mjs",
     "check:context-lifecycle": "node scripts/context-lifecycle.check.mjs"
   },
   "dependencies": {

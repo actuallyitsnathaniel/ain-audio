@@ -29,6 +29,8 @@ jobs:
       - run: npm run check:context-fsm
       # transport FSM: every state × event against the hand-written table (Node only)
       - run: npm run check:transport-fsm
+      # record FSM: every state × event against the hand-written table (Node only)
+      - run: npm run check:record-fsm
 
   rust:
     name: rust dsp · native tests · wasm reproducible
@@ -89,6 +91,8 @@ jobs:
       - run: npm run check:docs
       - run: npm run check:fx-dispose
       - run: npm run check:record-arming
+      # takes end to end on the fake mic; take ⇒ arrangement playing, sampled throughout
+      - run: npm run check:record-take
       - run: npm run check:arrangement-persist
       # live input monitored through a copy of the armed track's devices (not the master chain)
       - run: npm run check:monitor-fx

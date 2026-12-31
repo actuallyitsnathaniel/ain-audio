@@ -7,6 +7,7 @@ Modules moving out of `../engine.ts` (Phase 3, strangler pattern — [02-PLAN](.
 | --- | --- | --- | --- |
 | `context-fsm.ts` | the AudioContext lifecycle transition table — pure, no DOM, runs under Node | [03-STATE-MACHINES §1](../../../docs/refactor/03-STATE-MACHINES.md#1-audiocontext-lifecycle) | `check:context-fsm` |
 | `context.ts` | the live `AudioContext`: create, awaited `resume()`, `statechange` / `error` → FSM, `setSinkId` (device switches absorbed) | §1 | `check:context-lifecycle` |
+| `record-fsm.ts` | is a take open and where it lands: idle · arming(gen) · taking(midi \| audio, capturing) — `recording` / `recordArming` (+ the private `_recMode` / `_recTrackId` / `_recTarget` / `_recCapturing`) are views of it | [§7](../../../docs/refactor/03-STATE-MACHINES.md#7-recording) | `check:record-fsm`, `check:record-take`, `check:record-arming` |
 | `transport-fsm.ts` | what drives the graph: stopped · lab · seq(clip \| arrange) · bouncing — `engine.playing` / `sequencePlaying` / `transportMode` / `arrangeMode` / `bouncing` are views of it | [§4](../../../docs/refactor/03-STATE-MACHINES.md#4-transport) | `check:transport-fsm`, `check:offline-bounce` #11 |
 
 ## Invariants
@@ -20,5 +21,7 @@ Modules moving out of `../engine.ts` (Phase 3, strangler pattern — [02-PLAN](.
 - **Exactly one source drives `sum`, and a bounce owns the transport.** Change transport state
   only through `engine.tp()`; a new user verb that touches the graph starts with
   `if (!this.userVerb()) return;` (mid-bounce, `ensureCtx()` and `nodes` are the offline graph).
-- `context-fsm.ts` and `transport-fsm.ts` stay import-free and erasable-syntax-only (no enums, no parameter
+- **A take exists ⇒ the arrangement is playing** (asserted in dev after every record and
+  transport move). Open a take only once the arrangement rolls; finish it before it stops.
+- the `*-fsm.ts` tables stay import-free and erasable-syntax-only (no enums, no parameter
   properties), so Node can run it directly for the table check.
