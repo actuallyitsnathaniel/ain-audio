@@ -47,7 +47,10 @@ export type AudioNudgeId =
   | "hitch"
   | "monitorTip"
   | "outputSink"
-  | "nothingArmed";
+  | "nothingArmed"
+  | "ctxInterrupted"
+  | "ctxPaused"
+  | "ctxFailed";
 
 export type AudioNudge = {
   id: AudioNudgeId;
