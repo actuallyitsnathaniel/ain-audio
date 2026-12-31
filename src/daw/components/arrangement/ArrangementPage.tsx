@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useTransport } from "../../hooks/useTransport";
 import { useAinFileLaunch } from "../../hooks/useAinFileLaunch";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Knob } from "../Knob";
@@ -301,6 +302,7 @@ function TrackFxPanel({ t }: { t: ArrTrack }) {
 
 export function ArrangementPage() {
   const eng = useEngine(["arrange", "transport", "preset", "patch", "synth", "select", "fx", "clip"]);
+  const tp = useTransport();
   useAinFileLaunch();
   const tracks = eng.arrangement.tracks;
   // which track's FX panel is open (toggled from the track header's fx chip)
@@ -311,7 +313,7 @@ export function ArrangementPage() {
   // Keyed by bounce id rather than a boolean, so the question dies with its bounce
   // and a stale "yes" can't greet the next one.
   const [confirmBounceId, setConfirmBounceId] = useState<number | null>(null);
-  const askCancelBounce = eng.bouncing && confirmBounceId === eng.bounceId;
+  const askCancelBounce = tp.bouncing && confirmBounceId === tp.bounceId;
   const mobile = useMediaQuery("(max-width: 767px)");
   const [libOpen, setLibOpen] = useState(() => {
     try {

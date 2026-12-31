@@ -143,7 +143,13 @@ FSM** (3.3) → `engine/transport-fsm.ts` (03 §4), `check:transport-fsm`; writi
 fixed audit B8 (user verbs leaking into a bounce). Third: the **Record FSM** →
 `engine/record-fsm.ts` (03 §7), `check:record-fsm` + `check:record-take`. Fourth: the **launch
 queue + loop brace** → `engine/launch-fsm.ts` + `engine/brace.ts` (03 §5–§6),
-`check:launch-brace` + `check:launch-live`; found and fixed audit L1. `engine.ts` stays where it
+`check:launch-brace` + `check:launch-live`; found and fixed audit L1. Fifth: **3.4 UI snapshots**
+begins → `engine/snapshot.ts` (a `useSyncExternalStore` store compared by value on every read, so
+it can't go stale; frozen in dev) and `hooks/useTransport()` over `engine.transportView()`; every
+render read of transport state moved to it (9 components), enforced by `check:render-reads`
+(TypeScript AST: a checked field read in a component / hook / useMemo body fails; handlers,
+effects and rAF callbacks pass). Next modules, one PR each: lab player, arrangement, mixer,
+session (input / nudges), then `useEngine` goes. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 

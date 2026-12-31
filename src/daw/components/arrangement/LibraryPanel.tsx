@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { engine, type LibraryEntry } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useTransport } from "../../hooks/useTransport";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { fmtTime } from "../../lab-time";
 import { openContextMenu } from "../context-menu-bus";
@@ -59,6 +60,7 @@ export function LibraryPanel({
   onClose?: () => void;
 }) {
   useEngine(["arrange"]);
+  const tp = useTransport();
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -79,7 +81,7 @@ export function LibraryPanel({
   const ids = items.map((it) => it.bufId);
   const selected = ids.filter((id) => sel.has(id));
   const persistFailed = engine.libraryPersistFailed();
-  const previewing = engine.libraryPreviewing();
+  const previewing = tp.previewing;
   const storage = engine.libraryStorage();
 
   const importPicked = async (picked: ImportFile[]) => {

@@ -18,6 +18,8 @@ npm run check:context-fsm  # AudioContext lifecycle transition table, Node only 
 npm run check:transport-fsm  # transport transition table, Node only (CI gate)
 npm run check:record-fsm     # record transition table, Node only (CI gate)
 npm run check:launch-brace   # launch queue + loop brace math, Node only (CI gate)
+npm run check:snapshot       # the UI snapshot store's contract, Node only (CI gate)
+npm run check:render-reads   # no component reads snapshotted engine state during render (CI gate)
 
 # DSP regression: render every custom device × preset offline in Chromium, on the implementation
 # that ships, compare to scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
@@ -32,12 +34,12 @@ npm run check:dsp-wasm-live   # WASM devices live + the 404 → passthrough + no
 # browser checks: real engine in Chromium, against a running `npm run dev`
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
 npm run check:fx-dispose && npm run check:record-arming && npm run check:record-take \
-  && npm run check:launch-live \
+  && npm run check:launch-live && npm run check:ui-snapshots \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
   && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, the nine browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the ten browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -82,8 +84,12 @@ The live site is **`src/daw/`**. Almost everything is there.
   `dsp/crates/ain-export` via `export-wav.ts` (BS.1770-4 loudness, true peak, TPDF dither, WAV).
   Anything new that's random, timer-driven or posts to a worklet must stay deterministic offline
   (`rng.ts`, `_offline` guards, acked `postToDevice`) — `check:offline-bounce` catches it.
-- **Hooks** (`src/daw/hooks/`): `useEngine(events?)` (subscribe + re-render), `useRafLoop(fn)`
-  (rAF loop with a stall fallback), `useMediaQuery(q)`.
+- **Hooks** (`src/daw/hooks/`): `useTransport()` (immutable transport snapshot over
+  `useSyncExternalStore`, `engine/snapshot.ts`), `useEngine(events?)` (subscribe + re-render —
+  being replaced module by module, 02-PLAN 3.4), `useRafLoop(fn)` (rAF loop with a stall
+  fallback), `useMediaQuery(q)`. **In render, read the snapshot hooks, not engine fields**
+  (`check:render-reads` fails the build): `tp.seqPlaying`, never `engine.sequencePlaying`.
+  Handlers, effects and rAF callbacks may read the engine — they want the live value.
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)
   wraps both the home and the project route.
 - **Home sections**: `Hero`, `ProjectsSection`, `AudioLabSection`, `PressSection`, `ContactSection`
