@@ -153,6 +153,16 @@ import {
   type RecordEvent,
   type RecordState,
 } from "./engine/record-fsm";
+import { activeBrace, braceAction, foldIntoBrace, normalizeBrace } from "./engine/brace";
+import {
+  LAUNCH_NONE,
+  beatsUntil,
+  launchDue,
+  launchTransition,
+  nextQuantBoundary,
+  type LaunchEvent,
+  type LaunchState,
+} from "./engine/launch-fsm";
 import {
   DEFAULT_KIT,
   defaultSequence,
@@ -595,9 +605,10 @@ class AudioEngine {
     const v = parseFloat(localStorage.getItem(LS_LAUNCH_QUANT) || "");
     return Number.isFinite(v) && v >= 0 ? v : 0;
   })(); // beats (0 · 1 · 2 · 4 · 8 …), persisted
-  // a queued launch: jump to `target` when the song reaches beat `atBeat`. Re-aiming
-  // (a new seek before the boundary) replaces `target` but keeps `atBeat`.
-  private _pendingLaunch: { target: number; atBeat: number } | null = null;
+  // the launch queue (engine/launch-fsm.ts, 03-STATE-MACHINES §5): at most one queued jump,
+  // fired by the scheduler when the clock reaches its boundary. Re-aiming (a new seek before
+  // the boundary) replaces the target but keeps the boundary.
+  private _launch: LaunchState = LAUNCH_NONE;
   private static VIB_RATE = 5.5; // Hz — vibrato LFO rate (depth is automated)
   // "tiny fade at play and stop" (REAPER-style): a short gain ramp on every source
   // start/stop so the transport never hard-cuts a buffer mid-cycle (which clicks).
@@ -4997,8 +5008,7 @@ class AudioEngine {
     this.saveArr();
   }
   setArrangementLoop(start: number, end: number, on: boolean) {
-    const a = Math.max(0, Math.min(start, end));
-    const b = Math.max(a + 0.25, Math.max(start, end));
+    const { start: a, end: b } = normalizeBrace(start, end);
     const prev = this.arrangement.loop;
     // pointermove fires every frame — bail before touching the transport if the
     // snapped brace didn't actually move
@@ -5011,34 +5021,29 @@ class AudioEngine {
     ) {
       return;
     }
-    const wasBrace = !!this.activeBrace();
+    const before = this.activeBrace();
     // read under the OLD mapping before we rewrite the brace
     const shown =
       this.sequencePlaying && this.arrangeMode ? this.currentBeat() : 0;
-    const prevStart = prev?.start ?? a;
-    const prevEnd = prev?.end ?? b;
     this.arrangement.loop = { start: a, end: b, on };
     this.loopOn = on;
     this.saveArr();
     if (!(this.sequencePlaying && this.arrangeMode)) return;
-    const nowBrace = !!this.activeBrace();
-    // engage / disengage re-maps absolute ↔ folded without changing wrap period —
-    // soft reseat keeps the already-correct lookahead and only hands audio over.
-    if (nowBrace !== wasBrace) {
-      this.reseatTransport(shown);
-      return;
-    }
-    // dragging start/end (or moving the body) changes the wrap period / phase while
-    // the brace stays on. Already-queued MIDI wraps and audio hard-stops were built
-    // for the OLD geometry — leaving them in the graph is what multiplies playback.
-    // Rematerialize from the beat that was showing (folded into the new brace).
-    // Brace edits are snap-quantized, so this fires once per grid step — not per pixel.
-    if (
-      nowBrace &&
-      (Math.abs(prevStart - a) > 1e-9 || Math.abs(prevEnd - b) > 1e-9)
-    ) {
-      this.rematerializeTransport(shown);
-    }
+    this.handOverBrace(before, shown);
+  }
+
+  /** A brace change under a running arrangement (engine/brace.ts `braceAction`, §6):
+   * engage / disengage re-maps absolute ↔ folded without changing the wrap period — a soft
+   * reseat keeps the already-correct lookahead and only hands audio over. A geometry change
+   * while folding (dragging start / end, moving the body) changes the wrap period / phase:
+   * already-queued MIDI wraps and audio hard stops were built for the OLD geometry — leaving
+   * them in the graph is what multiplies playback — so rematerialize from the beat that was
+   * showing, folded into the new brace. Brace edits are snap-quantized, so this fires once per
+   * grid step, not per pixel. */
+  private handOverBrace(before: { start: number; end: number } | null, shown: number) {
+    const action = braceAction(before, this.activeBrace());
+    if (action === "reseat") this.reseatTransport(shown);
+    else if (action === "rematerialize") this.rematerializeTransport(shown);
   }
 
   /** Turn the loop brace on spanning the time selection, or the selected clips. */
@@ -6014,7 +6019,7 @@ class AudioEngine {
     "ctx", "nodes", "_masterFx", "_arrStrips", "_startedAudio", "_seqVoices",
     "_monoVoices", "_stretch", "_stretchFired", "_spectralWorkletsReady",
     "_fxTickTimer", "_schedTimer", "_scheduledThrough", "_seqAnchorTime",
-    "_seqAnchorBeat", "_metroThrough", "_pitchFxLoopPass", "_pendingLaunch",
+    "_seqAnchorBeat", "_metroThrough", "_pitchFxLoopPass", "_launch",
     // (the transport isn't here: a bounce is a transport state of its own — BOUNCE_START /
     // BOUNCE_END — and its offline sequencer is `bouncing.seq`)
     "_centinelMidiSig", "_liveVoices", "_srcs", "_libPreview",
@@ -6077,7 +6082,7 @@ class AudioEngine {
       ctx: off, nodes: null, _masterFx: null, _arrStrips: {}, _startedAudio: {},
       _seqVoices: [], _monoVoices: new Map(), _stretch: {}, _stretchFired: {},
       _spectralWorkletsReady: null, _fxTickTimer: 0, _schedTimer: 0,
-      _pendingLaunch: null, _centinelMidiSig: "", _liveVoices: {}, _srcs: null,
+      _launch: LAUNCH_NONE, _centinelMidiSig: "", _liveVoices: {}, _srcs: null,
       _libPreview: null,
       _noiseBufs: {},
       _safety: null,
@@ -6954,6 +6959,7 @@ class AudioEngine {
       this._seqAnchorTime = now;
       // re-schedule from here at the new tempo
       this._scheduledThrough = now;
+      this.reaimLaunch(); // the clock's beat domain restarted
     } else {
       this.bpm = bpm;
     }
@@ -7031,10 +7037,10 @@ class AudioEngine {
   }
 
   setLoop(on: boolean) {
-    const wasBrace = !!this.activeBrace();
+    const before = this.activeBrace();
     const shown = this.currentBeat(); // read under the OLD brace mapping
     this.loopOn = on;
-    if (!!this.activeBrace() !== wasBrace) this.reseatTransport(shown);
+    this.handOverBrace(before, shown); // only ever none / reseat: the geometry didn't move
     this.emit("transport");
   }
 
@@ -7058,8 +7064,7 @@ class AudioEngine {
     const elapsed = this.ctx.currentTime - this._seqAnchorTime;
     let beat = this._seqAnchorBeat + elapsed / this.beatDur();
     if (this.arrangeMode) {
-      const br =
-        this.loopOn && this.arrangement.loop?.on ? this.arrangement.loop : null;
+      const br = this.activeBrace();
       if (br) {
         const len = br.end - br.start;
         if (len > 1e-9 && beat >= br.start) {
@@ -7127,6 +7132,7 @@ class AudioEngine {
       start += beats * bd;
     }
     this._seqAnchorTime = start;
+    this.launch({ type: "CANCEL" }); // a fresh play starts with no queued jump
     // arrange: start at the beat the caller passed (the cursor / insertBeat). beat
     // mode (lab audition) always starts at 0.
     this._seqAnchorBeat = arrange ? Math.max(0, fromBeat) : 0;
@@ -7161,7 +7167,7 @@ class AudioEngine {
     // never outlives the transport (take ⇒ arrangement playing, asserted in dev)
     if (this.recording) this.finishRecording(endBeat);
     this.tp({ type: "SEQ_STOP", by: "user" });
-    this._pendingLaunch = null; // a queued launch is moot once stopped
+    this.launch({ type: "CANCEL" }); // a queued launch is moot once stopped
     // release any voices still ringing from scheduled notes
     const now = this.ctx ? this.ctx.currentTime : 0;
     this._seqVoices.forEach((h) => this.releaseVoice(h, now, true));
@@ -8124,7 +8130,7 @@ class AudioEngine {
   // launch-quantize setting (playback pane). 0 = immediate seeks.
   setLaunchQuant(beats: number) {
     this.launchQuant = Math.max(0, beats);
-    if (this.launchQuant === 0) this._pendingLaunch = null; // turning it off drops any queue
+    if (this.launchQuant === 0) this.launch({ type: "CANCEL" }); // off drops any queue
     try {
       localStorage.setItem(LS_LAUNCH_QUANT, String(this.launchQuant));
     } catch {
@@ -8132,23 +8138,39 @@ class AudioEngine {
     }
     this.emit("transport");
   }
-  // the next quantum boundary strictly after `from` (in the WRAPPED beat domain, so it
-  // respects an active loop brace). Boundaries are multiples of `q` measured from the
-  // brace start (or song 0). If the next multiple lands at/after the brace end, it
-  // wraps to the brace start — the boundary is the loop point itself.
-  private nextQuantBoundary(from: number, q: number): number {
-    if (q <= 0) return from;
-    const br =
-      this.loopOn && this.arrangement.loop?.on ? this.arrangement.loop : null;
-    const origin = br ? br.start : 0;
-    const rel = from - origin;
-    const next = origin + (Math.floor(rel / q + 1e-9) + 1) * q;
-    if (br && next >= br.end - 1e-9) return br.start; // boundary is the loop wrap point
-    return next;
+  /** Dispatch to the launch queue (§5). An illegal event (firing an empty queue) is a bug. */
+  private launch(e: LaunchEvent) {
+    const next = launchTransition(this._launch, e);
+    if (next) {
+      this._launch = next;
+      return;
+    }
+    const msg = `launch: illegal ${e.type} in "${this._launch.tag}"`;
+    if (import.meta.env.DEV) throw new Error(msg);
+    console.warn(msg);
+  }
+  /** the scheduler clock's unfolded beat (what `currentBeat()` folds into the brace) */
+  private clockBeat(): number {
+    return this._seqAnchorBeat + (this.ctx!.currentTime - this._seqAnchorTime) / this.beatDur();
+  }
+  /** The next quantum boundary from the shown beat, as both the shown beat (for the UI) and
+   * the clock beat at which it arrives (what fires it — across the brace wrap). */
+  private launchBoundary(): { boundary: number; due: number } {
+    const br = this.activeBrace();
+    const cur = this.currentBeat();
+    const boundary = nextQuantBoundary(cur, this.launchQuant, br);
+    return { boundary, due: this.clockBeat() + beatsUntil(cur, boundary, br) };
+  }
+  /** after any re-anchor while a launch is queued: same target, boundary re-derived under the
+   * new tempo / brace (the clock's beat domain restarted) */
+  private reaimLaunch() {
+    if (this._launch.tag !== "queued" || !this.ctx) return;
+    this.launch({ type: "REAIM", ...this.launchBoundary() });
   }
   // the pending-launch target for the timeline indicator (null when none queued)
   pendingLaunch(): { target: number; atBeat: number } | null {
-    return this._pendingLaunch;
+    const l = this._launch;
+    return l.tag === "queued" ? { target: l.target, atBeat: l.boundary } : null;
   }
 
   seekArrangement(beat: number) {
@@ -8158,33 +8180,22 @@ class AudioEngine {
     // the phase never breaks. Re-aiming before the boundary replaces the target but
     // keeps the same boundary (Ableton clip-launch feel).
     if (this.launchQuant > 0 && this.sequencePlaying && this.arrangeMode && this.ctx) {
-      const cur = this.currentBeat();
-      const atBeat = this._pendingLaunch
-        ? this._pendingLaunch.atBeat // keep the boundary; just re-aim
-        : this.nextQuantBoundary(cur, this.launchQuant);
-      this._pendingLaunch = { target: beat, atBeat };
+      // queued already → keeps its boundary, just re-aims (the reducer's rule)
+      this.launch({ type: "QUEUE", target: beat, ...this.launchBoundary() });
       this.emit("transport");
       return;
     }
     this._doSeek(beat);
   }
 
-  /** The loop brace while it's actually folding the transport, else null. */
+  /** The loop brace while it's actually folding the transport, else null (engine/brace.ts). */
   private activeBrace(): { start: number; end: number } | null {
-    const l = this.arrangement.loop;
-    return this.loopOn && l?.on && l.end > l.start ? l : null;
+    return activeBrace(this.arrangement.loop, this.loopOn);
   }
 
   /** Fold a shown beat into the active brace (Ableton: shrink past the playhead → wrap). */
   private foldIntoActiveBrace(beat: number): number {
-    const br = this.activeBrace();
-    if (!br) return Math.max(0, beat);
-    if (beat < br.start) return br.start;
-    const len = br.end - br.start;
-    if (len <= 1e-9) return br.start;
-    if (beat >= br.end)
-      return br.start + ((((beat - br.start) % len) + len) % len);
-    return beat;
+    return foldIntoBrace(beat, this.activeBrace());
   }
 
   /**
@@ -8243,6 +8254,7 @@ class AudioEngine {
       if (e?.ready && e.node) e.node.schedule({ output: handoff, active: false });
     }
     this._stretchFired = {}; // live-warp passes re-fire under the new mapping
+    this.reaimLaunch(); // the clock's beat domain restarted (and the wrap appeared / went)
     this.schedTick(); // queue the handover before the old sources stop
     this.emit("transport");
   }
@@ -8262,6 +8274,7 @@ class AudioEngine {
       this._metroThrough = Math.ceil(beat) - 1; // re-align clicks to the new position
       this._pitchFxLoopPass = -1;
       this.resetPitchFx();
+      this.reaimLaunch(); // a brace edit rematerializes through here with a jump still queued
       this.schedTick();
     } else {
       this.setInsertBeat(beat); // stopped → the cursor moves there (play resumes from it)
@@ -9028,13 +9041,13 @@ class AudioEngine {
     // fire a pending quantized launch once the song reaches its boundary. Do it BEFORE
     // scheduling this window so the jump re-anchors first. `_doSeek` clears + re-ticks,
     // so null the queue first to avoid re-entry.
-    if (this._pendingLaunch && this.arrangeMode) {
-      const pl = this._pendingLaunch;
-      if (this.currentBeat() >= pl.atBeat - 1e-6) {
-        this._pendingLaunch = null;
-        this._doSeek(pl.target);
-        return; // _doSeek re-ticked from the new anchor
-      }
+    // Compared on the clock, not the folded playhead: a boundary that is the loop wrap is
+    // shown as the brace start, which the folded playhead is always past (audit L1).
+    const l = this._launch;
+    if (l.tag === "queued" && this.arrangeMode && launchDue(l, this.clockBeat())) {
+      this.launch({ type: "FIRE" });
+      this._doSeek(l.target);
+      return; // _doSeek re-ticked from the new anchor
     }
     const total = this.activeTotalBeats();
     if (total <= 0) return;

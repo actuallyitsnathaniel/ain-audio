@@ -17,6 +17,7 @@ npm run check:docs # every ```mermaid block in docs/ + src/daw/*.md must parse (
 npm run check:context-fsm  # AudioContext lifecycle transition table, Node only (CI gate)
 npm run check:transport-fsm  # transport transition table, Node only (CI gate)
 npm run check:record-fsm     # record transition table, Node only (CI gate)
+npm run check:launch-brace   # launch queue + loop brace math, Node only (CI gate)
 
 # DSP regression: render every custom device × preset offline in Chromium, on the implementation
 # that ships, compare to scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
@@ -31,11 +32,12 @@ npm run check:dsp-wasm-live   # WASM devices live + the 404 → passthrough + no
 # browser checks: real engine in Chromium, against a running `npm run dev`
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
 npm run check:fx-dispose && npm run check:record-arming && npm run check:record-take \
+  && npm run check:launch-live \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
   && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, the eight browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, the nine browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -64,7 +66,9 @@ The live site is **`src/daw/`**. Almost everything is there.
   `record-fsm.ts`: idle · arming · taking(midi | audio, capturing); `recording` /
   `recordArming` are views, changes go through `engine.rec()`. A take exists ⇒ the
   arrangement is playing (asserted in dev): open a take only once the arrangement rolls, and
-  finish it before the transport stops.
+  finish it before the transport stops. `launch-fsm.ts` + `brace.ts`: the launch-quantize
+  queue fires on the scheduler clock (distance measured across the loop wrap) and is re-aimed
+  on every re-anchor — any new code that moves `_seqAnchorTime` calls `reaimLaunch()`.
 - **Rust/WASM DSP** (`dsp/`, [dsp/README.md](dsp/README.md)): the custom devices in Rust, one
   `ain_dsp.wasm`. **The Rust is the reference** ([ADR-0003](docs/adr/0003-precision-over-parity.md),
   precision over parity): `f64` throughout, an `f64` real FFT, judged by precision specs against the

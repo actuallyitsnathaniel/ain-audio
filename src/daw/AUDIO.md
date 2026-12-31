@@ -407,12 +407,17 @@ honest when the brace changes while playing:
 
 **Launch quantize** (`engine.launchQuant`, beats, 0 = off; separate `launch` selector in the
 playback pane, persisted `ain-launch-quant`). While PLAYING, `seekArrangement` doesn't jump
-immediately — it QUEUES a `_pendingLaunch = { target, atBeat }` and lets the playhead keep
-rolling until it reaches the next quantum boundary (`nextQuantBoundary`, which respects an active
-loop brace: boundaries measured from the brace start, a boundary at/after the brace end wraps to
-the brace start). `schedTick` fires the queued launch at its boundary via `_doSeek` (the shared
-re-anchor jump). Re-aiming (a new seek before the boundary) replaces `target` but keeps the same
-`atBeat` — Ableton clip-launch feel. Cleared on stop. The timeline draws a dashed accent line +
+immediately — it QUEUES a launch (`engine/launch-fsm.ts`, 03-STATE-MACHINES §5) and lets the
+playhead keep rolling until it reaches the next quantum boundary (`nextQuantBoundary`, which
+respects an active loop brace: boundaries measured from the brace start, a boundary at/after the
+brace end wraps to the brace start). The queue holds the boundary as a *clock* beat — the
+distance to it measured forward across the wrap (`beatsUntil`) — and `schedTick` fires it via
+`_doSeek` (the shared re-anchor jump) once the clock gets there. (It used to compare the folded
+playhead with the boundary, so a boundary at the loop wrap — shown as the brace start — fired on
+the next tick, half a beat early: audit L1.) Every re-anchor (tempo change, brace
+engage / disengage / edit) re-aims a queued launch under the new tempo or brace, keeping its
+target. Re-aiming the target (a new seek before the boundary) keeps the same boundary — Ableton
+clip-launch feel. Cleared on stop and on a fresh play. The timeline draws a dashed accent line +
 ruler triangle at the pending target (`engine.pendingLaunch()`). Launch-quant OFF or stopped =
 the old immediate seek. The timeline GRID follows the snap setting:
 sub-beat lines (faint) appear at the snap subdivisions when they have ≥6px of room, and
