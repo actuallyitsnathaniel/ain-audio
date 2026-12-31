@@ -280,47 +280,69 @@ forces brace-off for its duration and **restores it** (fixes B3).
 
 ## 7. Recording
 
-**As-is** — `recording`, `_recMode: "midi" | "audio" | null`, `_recTarget`, `_recTrackId`,
-`_recStartBeat`, `_recCapturing`, `_recOpen` (held MIDI notes), `_recChunks`, `_punchStarted`,
-`recordStamp` (`engine.ts:2465-2505`, `3422-3530`). Count-in → capture start happens in
-`schedTick` via `maybeStartAudioCapture()` (good: clock-accurate).
+**Built (Phase 3):** the table is [`src/daw/engine/record-fsm.ts`](../../src/daw/engine/record-fsm.ts)
+(pure, import-free); `engine.ts` holds one `_rec` and every change goes through `rec(event)`.
+Six fields that were set by hand — `recording`, `recordArming`, `_recMode`, `_recTrackId`,
+`_recTarget`, `_recCapturing` — are **read-only views** of it. The take's *data* stays in the
+engine: `_recChunks`, `_recOpen` (held MIDI notes), `_recStartBeat`, `_punchStarted`, the live
+peaks. Count-in → capture still happens in `schedTick` via `maybeStartAudioCapture()`
+(clock-accurate), now as the `CAPTURE` event.
 
-**Bug R1 (fixed, then corrected):** `beginRecord()` awaited `enableInput()` and
-`ensureAudioCaptureGraph()` with no `arming` state, so STOP / bounce during the permission prompt
-couldn't cancel it. The first fix (#32) added `recordArming` but *rejected* RECORD while arming and
-disabled the button — and ■ (`stopArrangementToStart`) only cancelled via `stopSequence` when the
-transport was already playing. A permission request that never resolves (dismissed or "quiet"
-prompt) left the button dead. Now RECORD **and** ■ while arming cancel it, and the button is never
-disabled. `scripts/record-arming.check.mjs` drives the real UI.
+Checks: `check:record-fsm` (35 state × event cells against a hand-written table, the views, the
+R1 paths); `check:record-take` (takes end to end on Chromium's fake mic, with the invariant
+sampled every 10 ms); `check:record-arming` (the arming paths through the real UI).
 
-**Target**
+```ts
+type RecordState =
+  | { tag: "idle" }
+  | { tag: "arming"; gen: number; trackId: string }            // audio: awaiting mic + capture graph
+  | { tag: "taking"; mode: "midi"; trackId: string; clipId: string }
+  | { tag: "taking"; mode: "audio"; trackId: string; capturing: boolean }; // false = count-in
+```
 
 ```mermaid
 stateDiagram-v2
   [*] --> idle
-  idle --> arming: RECORD [not bouncing]
-  arming --> idle: input denied / no target / CANCEL
-  arming --> countIn: ready [countInBars>0] / start transport
-  arming --> capturing: ready [countInBars=0] / start transport
-  countIn --> capturing: clock passes anchor
-  countIn --> idle: STOP / discard
-  capturing --> finishing: RECORD / STOP / transport stopped
-  finishing --> idle: take baked (audio) / notes committed (midi)
-  finishing --> idle: bake failed / keep chunks, surface error
-  arming --> idle: RECORD / STOP / BOUNCE / WIPE (gen bump)
+  idle --> arming: ARM (● on an audio track)
+  arming --> idle: ARM_CANCEL (● / ■ / bounce / wipe / input refused)
+  arming --> takingAudio: TAKE_AUDIO(gen) [same arm, transport rolling]
+  idle --> takingMidi: TAKE_MIDI [transport rolling]
+  takingAudio --> takingAudio: CAPTURE (clock passed the count-in)
+  takingAudio --> idle: FINISH (● / transport stop) / bake clip
+  takingMidi --> idle: FINISH / commit held notes at the stop beat
   note right of arming
     the request may never resolve —
-    RECORD and STOP must always cancel (R1)
+    ● and ■ must always cancel (R1);
+    a late answer is "stale", not a take
   end note
 ```
 
-Data per state: `arming {mode, trackId | target}` · `capturing {mode, startBeat, ring}` ·
-`finishing {endBeat}`.
+**Bug R1 (fixed, then corrected, now structural):** `beginRecord()` awaited `enableInput()` and
+`ensureAudioCaptureGraph()` with no arming state, so ■ / a bounce during the permission prompt
+couldn't cancel it; the first fix disabled the button, which left a hung prompt with no way out.
+Now ● **and** ■ while arming cancel it, the button is never disabled — and the arm's `gen` lives
+*in the state*: an answer from a cancelled (or older) arm is `stale` by construction, where it
+used to depend on comparing a counter by hand after each await.
 
-**Invariants:** one take at a time · `pushUndo` happens once, on `arming → countIn|capturing` ·
-audio chunks exist only in `capturing`/`finishing` · open MIDI notes are committed at the stop
-beat (unless still in count-in — today's rule) · capture never allocates on the audio thread
-(Phase 2 ring).
+**Rejected vs illegal.** `stale` is expected (the prompt can hang for minutes, then answer).
+*Illegal* throws in dev: a second take while one is open, capturing into a MIDI take, finishing
+an arm (it's cancelled) or cancelling a take (it's finished).
+
+**No `finishing` state** (the old target had one): baking is synchronous — chunks arrive as port
+messages on the main thread, so none can land mid-bake; persisting the take to IndexedDB is
+async but nothing waits on it.
+
+**Invariants (enforced):**
+- **A take exists ⇒ the arrangement is playing.** Asserted in dev after every record *and*
+  transport move. `beginRecord` starts the arrangement first and opens the take only once it
+  rolls; `stopSequence` finishes the take *before* the transport stops (it used to stop first);
+  switching the sequencer to the piano-roll clip, the lab player's play (via `stopSequence`)
+  and a bounce (via `stopArrangement`) all end the take first.
+- One take at a time · `pushUndo` once, on `arming → taking` / `idle → taking` · audio chunks
+  only count while `capturing` · held MIDI notes are committed at the stop beat (notes aren't
+  opened during the count-in) · capture never allocates on the audio thread (Phase 2 ring).
+- A device or buffer-size change mid-take rebuilds the capture graph and the take carries on:
+  the worklet's `capturing` flag is derived from the state, not saved and restored.
 
 ## 8. Audio input device
 

@@ -142,6 +142,18 @@ import {
   type TransportState,
 } from "./engine/transport-fsm";
 import {
+  RECORD_INITIAL,
+  arming,
+  capturing,
+  recAudioTrack,
+  recMidiTarget,
+  recMode,
+  recordTransition,
+  taking,
+  type RecordEvent,
+  type RecordState,
+} from "./engine/record-fsm";
+import {
   DEFAULT_KIT,
   defaultSequence,
   findKit,
@@ -632,6 +644,7 @@ class AudioEngine {
     const r = transportTransition(this._tp, e);
     if (r.ok) {
       this._tp = r.next;
+      this.assertTakeInvariant();
       return true;
     }
     if (r.reason === "illegal") {
@@ -2838,16 +2851,68 @@ class AudioEngine {
   // the anchor. MIDI → noteOn/Off into a midi/drum clip. Audio → getUserMedia PCM
   // into a new audio clip on the armed audio track. Prefs: device / buffer /
   // latency compensation / input monitor (ain-audio-prefs). No punch/takes yet.
-  recording = false;
+  //
+  // ONE state (engine/record-fsm.ts, 03-STATE-MACHINES §7); the fields below are read-only
+  // views and every change goes through `rec()`. The take's data (chunks, held notes, peaks)
+  // stays here. Invariant, asserted in dev: a take exists ⇒ the arrangement is playing.
+  private _rec: RecordState = RECORD_INITIAL;
+  /** a take is open */
+  get recording(): boolean {
+    return taking(this._rec);
+  }
   /**
-   * Record FSM `arming` state (docs/refactor/03-STATE-MACHINES.md §7): a take
-   * has been requested but `beginRecord` is still awaiting input permission /
-   * the capture graph. RECORD or STOP while arming cancels it. The permission
-   * request can hang indefinitely (dismissed or "quiet" prompt), so there must
+   * Record FSM `arming` state: a take has been requested but `beginRecord` is still awaiting
+   * input permission / the capture graph. RECORD or STOP while arming cancels it. The
+   * permission request can hang indefinitely (dismissed or "quiet" prompt), so there must
    * always be a way out — never disable the record button on this. Read-only for UI.
    */
-  recordArming = false;
-  // bumped to cancel an in-flight arming (stop / bounce / session wipe during the await)
+  get recordArming(): boolean {
+    return arming(this._rec);
+  }
+  private get _recMode(): "midi" | "audio" | null {
+    return recMode(this._rec);
+  }
+  /** audio takes land on this track */
+  private get _recTrackId(): string | null {
+    return recAudioTrack(this._rec);
+  }
+  /** MIDI notes land in this clip */
+  private get _recTarget(): { trackId: string; clipId: string } | null {
+    return recMidiTarget(this._rec);
+  }
+  /** audio chunks count: an audio take past its count-in (the worklet's `capturing` flag) */
+  private get _recCapturing(): boolean {
+    return capturing(this._rec);
+  }
+  /** the record state, for UI and checks */
+  recordState(): RecordState {
+    return this._rec;
+  }
+  /** Dispatch to the record FSM. false = stale (a cancelled arm resolving late) or illegal
+   * (a bug — throws in dev). */
+  private rec(e: RecordEvent): boolean {
+    const r = recordTransition(this._rec, e);
+    if (r.ok) {
+      this._rec = r.next;
+      this.assertTakeInvariant();
+      return true;
+    }
+    if (r.reason === "illegal") {
+      const msg = `record: illegal ${e.type} in "${this._rec.tag}"`;
+      if (import.meta.env.DEV) throw new Error(msg);
+      console.warn(msg);
+    }
+    return false;
+  }
+  /** a take exists ⇒ the arrangement is playing (§7). Checked after every record and transport
+   * move: a take is opened only once the arrangement rolls, and finished before it stops. */
+  private assertTakeInvariant() {
+    if (!taking(this._rec) || seqSource(this._tp) === "arrange") return;
+    const msg = `record: a take is open but the transport is "${this._tp.tag}"`;
+    if (import.meta.env.DEV) throw new Error(msg);
+    console.warn(msg);
+  }
+  // unique per arm, so a late answer from an older prompt can't open a newer take
   private _recArmGen = 0;
   recordStamp = 0; // bumped when a take finishes → ClipEditor remounts
   inputStatus: "idle" | "pending" | "live" | "denied" | "unsupported" = "idle";
@@ -2871,12 +2936,8 @@ class AudioEngine {
   lastCalibrateMs: number | null = null;
   /** IndexedDB take/bounce codec after probe (or last successful encode). */
   private _persistCodec: "opus" | "wav" | "unknown" = "unknown";
-  private _recTarget: { trackId: string; clipId: string } | null = null;
   private _recOpen = new Map<number, { startBeat: number; vel: number }>(); // midi holds
-  private _recMode: "midi" | "audio" | null = null;
-  private _recTrackId: string | null = null; // audio takes land on this track
   private _recStartBeat = 0;
-  private _recCapturing = false;
   private _inputStream: MediaStream | null = null;
   private _inputSource: MediaStreamAudioSourceNode | null = null;
   private _recWorklet: AudioWorkletNode | null = null;
@@ -3120,13 +3181,11 @@ class AudioEngine {
       return;
     }
     if (bufChanged && (this._recProc || this._recWorklet)) {
-      const wasCapturing = this._recCapturing;
       this.stopAudioCaptureGraph(true);
       this.ensureInputSource();
       if (this.recording && this._recMode === "audio") {
-        void this.ensureAudioCaptureGraph().then(() => {
-          this.setRecCapturing(wasCapturing);
-        });
+        // the take's state didn't change; the new worklet just needs telling
+        void this.ensureAudioCaptureGraph().then(() => this.syncCaptureWorkletConfig());
       } else {
         this.syncInputMonitor();
       }
@@ -3537,7 +3596,6 @@ class AudioEngine {
 
   /** Tear down capture nodes. When `full`, also drop the MediaStreamSource + monitor. */
   private stopAudioCaptureGraph(full = true) {
-    this.setRecCapturing(false);
     try {
       this._recWorklet?.port.postMessage({ type: "config", capturing: false });
     } catch {
@@ -3578,11 +3636,6 @@ class AudioEngine {
       /* fine */
     }
     this._inputSource = null;
-  }
-
-  private setRecCapturing(on: boolean) {
-    this._recCapturing = on;
-    this.syncCaptureWorkletConfig();
   }
 
   private setCalibActive(on: boolean) {
@@ -3895,7 +3948,7 @@ class AudioEngine {
 
     if (audioTrackId) {
       const gen = ++this._recArmGen;
-      this.recordArming = true;
+      this.rec({ type: "ARM", gen, trackId: audioTrackId });
       this.emit("transport");
       let ready = false;
       try {
@@ -3906,28 +3959,28 @@ class AudioEngine {
         }
       } catch (e) {
         console.warn("[engine] record arming failed", e);
-      } finally {
-        if (gen === this._recArmGen) this.recordArming = false;
       }
-      // cancelled while awaiting (stop / bounce / wipe), or input unavailable → idle
-      if (!ready || gen !== this._recArmGen || this.bouncing || this.recording) {
+      // cancelled while awaiting (● / ■ / bounce / wipe) → this arm is stale: nothing to do
+      if (!(this._rec.tag === "arming" && this._rec.gen === gen)) {
+        this.emit("transport");
+        return;
+      }
+      // input unavailable, or the transport won't roll → back to idle
+      if (ready && !this.bouncing && !(this.sequencePlaying && this.arrangeMode))
+        this.playArrangement(this.insertBeat); // the transport first: take ⇒ playing
+      if (!ready || !(this.sequencePlaying && this.arrangeMode)) {
+        this.rec({ type: "ARM_CANCEL" });
         this.emit("transport");
         return;
       }
       this.clearNudge("nothingArmed");
       this.pushUndo("arrange");
-      this._recMode = "audio";
-      this._recTrackId = audioTrackId;
-      this._recTarget = null;
       this._recChunks = [];
       this._punchStarted = false;
       this.resetRecPeaks();
-      this.setRecCapturing(false);
       this._recStartBeat = this.insertBeat;
-      this.recording = true;
-      if (!(this.sequencePlaying && this.arrangeMode))
-        this.playArrangement(this.insertBeat);
-      else this.emit("transport");
+      this.rec({ type: "TAKE_AUDIO", gen });
+      this.emit("transport");
       if (!this.inCountIn()) this.beginAudioCapture();
       return;
     }
@@ -3947,22 +4000,22 @@ class AudioEngine {
       return;
     }
     this.clearNudge("nothingArmed");
+    // the transport first: a take only exists while the arrangement plays
+    if (!(this.sequencePlaying && this.arrangeMode)) this.playArrangement(this.insertBeat);
+    if (!(this.sequencePlaying && this.arrangeMode)) {
+      this.emit("transport");
+      return;
+    }
     this.pushUndo("content:" + target.clipId);
-    this._recMode = "midi";
-    this._recTrackId = null;
-    this._recTarget = target;
     this._recOpen.clear();
-    this.recording = true;
-    if (!(this.sequencePlaying && this.arrangeMode))
-      this.playArrangement(this.insertBeat);
-    else this.emit("transport");
+    this.rec({ type: "TAKE_MIDI", trackId: target.trackId, clipId: target.clipId });
+    this.emit("transport");
   }
 
-  /** arming → idle: abandon an in-flight `beginRecord` (its awaits resolve into a no-op). */
+  /** arming → idle: abandon an in-flight `beginRecord` (its awaits resolve as stale). */
   private cancelRecordArming() {
     if (!this.recordArming) return;
-    this._recArmGen++;
-    this.recordArming = false;
+    this.rec({ type: "ARM_CANCEL" });
   }
 
   private beginAudioCapture() {
@@ -3970,7 +4023,8 @@ class AudioEngine {
     this._recStartBeat = this.currentBeat();
     this._recChunks = [];
     this._punchStarted = false;
-    this.setRecCapturing(true);
+    this.rec({ type: "CAPTURE" });
+    this.syncCaptureWorkletConfig();
   }
 
   // called from schedTick so count-in → capture is transport-clock accurate
@@ -3995,13 +4049,10 @@ class AudioEngine {
       for (const midi of [...this._recOpen.keys()]) this.commitRecNote(midi, at);
     }
     this._recOpen.clear();
-    this.setRecCapturing(false);
+    this.rec({ type: "FINISH" });
+    this.syncCaptureWorkletConfig();
     this._recChunks = [];
     this.resetRecPeaks();
-    this.recording = false;
-    this._recTarget = null;
-    this._recMode = null;
-    this._recTrackId = null;
     this.recordStamp++;
     this.saveArr();
     this.emit("transport");
@@ -4009,7 +4060,7 @@ class AudioEngine {
 
   // Concatenate capture chunks → AudioBuffer → imported clip on the track.
   private bakeAudioTake(endBeat: number) {
-    this.setRecCapturing(false);
+    // (synchronous: chunks arrive as port messages on this thread, so none lands mid-bake)
     const trackId = this._recTrackId;
     const c = this.ctx;
     if (!trackId || !c || this._recChunks.length === 0) return;
@@ -7056,6 +7107,7 @@ class AudioEngine {
     // transport mutual-exclusion: track playback and the sequencer can't both
     // drive the graph (double-sum + corrupt metering) — the FSM refuses otherwise
     if (this.playing) this.pause();
+    if (source !== "arrange" && this.recording) this.finishRecording(); // take ⇒ arrangement
     // the context first: anything it has to say lands before we claim to be playing
     const c = this.ensureCtx();
     if (!this.tp({ type: "SEQ_PLAY", source, by: this.by })) return;
@@ -7104,6 +7156,10 @@ class AudioEngine {
       clearInterval(this._schedTimer);
       this._schedTimer = 0;
     }
+    this.cancelRecordArming(); // STOP during the permission prompt abandons the take
+    // the transport stop ends the take — finished while the clock still runs, so a take
+    // never outlives the transport (take ⇒ arrangement playing, asserted in dev)
+    if (this.recording) this.finishRecording(endBeat);
     this.tp({ type: "SEQ_STOP", by: "user" });
     this._pendingLaunch = null; // a queued launch is moot once stopped
     // release any voices still ringing from scheduled notes
@@ -7111,8 +7167,6 @@ class AudioEngine {
     this._seqVoices.forEach((h) => this.releaseVoice(h, now, true));
     this._seqVoices = [];
     this.stopAudioClips();
-    this.cancelRecordArming(); // STOP during the permission prompt abandons the take
-    if (this.recording) this.finishRecording(endBeat); // transport stop ends the take
     this.emit("transport");
     this.emit("state");
   }

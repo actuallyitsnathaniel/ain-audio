@@ -12,7 +12,7 @@ The findings below are the snapshot as audited; this table is where their status
 | --- | --- |
 | Baseline gates | ✅ typecheck 0, lint 0 / 0, CI on every push/PR (#36); `check:docs` (#40); `dsp:golden` (#39) |
 | R6 | ✅ #31: device `dispose()`, chains diff instead of rebuild; `check:fx-dispose` |
-| R1 | ✅ #32 + #35: record arming cancellable, ●/■ always cancel; `check:record-arming` (#38 added the nothing-armed nudge, case E) |
+| R1 | ✅ #32 + #35: record arming cancellable, ●/■ always cancel; `check:record-arming` (#38 added the nothing-armed nudge, case E). Phase 3: structural — the arm's `gen` lives in the record FSM's state, so a late answer from a cancelled arm is `stale` by construction (03 §7, `check:record-fsm`) |
 | R2 | ✅ #33: raised-cosine duck, disconnect after the audio clock passes it; `check:fx-rewire-click` |
 | R4 · R3 | ✅ #34: IndexedDB save FSM + `AutosaveBanner`; `loadTrack` clears `error`; `check:arrangement-persist` |
 | A5 | ✅ #37: moved to `docs/archive/` (never shipped — see the correction on A5) |
