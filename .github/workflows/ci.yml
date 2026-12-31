@@ -31,6 +31,8 @@ jobs:
       - run: npm run check:transport-fsm
       # record FSM: every state × event against the hand-written table (Node only)
       - run: npm run check:record-fsm
+      # launch queue + loop brace: boundary math across the wrap, the queue table (Node only)
+      - run: npm run check:launch-brace
 
   rust:
     name: rust dsp · native tests · wasm reproducible
@@ -93,6 +95,8 @@ jobs:
       - run: npm run check:record-arming
       # takes end to end on the fake mic; take ⇒ arrangement playing, sampled throughout
       - run: npm run check:record-take
+      # quantized jumps fire at their boundary on the audio clock (loop wrap, tempo, brace edits)
+      - run: npm run check:launch-live
       - run: npm run check:arrangement-persist
       # live input monitored through a copy of the armed track's devices (not the master chain)
       - run: npm run check:monitor-fx

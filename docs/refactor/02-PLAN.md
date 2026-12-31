@@ -141,7 +141,9 @@ over SAB on /studio.
 (transition table) and `check:context-lifecycle` (real engine) in CI. Second: the **Transport
 FSM** (3.3) → `engine/transport-fsm.ts` (03 §4), `check:transport-fsm`; writing it found and
 fixed audit B8 (user verbs leaking into a bounce). Third: the **Record FSM** →
-`engine/record-fsm.ts` (03 §7), `check:record-fsm` + `check:record-take`. `engine.ts` stays where it
+`engine/record-fsm.ts` (03 §7), `check:record-fsm` + `check:record-take`. Fourth: the **launch
+queue + loop brace** → `engine/launch-fsm.ts` + `engine/brace.ts` (03 §5–§6),
+`check:launch-brace` + `check:launch-live`; found and fixed audit L1. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 

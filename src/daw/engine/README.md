@@ -8,6 +8,8 @@ Modules moving out of `../engine.ts` (Phase 3, strangler pattern — [02-PLAN](.
 | `context-fsm.ts` | the AudioContext lifecycle transition table — pure, no DOM, runs under Node | [03-STATE-MACHINES §1](../../../docs/refactor/03-STATE-MACHINES.md#1-audiocontext-lifecycle) | `check:context-fsm` |
 | `context.ts` | the live `AudioContext`: create, awaited `resume()`, `statechange` / `error` → FSM, `setSinkId` (device switches absorbed) | §1 | `check:context-lifecycle` |
 | `record-fsm.ts` | is a take open and where it lands: idle · arming(gen) · taking(midi \| audio, capturing) — `recording` / `recordArming` (+ the private `_recMode` / `_recTrackId` / `_recTarget` / `_recCapturing`) are views of it | [§7](../../../docs/refactor/03-STATE-MACHINES.md#7-recording) | `check:record-fsm`, `check:record-take`, `check:record-arming` |
+| `launch-fsm.ts` | the launch-quantize queue: none · queued(target, boundary, due) + the boundary math (`nextQuantBoundary`, `beatsUntil` across the wrap) | [§5](../../../docs/refactor/03-STATE-MACHINES.md#5-launch-quantize-queue) | `check:launch-brace`, `check:launch-live` |
+| `brace.ts` | loop brace geometry + what a change does to a running arrangement (`braceAction`: none / reseat / rematerialize) | [§6](../../../docs/refactor/03-STATE-MACHINES.md#6-loop-brace) | `check:launch-brace` |
 | `transport-fsm.ts` | what drives the graph: stopped · lab · seq(clip \| arrange) · bouncing — `engine.playing` / `sequencePlaying` / `transportMode` / `arrangeMode` / `bouncing` are views of it | [§4](../../../docs/refactor/03-STATE-MACHINES.md#4-transport) | `check:transport-fsm`, `check:offline-bounce` #11 |
 
 ## Invariants
@@ -23,5 +25,7 @@ Modules moving out of `../engine.ts` (Phase 3, strangler pattern — [02-PLAN](.
   `if (!this.userVerb()) return;` (mid-bounce, `ensureCtx()` and `nodes` are the offline graph).
 - **A take exists ⇒ the arrangement is playing** (asserted in dev after every record and
   transport move). Open a take only once the arrangement rolls; finish it before it stops.
-- the `*-fsm.ts` tables stay import-free and erasable-syntax-only (no enums, no parameter
+- **A queued launch fires on the clock** (`due`, measured across the wrap) and is re-aimed
+  after every re-anchor — call `reaimLaunch()` from any new code that moves `_seqAnchorTime`.
+- the `*-fsm.ts` tables and `brace.ts` stay import-free (type-only imports are fine) and erasable-syntax-only (no enums, no parameter
   properties), so Node can run it directly for the table check.

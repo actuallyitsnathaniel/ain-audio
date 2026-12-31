@@ -233,50 +233,74 @@ stopped cursor is `insertBeat`; the playing cursor is `currentBeat()` (one curso
 
 ## 5. Launch quantize queue
 
-**As-is** — `launchQuant` (beats, 0 = off, persisted `ain-launch-quant`), `_pendingLaunch:
-{target, atBeat} | null`, consumed at the top of `schedTick()`; `nextQuantBoundary` respects the
-loop brace. Cleared on stop. Self-check: `launch-quant.check.mjs`.
+**Built (Phase 3):** [`src/daw/engine/launch-fsm.ts`](../../src/daw/engine/launch-fsm.ts) —
+the queue and its boundary math, pure. `launchQuant` (beats, 0 = off, persisted
+`ain-launch-quant`); the engine holds `_launch` and dispatches through `launch(event)`.
+Checks: `check:launch-brace` (the boundary math — every case of the old copied self-check, now
+against the real function — the wrap distance, the queue table); `check:launch-live` (the real
+scheduler: when each jump fires on the audio clock, and where it lands).
 
-**Target** — lives inside `arrangePlaying.pending`:
+```ts
+type LaunchState =
+  | { tag: "none" }
+  | { tag: "queued"; target: number; boundary: number /* shown beat, for the UI */; due: number /* clock beat */ };
+```
 
 ```mermaid
 stateDiagram-v2
   [*] --> none
-  none --> queued: SEEK(target) [quant>0] / atBeat = nextQuantBoundary
-  queued --> queued: SEEK(target2) / replace target, keep boundary rule
-  queued --> none: clock ≥ atBeat / doSeek(target)
-  queued --> none: STOP
+  none --> queued: QUEUE(target) [playing, quant>0] / boundary = nextQuantBoundary, due = clock + beatsUntil
+  queued --> queued: QUEUE(target2) / replace target, keep boundary
+  queued --> queued: REAIM / the clock re-anchored (tempo, brace engage / edit): boundary + due re-derived
+  queued --> none: FIRE (clock ≥ due) / doSeek(target)
+  queued --> none: CANCEL (stop · fresh play · quantize off)
 ```
 
+**Fired on the clock, not the folded playhead (audit L1).** `due` is the scheduler clock's
+unfolded beat (`anchorBeat + elapsed / beatDur`) at which the boundary arrives: the forward
+distance from the playhead, *across the wrap* (`beatsUntil`). Comparing the folded playhead with
+a boundary that is the loop wrap (shown as the brace start) was always true inside the brace —
+it fired on the next tick, half a beat early.
+
+**Re-aimed on every re-anchor.** A tempo change, brace engage / disengage (`reseatTransport`) and
+a brace edit (`rematerializeTransport` → `_doSeek`) all restart the clock's beat domain, so a
+queued launch is re-derived there from the shown beat under the new tempo / brace, keeping its
+target.
+
 **Invariants:** at most one pending launch · fires in the scheduler tick (T1) or audio thread
-(T2), never from UI code · fire happens *before* the window is scheduled (today's order — keep it).
+(T2), never from UI code · fire happens *before* the window is scheduled (kept) · firing an
+empty queue is illegal (throws in dev). **Still open:** it fires on the first 25 ms tick past
+its boundary and re-anchors at that tick's `currentTime` — up to one tick late (10–20 ms
+measured). Firing *at* the boundary inside the lookahead window is a timing change you'd hear,
+so it gets its own PR with an ear check.
 
 ## 6. Loop brace
 
-**As-is** — `arrangement.loop {on, start, end}`, `loopOn`, `braceFocus`; transport hand-offs
-`reseatTransport(shown)` (engage/disengage) and `rematerializeTransport(shown)` (geometry change),
-`engine.ts:7495-7574`. Semantics are documented in AUDIO.md ("Loop brace mid-playback").
-
-**Target** — two orthogonal small machines:
+**Built (Phase 3):** [`src/daw/engine/brace.ts`](../../src/daw/engine/brace.ts) — pure geometry
+(`normalizeBrace`, `activeBrace`, `foldIntoBrace`) and the hand-off rule, used by both setters
+(`setArrangementLoop`, `setLoop`) through `handOverBrace`. The brace is data
+(`arrangement.loop {on, start, end}`, persisted) plus the transport's `loopOn`; it folds the
+transport only when both are on. Checks: `check:launch-brace`.
 
 ```mermaid
 stateDiagram-v2
-  state Brace {
+  state "what a brace change does to a running arrangement — braceAction(before, after)" as Brace {
     [*] --> off
-    off --> on: TOGGLE / reseat
-    on --> off: TOGGLE / reseat
-    on --> on: EDIT(geometry) [changed] / rematerialize
-  }
-  state Focus {
-    [*] --> unfocused
-    unfocused --> focused: SELECT_LOOP / CLICK_BODY
-    focused --> unfocused: CLICK_ELSEWHERE / ESC
+    off --> on: engage / reseat (keep the lookahead, hand audio over)
+    on --> off: disengage / reseat
+    on --> on: geometry moved / rematerialize (flush + re-schedule from the shown beat)
+    on --> on: same geometry / none (pointermove that didn't move the snapped brace)
   }
 ```
 
-**Invariants:** `start < end`, both ≥ 0 · geometry edits that don't move the snapped brace are
-no-ops (today's behavior) · reseat never flushes the lookahead; rematerialize always does · bounce
-forces brace-off for its duration and **restores it** (fixes B3).
+**Focus** (`braceFocus`) stays a plain flag: on with Select Loop / a brace keyboard edit / a
+click on the brace body, off when something else is clicked. It has no transitions worth a
+table.
+
+**Invariants:** `start < end`, both ≥ 0, at least a 16th long (`normalizeBrace`) · geometry edits
+that don't move the snapped brace are no-ops · reseat never flushes the lookahead; rematerialize
+always does · either one re-aims a queued launch (§5) · a bounce forces brace-off for its
+duration and restores it (`loopOn` is a `GRAPH_FIELDS` entry — B3).
 
 ## 7. Recording
 
