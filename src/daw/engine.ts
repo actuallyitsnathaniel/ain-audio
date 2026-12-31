@@ -130,6 +130,18 @@ import { parseMidi } from "./data/midi-file";
 import { AudioContextLifecycle } from "./engine/context";
 import { clockDown, type CtxEvent, type CtxState } from "./engine/context-fsm";
 import {
+  TRANSPORT_INITIAL,
+  bounceOn,
+  labOn,
+  seqOn,
+  seqSource,
+  transportTransition,
+  type By,
+  type SeqSource,
+  type TransportEvent,
+  type TransportState,
+} from "./engine/transport-fsm";
+import {
   DEFAULT_KIT,
   defaultSequence,
   findKit,
@@ -457,7 +469,6 @@ class AudioEngine {
   nodes: GraphNodes | null = null;
   track: Track | null = null;
   buffers: { mix?: AudioBuffer; master: AudioBuffer } | null = null;
-  playing = false;
   loading = false;
   ready = false;
   error: string | null = null;
@@ -557,8 +568,6 @@ class AudioEngine {
 
   // ── sequencer transport ──
   bpm = 110;
-  transportMode: TransportMode = "track";
-  sequencePlaying = false;
   loopOn = true;
   private _clip: NoteClip | null = null;
   private _schedTimer = 0;
@@ -583,9 +592,59 @@ class AudioEngine {
   // ≤15 ms keeps the stop tight/performative (below the ~20 ms perceptual threshold).
   private static DECLICK = 0.012; // s
 
-  // scheduler walks the linear arrangement (vs the Audio Lab's single-clip audition,
-  // which plays `_clip` when arrangeMode is false)
-  arrangeMode = false;
+  // ── transport (engine/transport-fsm.ts, 03-STATE-MACHINES §4) ──
+  // ONE state for "what drives the graph". The five fields below used to be set
+  // independently; they're read-only views now, and every change goes through `tp()`.
+  private _tp: TransportState = TRANSPORT_INITIAL;
+  /** set only around the bounce's own call into the transport (see `renderMixOffline`) */
+  private _byBounce = false;
+  /** the A/B track player is playing */
+  get playing(): boolean {
+    return labOn(this._tp);
+  }
+  /** the sequencer's clock is running (the bounce's own included) */
+  get sequencePlaying(): boolean {
+    return seqOn(this._tp);
+  }
+  /** which of the two drives `sum` (kept for callers; derived) */
+  get transportMode(): TransportMode {
+    return seqOn(this._tp) ? "sequence" : "track";
+  }
+  /** the sequencer is walking the arrangement (vs the Audio Lab's piano-roll clip). Only
+   * while it runs — it no longer lingers after a stop, a bounce or an abandoned arm. */
+  get arrangeMode(): boolean {
+    return seqSource(this._tp) === "arrange";
+  }
+  /** a bounce owns the transport: every user verb is rejected until it ends */
+  get bouncing(): boolean {
+    return bounceOn(this._tp);
+  }
+  /** the transport state, for UI and checks */
+  transportState(): TransportState {
+    return this._tp;
+  }
+  private get by(): By {
+    return this._byBounce ? "bounce" : "user";
+  }
+  /** Dispatch to the transport FSM. false = rejected (a user verb mid-bounce) or illegal
+   * (a bug — throws in dev). */
+  private tp(e: TransportEvent): boolean {
+    const r = transportTransition(this._tp, e);
+    if (r.ok) {
+      this._tp = r.next;
+      return true;
+    }
+    if (r.reason === "illegal") {
+      const msg = `transport: illegal ${e.type} in "${this._tp.tag}"`;
+      if (import.meta.env.DEV) throw new Error(msg);
+      console.warn(msg);
+    }
+    return false;
+  }
+  /** a user verb is allowed right now (false while a bounce owns the transport) */
+  private userVerb(): boolean {
+    return this.tp({ type: "VERB", by: this.by });
+  }
   // Studio page is mounted. Live keys / hardware MIDI then belong to an armed or
   // selected MIDI/drum track. The Audio Lab's global patch is the home-page demo
   // voice; it must not sound as a hidden studio destination.
@@ -843,7 +902,11 @@ class AudioEngine {
       this.clearNudge("ctxFailed");
     }
     if (e.type === "DEVICE_ERROR") void this.recoverFromDeviceError();
-    if (clockDown(next)) {
+    // only NEWS stops the transport — the browser's state, a refused resume, a device error.
+    // Our own resume request (RESUME, dispatched synchronously inside ensureCtx) is not news:
+    // reacting to it stopped a play from inside playSequence, which then started its
+    // scheduler on a stopped transport.
+    if (clockDown(next) && e.type !== "RESUME") {
       const stopped = this.stopForLostClock();
       if (next.phase === "failed" && prev.phase !== "failed")
         this.pushNudge({
@@ -1279,7 +1342,7 @@ class AudioEngine {
     // set the current track without fetching (no user gesture yet)
     if (this.track && this.track.id === track.id) return;
     this.stopSources();
-    this.playing = false;
+    if (this.playing) this.tp({ type: "LAB_STOP", by: "user" });
     this.track = track;
     this.buffers = null;
     this.ready = false;
@@ -1428,6 +1491,9 @@ class AudioEngine {
   }
 
   async play() {
+    // mid-bounce, ensureCtx() hands back the OFFLINE context: a lab play here used to start
+    // its sources inside the bounced file (audit B8)
+    if (!this.userVerb()) return;
     this.ensureCtx();
     // transport mutual-exclusion: starting track playback stops the sequencer
     if (this.sequencePlaying) this.stopSequence();
@@ -1437,10 +1503,13 @@ class AudioEngine {
       if (!this.ready) return; // load failed
     }
     if (this.playing) return;
+    // re-checked after the await: a bounce may have started meanwhile, or the sequencer
+    // started again (then the FSM refuses — exactly one source drives `sum`)
+    if (this.sequencePlaying && !this.bouncing) this.stopSequence();
+    if (!this.tp({ type: "LAB_PLAY", by: "user" })) return;
     this.resetPitchFx();
     this.applyWet(true);
     this.startSources(this._offset);
-    this.playing = true;
     this.emit("state");
   }
 
@@ -1448,7 +1517,7 @@ class AudioEngine {
     if (!this.playing) return;
     this._offset = this.getPosition();
     this.stopSources();
-    this.playing = false;
+    this.tp({ type: "LAB_STOP", by: "user" });
     this.savePos();
     this.emit("state");
   }
@@ -1465,7 +1534,7 @@ class AudioEngine {
     this._offset = sec;
     this.resetPitchFx();
     if (was && this.ready) this.startSources(sec);
-    else this.playing = false;
+    else if (this.playing) this.tp({ type: "LAB_STOP", by: "user" });
     this.savePos();
     this.emit("state");
   }
@@ -1476,7 +1545,7 @@ class AudioEngine {
       this._offset + Math.max(0, this.ctx.currentTime - this._startCtx);
     if (this.duration && pos >= this.duration) {
       this.stopSources();
-      this.playing = false;
+      this.tp({ type: "LAB_STOP", by: "user" });
       this._offset = 0;
       this.savePos();
       this.emit("state");
@@ -3795,7 +3864,7 @@ class AudioEngine {
   // ● record: start a take (and play from the cursor if stopped), or finish the
   // current take without stopping playback.
   toggleRecord() {
-    if (this.bouncing) return; // a bounce owns the transport — see `cancelBounce`
+    if (!this.userVerb()) return; // a bounce owns the transport — see `cancelBounce`
     if (this.recordArming) {
       // arming → RECORD cancels (the prompt may never resolve; this is the way out)
       this.cancelRecordArming();
@@ -3813,7 +3882,6 @@ class AudioEngine {
   // awaits permission + the capture graph, so it holds `recordArming` across the
   // awaits and re-checks it wasn't cancelled before committing the take.
   private async beginRecord() {
-    this.arrangeMode = true;
     const armed = this.armedChannel
       ? this.findTrack(this.armedChannel)
       : null;
@@ -5876,7 +5944,6 @@ class AudioEngine {
     this.emit("transport");
   }
 
-  bouncing = false;
   /** Bumped per bounce, so UI asking about "this bounce" can't leak into the next. */
   bounceId = 0;
   /** 0…1 while a bounce renders (UI progress). */
@@ -5897,8 +5964,10 @@ class AudioEngine {
     "_monoVoices", "_stretch", "_stretchFired", "_spectralWorkletsReady",
     "_fxTickTimer", "_schedTimer", "_scheduledThrough", "_seqAnchorTime",
     "_seqAnchorBeat", "_metroThrough", "_pitchFxLoopPass", "_pendingLaunch",
-    "_centinelMidiSig", "_liveVoices", "_srcs", "_libPreview", "sequencePlaying",
-    "transportMode", "arrangeMode", "loopOn", "bpm", "countInBars", "metronome",
+    // (the transport isn't here: a bounce is a transport state of its own — BOUNCE_START /
+    // BOUNCE_END — and its offline sequencer is `bouncing.seq`)
+    "_centinelMidiSig", "_liveVoices", "_srcs", "_libPreview",
+    "loopOn", "bpm", "countInBars", "metronome",
     "_noiseBufs", // built from the seed offline, so bounces repeat across reloads
     "_safety",
   ] as const;
@@ -5925,10 +5994,11 @@ class AudioEngine {
       );
     const live = this.ensureCtx();
     if (this.sequencePlaying) this.stopArrangement();
+    this.pause(); // the lab player too — exactly one owner, and it's the bounce
     this.cancelRecordArming(); // a bounce owns the transport; abandon a pending take
     this.panicMidiNotes();
     this.stopLibraryPreview();
-    this.bouncing = true;
+    this.tp({ type: "BOUNCE_START" });
     this.bounceId++;
     this.bounceProgress = 0;
     this._bounceCancelled = false;
@@ -5957,7 +6027,7 @@ class AudioEngine {
       _seqVoices: [], _monoVoices: new Map(), _stretch: {}, _stretchFired: {},
       _spectralWorkletsReady: null, _fxTickTimer: 0, _schedTimer: 0,
       _pendingLaunch: null, _centinelMidiSig: "", _liveVoices: {}, _srcs: null,
-      _libPreview: null, sequencePlaying: false, transportMode: "track",
+      _libPreview: null,
       _noiseBufs: {},
       _safety: null,
     };
@@ -5972,7 +6042,6 @@ class AudioEngine {
       // built before registration is a passthrough that never remounts offline).
       await this.ensureSpectralWorklets();
       this.buildGraph();
-      this.arrangeMode = true;
       this.bpm = this.arrangement.bpm;
       this.loopOn = false; // one pass — no brace wrap mid-bounce
       this.countInBars = 0; // don't bake count-in / metronome into the file
@@ -6014,7 +6083,14 @@ class AudioEngine {
       };
       let settle: (b: AudioBuffer | null) => void = () => {};
       const done = new Promise<AudioBuffer | null>((res) => (settle = res));
-      this.playSequence(span.start);
+      // the bounce's own transport move — the one "bounce" call (every other is "user",
+      // and those are rejected until BOUNCE_END)
+      this._byBounce = true;
+      try {
+        this.playSequence(span.start, "arrange");
+      } finally {
+        this._byBounce = false;
+      }
       this.fxTick();
       if (stepFrames < length) step(stepFrames);
       await Promise.all(drainWorkletAcks()); // config from the build, first MIDI targets
@@ -6036,7 +6112,7 @@ class AudioEngine {
       for (const [k, v] of stash) self[k] = v;
       this._fxTickTimer = 0;
       this.ensureFxTick();
-      this.bouncing = false;
+      this.tp({ type: "BOUNCE_END" });
       this.bounceProgress = 0;
       this.emit("transport");
       this.emit("state");
@@ -6486,10 +6562,12 @@ class AudioEngine {
       this.stopLibraryPreview();
       return;
     }
+    // mid-bounce, ensureCtx() and `nodes` are the OFFLINE graph: a preview here used to be
+    // rendered into the bounced file (audit B8)
+    if (!this.userVerb()) return;
     this.stopLibraryPreview();
     const buf = this._importBufs[bufId];
-    const c = this.ensureCtx();
-    void c.resume();
+    const c = this.ensureCtx(); // resumes through the lifecycle controller
     const n = this.nodes;
     if (!buf || !n) return;
     const src = c.createBufferSource();
@@ -6970,21 +7048,25 @@ class AudioEngine {
     return this.insertBeat;
   }
 
-  playSequence(fromBeat = 0) {
-    if (!this.arrangeMode && !this._clip) return;
-    const c = this.ensureCtx();
+  /** Start the lookahead scheduler on `source` — the Audio Lab's piano-roll clip or the
+   * arrangement (callers: `toggleSequence`, `playArrangement`, the bounce). */
+  playSequence(fromBeat = 0, source: SeqSource = "clip") {
+    if (!this.userVerb()) return;
+    if (source === "clip" && !this._clip) return;
     // transport mutual-exclusion: track playback and the sequencer can't both
-    // drive the graph (double-sum + corrupt metering)
+    // drive the graph (double-sum + corrupt metering) — the FSM refuses otherwise
     if (this.playing) this.pause();
-    this.transportMode = "sequence";
-    this.sequencePlaying = true;
+    // the context first: anything it has to say lands before we claim to be playing
+    const c = this.ensureCtx();
+    if (!this.tp({ type: "SEQ_PLAY", source, by: this.by })) return;
+    const arrange = source === "arrange";
     this._pitchFxLoopPass = -1;
     this.resetPitchFx();
     // small headroom before the first note — none offline, where nothing is late
     let start = c.currentTime + (this._offline ? 0 : 0.08);
     // count-in: schedule N bars of metronome click BEFORE the transport rolls, and push
     // the anchor forward by that duration so playback starts on the downbeat after it.
-    if (this.arrangeMode && this.countInBars > 0) {
+    if (arrange && this.countInBars > 0) {
       const bpb = this.arrangement.beatsPerBar;
       const bd = 60 / this.arrangement.bpm;
       const beats = this.countInBars * bpb;
@@ -6995,7 +7077,7 @@ class AudioEngine {
     this._seqAnchorTime = start;
     // arrange: start at the beat the caller passed (the cursor / insertBeat). beat
     // mode (lab audition) always starts at 0.
-    this._seqAnchorBeat = this.arrangeMode ? Math.max(0, fromBeat) : 0;
+    this._seqAnchorBeat = arrange ? Math.max(0, fromBeat) : 0;
     this._scheduledThrough = start;
     this._metroThrough = this._seqAnchorBeat - 1; // so the first in-song beat clicks
     if (this._schedTimer) clearInterval(this._schedTimer);
@@ -7022,8 +7104,7 @@ class AudioEngine {
       clearInterval(this._schedTimer);
       this._schedTimer = 0;
     }
-    this.sequencePlaying = false;
-    this.transportMode = "track";
+    this.tp({ type: "SEQ_STOP", by: "user" });
     this._pendingLaunch = null; // a queued launch is moot once stopped
     // release any voices still ringing from scheduled notes
     const now = this.ctx ? this.ctx.currentTime : 0;
@@ -7082,7 +7163,7 @@ class AudioEngine {
     if (this.sequencePlaying) {
       this.stopSequence();
     } else {
-      this.playSequence();
+      this.playSequence(0, "clip");
     }
   }
 
@@ -7108,18 +7189,17 @@ class AudioEngine {
     }
   }
   playArrangement(fromBeat = 0) {
+    if (!this.userVerb()) return;
     this.stopLibraryPreview();
-    this.arrangeMode = true;
     this.bpm = this.arrangement.bpm;
     this.loopOn = !!this.arrangement.loop?.on;
     this.warmArrangement(); // decode track instruments before scheduling
-    this.playSequence(fromBeat);
+    this.playSequence(fromBeat, "arrange");
   }
   stopArrangement() {
     if (this._offline) return; // an offline bounce owns its transport until it finishes
     this.stopLibraryPreview();
     this.stopSequence();
-    this.arrangeMode = false;
   }
   // ── ONE cursor: the insert marker IS the stopped playhead (Ableton) ──
   // Play starts from `insertBeat`; pause/stop write the position back to it. While
@@ -7131,7 +7211,7 @@ class AudioEngine {
   // stray stop/seek gets baked into the file. The bounce drives `playSequence` /
   // `stopArrangement` directly, so its own transport moves still work.
   toggleArrangement() {
-    if (this.bouncing) return;
+    if (!this.userVerb()) return;
     if (this.sequencePlaying && this.arrangeMode) this.stopArrangement();
     else if (this._libPreview) this.stopLibraryPreview();
     else this.playArrangement(this.insertBeat);
@@ -7139,13 +7219,13 @@ class AudioEngine {
   // ── transport verbs (playback pane) ──
   // play from the cursor (same as bare Space now that marker + playhead are merged)
   playArrangementFromCursor() {
-    if (this.bouncing) return;
+    if (!this.userVerb()) return;
     if (this.sequencePlaying && this.arrangeMode) return;
     this.playArrangement(this.insertBeat);
   }
   // pause: stop the clock and leave the cursor where playback stopped (resume from here)
   pauseArrangement() {
-    if (this.bouncing) return;
+    if (!this.userVerb()) return;
     if (!(this.sequencePlaying && this.arrangeMode)) return;
     const at = this.currentBeat();
     this.stopArrangement();
@@ -7154,7 +7234,7 @@ class AudioEngine {
   }
   // stop: halt and return the cursor to the start (loop-brace start if looping, else 0)
   stopArrangementToStart() {
-    if (this.bouncing) return;
+    if (!this.userVerb()) return;
     // ■ during arming: the transport hasn't started yet, so stopArrangement()
     // below won't run — cancel the pending take explicitly
     this.cancelRecordArming();
@@ -7169,7 +7249,7 @@ class AudioEngine {
   }
   // return-to-start without stopping playback (⏮): seek to home
   returnToStart() {
-    if (this.bouncing) return;
+    if (!this.userVerb()) return;
     const home =
       this.loopOn && this.arrangement.loop?.on
         ? this.arrangement.loop.start
@@ -8018,7 +8098,7 @@ class AudioEngine {
   }
 
   seekArrangement(beat: number) {
-    if (this.bouncing) return; // the bounce owns the playhead while it records
+    if (!this.userVerb()) return; // the bounce owns the playhead while it renders
     beat = Math.max(0, beat);
     // QUANTIZED LAUNCH: while playing, defer the jump to the next quantum boundary so
     // the phase never breaks. Re-aiming before the boundary replaces the target but

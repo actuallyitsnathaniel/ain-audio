@@ -15,6 +15,7 @@ npm run lint       # eslint — zero errors AND zero warnings (CI runs --max-war
 npm run typecheck  # tsc --noEmit — zero errors (CI gate)
 npm run check:docs # every ```mermaid block in docs/ + src/daw/*.md must parse (CI gate)
 npm run check:context-fsm  # AudioContext lifecycle transition table, Node only (CI gate)
+npm run check:transport-fsm  # transport transition table, Node only (CI gate)
 
 # DSP regression: render every custom device × preset offline in Chromium, on the implementation
 # that ships, compare to scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
@@ -33,7 +34,7 @@ npm run check:fx-dispose && npm run check:record-arming \
   && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, the seven browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, the seven browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -55,7 +56,10 @@ The live site is **`src/daw/`**. Almost everything is there.
   `context-fsm.ts` + `context.ts`: the AudioContext lifecycle. Create the context only through
   `ensureCtx()` (never `new AudioContext` / `ctx.resume()` / `setSinkId` directly): a lost clock
   (interruption, browser suspend, refused resume, device error) must stop the transport, and
-  only the controller sees those events.
+  only the controller sees those events. `transport-fsm.ts`: one state for what drives the
+  graph; `playing` / `sequencePlaying` / `transportMode` / `arrangeMode` / `bouncing` are
+  read-only views. Change it only via `engine.tp()`, and gate any new user verb that touches
+  the graph with `userVerb()` — mid-bounce the context and nodes are the offline ones.
 - **Rust/WASM DSP** (`dsp/`, [dsp/README.md](dsp/README.md)): the custom devices in Rust, one
   `ain_dsp.wasm`. **The Rust is the reference** ([ADR-0003](docs/adr/0003-precision-over-parity.md),
   precision over parity): `f64` throughout, an `f64` real FFT, judged by precision specs against the

@@ -30,6 +30,7 @@
     "check:arrangement-persist": "node scripts/arrangement-persist.check.mjs",
     "check:build-assets": "node scripts/build-assets.check.mjs",
     "check:context-fsm": "node scripts/context-fsm.check.mjs",
+    "check:transport-fsm": "node scripts/transport-fsm.check.mjs",
     "check:context-lifecycle": "node scripts/context-lifecycle.check.mjs"
   },
   "dependencies": {
