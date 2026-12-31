@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useTransport } from "../../hooks/useTransport";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { Knob } from "../Knob";
 import { cloneClip } from "../../data/clips";
@@ -19,8 +20,7 @@ function loadClipInto(canvas: HTMLElement | null, clip: ReturnType<typeof cloneC
 }
 
 function PlayStop() {
-  useEngine(["transport"]);
-  const playing = engine.sequencePlaying;
+  const playing = useTransport().seqPlaying;
   return (
     <button
       className={(playing ? abSnapActive : abSnap) + " flex items-center gap-2 px-3 py-1.5 text-[14px]"}
@@ -34,6 +34,7 @@ function PlayStop() {
 
 export function RollLab() {
   const eng = useEngine(["transport", "synth", "preset"]);
+  const tp = useTransport();
   const wrapRef = useRef<HTMLDivElement>(null);
   const lastPreset = useRef<string>(eng.samplePreset);
 
@@ -76,8 +77,8 @@ export function RollLab() {
           —
         </span>
         <button
-          className={(eng.loopOn ? abSnapActive : abSnap) + " px-2.5 py-1.25 text-[13px]"}
-          onClick={() => engine.setLoop(!eng.loopOn)}
+          className={(tp.loopOn ? abSnapActive : abSnap) + " px-2.5 py-1.25 text-[13px]"}
+          onClick={() => engine.setLoop(!tp.loopOn)}
           title="loop the phrase"
         >
           loop
@@ -87,7 +88,7 @@ export function RollLab() {
         </button>
         <span className="ml-auto flex items-center gap-2">
           <Knob
-            value={eng.bpm}
+            value={tp.bpm}
             min={60}
             max={180}
             defaultValue={eng.samplePresets.find((p) => p.id === eng.samplePreset)?.bpmHint || 110}

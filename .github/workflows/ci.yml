@@ -31,6 +31,9 @@ jobs:
       - run: npm run check:transport-fsm
       # record FSM: every state × event against the hand-written table (Node only)
       - run: npm run check:record-fsm
+      # UI snapshots (02-PLAN 3.4): the store's contract, and no engine state read during render
+      - run: npm run check:snapshot
+      - run: npm run check:render-reads
       # launch queue + loop brace: boundary math across the wrap, the queue table (Node only)
       - run: npm run check:launch-brace
 
@@ -95,6 +98,8 @@ jobs:
       - run: npm run check:record-arming
       # takes end to end on the fake mic; take ⇒ arrangement playing, sampled throughout
       - run: npm run check:record-take
+      # the studio UI re-renders through useTransport() (clicks, engine-side changes, no loops)
+      - run: npm run check:ui-snapshots
       # quantized jumps fire at their boundary on the audio clock (loop wrap, tempo, brace edits)
       - run: npm run check:launch-live
       - run: npm run check:arrangement-persist

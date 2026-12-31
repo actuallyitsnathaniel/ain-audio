@@ -272,6 +272,37 @@ function mapInputBlock(
 
 const STEP_BEATS = 0.25; // one drum step = a 1/16 note
 
+/** The transport as React sees it (03-STATE-MACHINES §4, 02-PLAN 3.4): plain, copied data,
+ * read through `useTransport()` — never engine fields during render. */
+export interface TransportView {
+  tag: "stopped" | "lab" | "seq" | "bouncing";
+  labPlaying: boolean;
+  seqPlaying: boolean;
+  /** the sequencer is walking the arrangement (`arrangeMode`) */
+  arranging: boolean;
+  bouncing: boolean;
+  bounceId: number;
+  bounceProgress: number;
+  bouncePhase: "idle" | "rendering" | "writing";
+  recording: boolean;
+  recordArming: boolean;
+  loopOn: boolean;
+  brace: { on: boolean; start: number; end: number } | null;
+  /** the live tempo (`engine.bpm`) */
+  bpm: number;
+  /** the arrangement's saved tempo */
+  songBpm: number;
+  countInBars: number;
+  metronome: boolean;
+  followPlayhead: boolean;
+  launchQuant: number;
+  pendingLaunch: { target: number; atBeat: number } | null;
+  /** the library row auditioning, if any */
+  previewing: string | null;
+  /** the AudioContext lifecycle phase (§1) */
+  context: string;
+}
+
 export type EngineEvent =
   | "state"
   | "wet"
@@ -645,6 +676,34 @@ class AudioEngine {
   /** the transport state, for UI and checks */
   transportState(): TransportState {
     return this._tp;
+  }
+  /** The transport as plain copied data, for `useTransport()` (hooks/useTransport.ts). A
+   * fresh object every call; the snapshot store keeps the old one while nothing changed. */
+  transportView(): TransportView {
+    const loop = this.arrangement.loop;
+    return {
+      tag: this._tp.tag,
+      labPlaying: this.playing,
+      seqPlaying: this.sequencePlaying,
+      arranging: this.arrangeMode,
+      bouncing: this.bouncing,
+      bounceId: this.bounceId,
+      bounceProgress: this.bounceProgress,
+      bouncePhase: this.bouncePhase,
+      recording: this.recording,
+      recordArming: this.recordArming,
+      loopOn: this.loopOn,
+      brace: loop ? { on: !!loop.on, start: loop.start, end: loop.end } : null,
+      bpm: this.bpm,
+      songBpm: this.arrangement.bpm,
+      countInBars: this.countInBars,
+      metronome: this.metronome,
+      followPlayhead: this.followPlayhead,
+      launchQuant: this.launchQuant,
+      pendingLaunch: this.pendingLaunch(),
+      previewing: this.libraryPreviewing(),
+      context: this._life.state.phase,
+    };
   }
   private get by(): By {
     return this._byBounce ? "bounce" : "user";

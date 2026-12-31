@@ -6,6 +6,7 @@
 import { useRef, type ReactNode } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useTransport } from "../../hooks/useTransport";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { Knob } from "../Knob";
 import { GridMenu } from "./GridMenu";
@@ -72,8 +73,9 @@ function fmtBarBeat(beat: number, bpb: number): string {
 
 export function PlaybackPane() {
   const eng = useEngine(["transport", "arrange", "clip", "select"]);
-  const audition = !!eng.libraryPreviewing();
-  const playing = (eng.sequencePlaying && eng.arrangeMode) || audition;
+  const tp = useTransport();
+  const audition = !!tp.previewing;
+  const playing = (tp.seqPlaying && tp.arranging) || audition;
   const bpb = eng.arrangement.beatsPerBar;
   const loop = eng.arrangement.loop;
   const loopOn = !!loop?.on;
@@ -142,7 +144,7 @@ export function PlaybackPane() {
           <button
             className={iconBtn + (playing ? activeCls : idle)}
             onClick={() => engine.toggleArrangement()}
-            title={audition && !eng.sequencePlaying ? "stop preview (Space)" : "play / stop (Space)"}
+            title={audition && !tp.seqPlaying ? "stop preview (Space)" : "play / stop (Space)"}
           >
             <span
               className={playing ? "icon-pause small" : "icon-play small"}
@@ -152,16 +154,16 @@ export function PlaybackPane() {
           <button
             className={
               iconBtn +
-              (eng.recording
+              (tp.recording
                 ? "border-red-500 bg-red-500 text-[#111]"
-                : eng.recordArming
+                : tp.recordArming
                   ? "animate-pulse border-red-500 text-red-500"
                   : idle)
             }
             onClick={() => engine.toggleRecord()}
-            aria-busy={eng.recordArming}
+            aria-busy={tp.recordArming}
             title={
-              eng.recordArming
+              tp.recordArming
                 ? "waiting for microphone access — allow it in the browser prompt (check the address bar). Click to cancel."
                 : "record into the armed track (Shift+R)"
             }
@@ -169,7 +171,7 @@ export function PlaybackPane() {
             <span
               className={
                 "inline-block size-2.5 rounded-full " +
-                (eng.recording ? "bg-[#111]" : "bg-red-500")
+                (tp.recording ? "bg-[#111]" : "bg-red-500")
               }
               aria-hidden
             />
@@ -302,8 +304,8 @@ export function PlaybackPane() {
         </label>
 
         <button
-          className={ctl + px + onOff(eng.metronome)}
-          onClick={() => engine.setMetronome(!eng.metronome)}
+          className={ctl + px + onOff(tp.metronome)}
+          onClick={() => engine.setMetronome(!tp.metronome)}
           title="metronome"
         >
           ♩
@@ -311,7 +313,7 @@ export function PlaybackPane() {
         <label className="flex items-center gap-1">
           <span className={cap}>in</span>
           <Select
-            value={eng.countInBars}
+            value={tp.countInBars}
             onChange={(n) => engine.setCountInBars(n)}
             title="count-in bars"
           >
@@ -322,8 +324,8 @@ export function PlaybackPane() {
         </label>
 
         <button
-          className={ctl + px + onOff(eng.followPlayhead)}
-          onClick={() => engine.setFollowPlayhead(!eng.followPlayhead)}
+          className={ctl + px + onOff(tp.followPlayhead)}
+          onClick={() => engine.setFollowPlayhead(!tp.followPlayhead)}
           title="follow playhead"
         >
           follow
@@ -361,7 +363,7 @@ export function PlaybackPane() {
         </span>
       </div>
 
-      {eng.recording && loopOn && (
+      {tp.recording && loopOn && (
         <div className="px-2.5 font-mono text-[12px] text-faint" role="status">
           punch = loop brace — audio keeps PCM inside the loop
         </div>

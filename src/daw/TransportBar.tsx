@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { engine } from "./engine";
 import { jlmTrack } from "./data/tracks";
 import { useEngine } from "./hooks/useEngine";
+import { useTransport } from "./hooks/useTransport";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useRafLoop } from "./hooks/useRafLoop";
 import { scrollToId } from "./lab-utils";
@@ -25,6 +26,7 @@ const NAV: NavItem[] = [
 function MiniTransport() {
   const ref = useRef<HTMLSpanElement>(null);
   const eng = useEngine(["state", "track"]);
+  const tp = useTransport();
   useRafLoop(() => {
     if (!ref.current) return;
     const p = engine.getPosition();
@@ -46,7 +48,7 @@ function MiniTransport() {
       >
         {eng.loading ? (
           <span className="play-spinner small" />
-        ) : eng.playing ? (
+        ) : tp.labPlaying ? (
           <span className="icon-pause small" />
         ) : (
           <span className="icon-play small" />
@@ -57,7 +59,7 @@ function MiniTransport() {
       </span>
       <span className="pointer-events-none absolute top-[calc(100%+9px)] left-0 z-60 hidden whitespace-nowrap rounded-[3px] border border-line2 bg-panel2 px-[10px] py-[6px] font-mono text-[11px] text-daw-text shadow-[0_6px_20px_-8px_rgba(0,0,0,0.8)] group-hover:block">
         ▸ {cur ? cur.title : "—"} ·{" "}
-        {eng.loading ? "loading" : eng.playing ? "playing" : "paused"}
+        {eng.loading ? "loading" : tp.labPlaying ? "playing" : "paused"}
       </span>
     </div>
   );

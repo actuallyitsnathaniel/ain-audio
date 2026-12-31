@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useTransport } from "../../hooks/useTransport";
 
 const ctl =
   "flex h-9 items-center justify-center rounded-sm border font-mono text-[12.5px] transition-colors ";
@@ -65,6 +66,7 @@ function launchLabel(n: number, bpb: number): string {
 
 export function GridMenu() {
   const eng = useEngine(["transport", "arrange"]);
+  const tp = useTransport();
   const bpb = eng.arrangement.beatsPerBar;
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -89,7 +91,7 @@ export function GridMenu() {
   }, [open]);
 
   const summary = snapLabel(eng.snapBeats, bpb);
-  const activeExtras = eng.midiKeys || eng.launchQuant > 0;
+  const activeExtras = eng.midiKeys || tp.launchQuant > 0;
 
   return (
     <div ref={root} className="relative">
@@ -129,7 +131,7 @@ export function GridMenu() {
           <label className="mb-2.5 flex flex-col gap-1">
             <span className={cap}>launch</span>
             <Select
-              value={eng.launchQuant}
+              value={tp.launchQuant}
               onChange={(n) => engine.setLaunchQuant(n)}
               title="launch quantize: while playing, a jump waits for the next boundary"
             >
@@ -140,7 +142,7 @@ export function GridMenu() {
               <option value={bpb * 2}>2 bar</option>
             </Select>
             <span className={cap}>
-              now {launchLabel(eng.launchQuant, bpb)}
+              now {launchLabel(tp.launchQuant, bpb)}
             </span>
           </label>
 

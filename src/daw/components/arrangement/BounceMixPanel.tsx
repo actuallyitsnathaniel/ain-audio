@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
+import { useTransport } from "../../hooks/useTransport";
 import { WAV_FORMATS, type BounceReport, type WavFormat } from "../../export-wav";
 
 const field =
@@ -35,7 +35,7 @@ export function BounceMixPanel({
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
-  useEngine(["transport"]); // render progress
+  const tp = useTransport(); // render progress
   const lengthSec = engine.bounceLengthSec(range);
 
   useEffect(() => {
@@ -208,9 +208,9 @@ export function BounceMixPanel({
           onClick={() => void bounce()}
         >
           {busy
-            ? engine.bouncePhase === "writing"
+            ? tp.bouncePhase === "writing"
               ? "Writing WAV…"
-              : `Rendering… ${Math.round(engine.bounceProgress * 100)}%`
+              : `Rendering… ${Math.round(tp.bounceProgress * 100)}%`
             : report
               ? "Bounce again"
               : "Bounce"}

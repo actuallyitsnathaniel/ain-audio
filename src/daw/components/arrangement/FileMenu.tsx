@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { AIN_ICON } from "../../ain-pack";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useTransport } from "../../hooks/useTransport";
 import { pickAinProject } from "../../file-source";
 import { AudioPrefsPanel } from "./AudioPrefsPanel";
 import { AudioAcceptSheet } from "./AudioAcceptSheet";
@@ -58,6 +59,7 @@ export function FileMenu({
   onPrefsOpenChange: (open: boolean) => void;
 }) {
   const eng = useEngine(["transport", "arrange"]);
+  const tp = useTransport();
   const [menuOpen, setMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [bounceOpen, setBounceOpen] = useState(false);
@@ -200,7 +202,7 @@ export function FileMenu({
       ? "File · saving…"
       : busy === "open"
         ? "File · opening…"
-        : busy === "bounce" || eng.bouncing
+        : busy === "bounce" || tp.bouncing
           ? "File · bounce…"
           : ioLive
             ? eng.inputStatus === "pending"
@@ -303,7 +305,7 @@ export function FileMenu({
               onClick={openBounce}
             >
               <span>
-                {busy === "bounce" || eng.bouncing
+                {busy === "bounce" || tp.bouncing
                   ? "Bouncing…"
                   : "Bounce Mix…"}
               </span>
