@@ -48,36 +48,70 @@ Index:
 
 ## 1. AudioContext lifecycle
 
-**As-is** — `ctx: AudioContext | null` (`engine.ts` field), created lazily in `ensureCtx()`
-(`engine.ts:724-737`), which also calls `resume()` without awaiting it. No `statechange`
-listener. Output device via `applyOutputSink()`.
+**Built (Phase 3.3, the first strangler move):** the transition table is
+[`src/daw/engine/context-fsm.ts`](../../src/daw/engine/context-fsm.ts) (pure, no DOM);
+[`engine/context.ts`](../../src/daw/engine/context.ts) owns the live `AudioContext` and feeds the
+table from the browser's own events; `engine.ts` holds the result in `_life` and reacts in
+`onContextChange`. Read-only for UI/checks: `engine.contextState()` → `{ phase, error }`.
+Checks: `check:context-fsm` (all 70 phase × event cells against a hand-written table, plus the
+paths below) and `check:context-lifecycle` (the real engine in Chromium).
 
-**Gaps:** no handling of `"interrupted"` (Safari/iOS), no recovery when the sink device
-disappears, no "needs gesture" state for the UI to prompt on.
-
-**Target**
+*Was:* `ctx` created lazily in `ensureCtx()`, `resume()` fired and forgotten, no `statechange`
+listener — an iOS interruption or a browser suspend left the transport "playing" on a frozen
+clock, and a refused `resume()` vanished.
 
 ```mermaid
 stateDiagram-v2
   [*] --> none
-  none --> needsGesture: engine used before user gesture
-  none --> starting: GESTURE / create ctx
-  needsGesture --> starting: GESTURE
-  starting --> running: ctx.state = running
-  starting --> failed: constructor or resume throws
-  running --> suspended: SUSPEND / statechange=suspended
-  running --> interrupted: statechange=interrupted
-  suspended --> starting: GESTURE / resume()
-  interrupted --> running: statechange=running
-  interrupted --> suspended: statechange=suspended
-  running --> closed: CLOSE
-  failed --> starting: RETRY
+  none --> starting: CREATE (ensureCtx)
+  starting --> failed: CREATE_FAILED · RESUME_FAILED
+  starting --> running: STATE running
+  starting --> interrupted: STATE interrupted
+  running --> suspended: STATE suspended (browser paused us)
+  running --> interrupted: STATE interrupted (call, Siri, other app, lock)
+  suspended --> starting: RESUME (play pressed)
+  suspended --> running: STATE running
+  interrupted --> running: STATE running (OS gave the device back)
+  interrupted --> suspended: STATE suspended
+  failed --> starting: RESUME · CREATE (play pressed again)
+  failed --> running: STATE running
+  running --> closed: STATE closed · CLOSE
   closed --> [*]
 ```
 
-**Invariants:** nothing schedules audio unless state is `running` · the Transport receives
-`CONTEXT_LOST` on `suspended`/`interrupted`/`closed` and moves to `stopped` (no silent "playing"
-with a dead clock) · `resume()` is awaited and its failure surfaces.
+Not drawn: `DEVICE_ERROR` (Chromium 128+ `error` event) keeps the phase and records the error;
+the device leaving `running` arrives as its own `STATE`. `RESUME` while running / starting /
+interrupted and `RESUME_FAILED` while interrupted are legal no-ops: Chromium rejects `resume()`
+during an interruption, which is waiting, not failure. `closed` absorbs late facts; a new
+`CREATE`/`RESUME` there is illegal. Illegal events throw in dev (`import.meta.env.DEV`), warn
+in prod.
+
+There is no separate `needsGesture` state (the old target had one): a context made before a
+user gesture starts `suspended`, `ensureCtx` asks to resume, and that attempt stays pending
+under the autoplay policy until a gesture — the phase reads `starting` meanwhile. Each later
+`ensureCtx` calls `resume()` again (inside the gesture is the one that counts) but dispatches
+nothing new.
+
+**Device switches:** the spec's `setSinkId()` takes a running context through
+`suspended → running`. While a switch is in flight the controller absorbs `statechange` and
+`error` (the caller gets any rejection) and dispatches the settled state afterwards; a switch to
+the device it's already on is skipped (Chromium would still bounce the context — and the
+startup call to the default device did exactly that, which the new check caught).
+
+**Invariants (enforced):**
+- **The transport never claims to be playing on a stopped clock.** Any `clockDown` phase
+  (`suspended | interrupted | failed | closed`) — or a refused resume while interrupted —
+  runs `stopForLostClock()`: the arrangement stops with the cursor left where the clock froze
+  (never behind the start of a play that never took), a running take is finished and kept,
+  library preview and the Lab A/B pause.
+- **`resume()` is awaited and its failure surfaces:** `failed` + a "couldn't start" nudge;
+  pressing play retries.
+- Nudges say why playback stopped (`ctxInterrupted`, `ctxPaused`, `ctxFailed`, `outputSink`)
+  and clear once the context is running again.
+- A device error with a chosen output device falls back to the system default, then makes one
+  recovery `resume()` (the page already has user activation).
+- An offline bounce never touches the controller: it swaps its own `OfflineAudioContext` into
+  `engine.ctx`, and `stopForLostClock` ignores the live context while `_offline`.
 
 ## 2. Lab track loader
 

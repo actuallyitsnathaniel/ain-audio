@@ -25,6 +25,8 @@ jobs:
       - run: npm run lint -- --max-warnings 0
       - run: npm run build
       - run: npm run check:build-assets
+      # AudioContext lifecycle FSM: every phase × event against the hand-written table (Node only)
+      - run: npm run check:context-fsm
 
   rust:
     name: rust dsp · native tests · wasm reproducible
@@ -90,6 +92,8 @@ jobs:
       - run: npm run check:monitor-fx
       # offline bounce: lossless, repeatable, latency-compensated; the Rust export's real download
       - run: npm run check:offline-bounce
+      # lost audio clock (interruption, browser suspend, refused resume, device error) stops the transport
+      - run: npm run check:context-lifecycle
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
       # (tolerance-based — CI's Chromium differs from the one the golden was made with)
       - run: npm run dsp:golden

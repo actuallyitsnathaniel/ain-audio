@@ -127,6 +127,8 @@ import {
   type DrumPartialFilt,
 } from "./voice-env";
 import { parseMidi } from "./data/midi-file";
+import { AudioContextLifecycle } from "./engine/context";
+import { clockDown, type CtxEvent, type CtxState } from "./engine/context-fsm";
 import {
   DEFAULT_KIT,
   defaultSequence,
@@ -716,6 +718,7 @@ class AudioEngine {
   private _tdBuf = new Float32Array(2048);
 
   constructor() {
+    this._life.onChange((next, prev, e) => this.onContextChange(next, prev, e));
     const v = parseFloat(localStorage.getItem(LS_WET) || "");
     this.wet = isNaN(v) ? 1 : Math.min(1, Math.max(0, v));
     // transport clock starts in lockstep with the restored arrangement — otherwise the
@@ -806,22 +809,121 @@ class AudioEngine {
     return !!(this.track && this.track.kind === "pair");
   }
 
+  // ── AudioContext lifecycle (engine/context.ts, 03-STATE-MACHINES §1) ──
+  private readonly _life = new AudioContextLifecycle();
+
+  /** The live context's lifecycle phase (+ last error) — for UI and checks. */
+  contextState(): CtxState {
+    return this._life.state;
+  }
+
   private ensureCtx(): AudioContext {
     // an offline bounce has swapped its OfflineAudioContext in (see `renderMixOffline`):
     // never create, resume or re-sink while it renders
     if (this._offline) return this.ctx!;
     if (!this.ctx) {
-      const Ctor =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
       // interactive = lowest glitch-free output buffer the browser will give us
-      this.ctx = new Ctor({ latencyHint: "interactive" });
+      this.ctx = this._life.create({ latencyHint: "interactive" });
       this.buildGraph();
       void this.applyOutputSink();
     }
-    if (this.ctx.state === "suspended") void this.ctx.resume();
+    // awaited inside the controller; a failure lands in onContextChange (not swallowed)
+    if (this.ctx.state !== "running") void this._life.resume();
     return this.ctx;
+  }
+
+  // Invariant (§1): the transport never claims to be playing on a stopped or dead clock.
+  // Any phase where the clock is down stops whatever is playing — including a resume()
+  // that failed while interrupted, which changes no phase but means a play press didn't
+  // take — and says why.
+  private onContextChange(next: CtxState, prev: CtxState, e: CtxEvent) {
+    if (next.phase === "running") {
+      this.clearNudge("ctxInterrupted");
+      this.clearNudge("ctxPaused");
+      this.clearNudge("ctxFailed");
+    }
+    if (e.type === "DEVICE_ERROR") void this.recoverFromDeviceError();
+    if (clockDown(next)) {
+      const stopped = this.stopForLostClock();
+      if (next.phase === "failed" && prev.phase !== "failed")
+        this.pushNudge({
+          id: "ctxFailed",
+          dismissible: true,
+          message: `Audio couldn’t start (${next.error ?? "unknown error"}). Press play to try again.`,
+        });
+      else if (next.phase === "closed" && prev.phase !== "closed")
+        this.pushNudge({
+          id: "ctxFailed",
+          dismissible: false,
+          message: "The browser closed the audio engine. Reload the page to get sound back.",
+        });
+      else if (stopped && next.phase === "interrupted")
+        this.pushNudge({
+          id: "ctxInterrupted",
+          dismissible: true,
+          message:
+            "Audio was interrupted by your device (a call, another app, or the screen locking). Playback stopped — press play once it’s free.",
+        });
+      else if (stopped && next.phase === "suspended")
+        this.pushNudge({
+          id: "ctxPaused",
+          dismissible: true,
+          message: "The browser paused audio, so playback stopped. Press play to carry on.",
+        });
+    }
+    this.emit("transport");
+  }
+
+  /** Stop everything that runs on the audio clock, keeping the cursor where it stopped and any
+   * take recorded so far. Returns whether anything was playing. */
+  private stopForLostClock(): boolean {
+    // a bounce renders on its own OfflineAudioContext and owns the transport until it ends
+    if (this._offline) return false;
+    let stopped = false;
+    if (this.sequencePlaying) {
+      if (this.arrangeMode) {
+        // ctx.currentTime froze when the clock stopped. A play that never got going (its
+        // resume was refused) reads behind its own start — the scheduler's lead-in — so it
+        // must not drag the cursor back.
+        const at = Math.max(this.currentBeat(), this._seqAnchorBeat);
+        this.stopArrangement(); // ends a running take (finishRecording keeps it)
+        this.setInsertBeat(Math.max(0, at));
+      } else this.stopSequence();
+      stopped = true;
+    }
+    if (this._libPreview) {
+      this.stopLibraryPreview();
+      stopped = true;
+    }
+    if (this.playing) {
+      this.pause();
+      stopped = true;
+    }
+    return stopped;
+  }
+
+  /** The output device failed under a live context (Chromium's `error` event). A chosen device
+   * falls back to the system default; then one resume attempt (the page already has a user
+   * activation, so it's allowed without a new gesture). */
+  private async recoverFromDeviceError() {
+    const chosen = !!this.audioPrefs.outputDeviceId;
+    if (chosen) {
+      this.audioPrefs.outputDeviceId = null;
+      this.persistAudioPrefs();
+      try {
+        await this._life.setSink("");
+      } catch {
+        /* the resume below is still worth a try */
+      }
+    }
+    this.pushNudge({
+      id: "outputSink",
+      dismissible: true,
+      message: chosen
+        ? "Your output device stopped responding — switched to the system default."
+        : "The audio output stopped responding. Press play to restart it.",
+    });
+    await this._life.resume();
   }
 
   private buildGraph() {
@@ -3109,17 +3211,14 @@ class AudioEngine {
   }
 
   supportsSinkId(): boolean {
-    const c = this.ctx as (AudioContext & { setSinkId?: unknown }) | null;
-    return typeof c?.setSinkId === "function" || typeof (AudioContext.prototype as unknown as { setSinkId?: unknown }).setSinkId === "function";
+    return this._life.supportsSink();
   }
 
   private async applyOutputSink() {
-    const c = this.ensureCtx() as AudioContext & {
-      setSinkId?: (id: string) => Promise<void>;
-    };
-    if (typeof c.setSinkId !== "function") return;
+    this.ensureCtx();
+    if (!this._life.supportsSink()) return;
     try {
-      await c.setSinkId(this.audioPrefs.outputDeviceId || "");
+      await this._life.setSink(this.audioPrefs.outputDeviceId || "");
     } catch {
       this.audioPrefs.outputDeviceId = null;
       this.persistAudioPrefs();
@@ -3130,7 +3229,7 @@ class AudioEngine {
           "Could not switch output device — fell back to the browser default.",
       });
       try {
-        await c.setSinkId("");
+        await this._life.setSink("");
       } catch {
         /* fine */
       }

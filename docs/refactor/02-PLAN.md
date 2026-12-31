@@ -136,6 +136,12 @@ over SAB on /studio.
 
 ### Phase 3 — Break up `engine.ts`; explicit state machines · ~3–4 weeks (can overlap Phase 2)
 
+**Status (2026-12-30): in progress.** First move: the **Context FSM** (3.3) →
+`src/daw/engine/context-fsm.ts` + `context.ts` (03-STATE-MACHINES §1), with `check:context-fsm`
+(transition table) and `check:context-lifecycle` (real engine) in CI. `engine.ts` stays where it
+is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
+once enough has moved out to make that a small diff.
+
 Target module layout (each gets a `README.md` with its state machines and invariants):
 
 ```

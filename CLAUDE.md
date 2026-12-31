@@ -14,6 +14,7 @@ npm run check:build-assets  # every worklet + .wasm emitted and referenced (CI, 
 npm run lint       # eslint — zero errors AND zero warnings (CI runs --max-warnings 0)
 npm run typecheck  # tsc --noEmit — zero errors (CI gate)
 npm run check:docs # every ```mermaid block in docs/ + src/daw/*.md must parse (CI gate)
+npm run check:context-fsm  # AudioContext lifecycle transition table, Node only (CI gate)
 
 # DSP regression: render every custom device × preset offline in Chromium, on the implementation
 # that ships, compare to scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
@@ -29,10 +30,10 @@ npm run check:dsp-wasm-live   # WASM devices live + the 404 → passthrough + no
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
 npm run check:fx-dispose && npm run check:record-arming \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
-  && npm run check:monitor-fx && npm run check:offline-bounce
+  && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, the six browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, the seven browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -50,6 +51,11 @@ The live site is **`src/daw/`**. Almost everything is there.
   ready | synth | preset | transport | clip | midi | patch | arrange | select | save`.
   The arrangement itself persists to IndexedDB via `data/arrangement-persistence.ts` (save FSM,
   `AutosaveBanner` on failure).
+- **`engine/`** — modules moving out of `engine.ts` (Phase 3, strangler; see its README).
+  `context-fsm.ts` + `context.ts`: the AudioContext lifecycle. Create the context only through
+  `ensureCtx()` (never `new AudioContext` / `ctx.resume()` / `setSinkId` directly): a lost clock
+  (interruption, browser suspend, refused resume, device error) must stop the transport, and
+  only the controller sees those events.
 - **Rust/WASM DSP** (`dsp/`, [dsp/README.md](dsp/README.md)): the custom devices in Rust, one
   `ain_dsp.wasm`. **The Rust is the reference** ([ADR-0003](docs/adr/0003-precision-over-parity.md),
   precision over parity): `f64` throughout, an `f64` real FFT, judged by precision specs against the
