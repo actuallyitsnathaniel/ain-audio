@@ -21,6 +21,10 @@
  *      devices at all (cross-correlation lag 0; the default master rack alone delays
  *      ~5,300 samples). A threshold "first sound" would be fooled by linear-phase FIR
  *      pre-ringing, so it's the lag of the best match
+ *   11) user verbs mid-render are rejected (audit B8): library preview, the transport bar's lab
+ *      play, the piano-roll audition, arrangement play / toggle / seek — all pressed while the
+ *      offline context is swapped in. The file matches a clean bounce, and afterwards nothing
+ *      claims to be playing (lab play used to start inside the file and then read "playing")
  *   10) every device is exactly transparent off (audit B4): one at a time, built in place
  *      vs pruned to its bypass delay, bit for bit
  *   8) the Rust export stage end to end: bounceMix's actual download parses as WAVE
@@ -143,6 +147,31 @@ try {
     setTimeout(() => e.cancelBounce(), 30);
     const cancelled = await pc;
 
+    // 11) every user verb pressed mid-render (offline context swapped in) is rejected
+    let poked = null;
+    const origWarm = e.warmArrangementAsync;
+    e.warmArrangementAsync = async function (...args) {
+      const res = await origWarm.apply(this, args);
+      if (poked === null) {
+        poked = !!e._offline;
+        e.previewLibrary("chk-tone");
+        void e.play();
+        e.toggleSequence();
+        e.playArrangement(0);
+        e.toggleArrangement();
+        e.seekArrangement(2);
+      }
+      return res;
+    };
+    const cursorBefore = e.insertBeat;
+    const leak = await e.renderMixOffline({ range: "full" });
+    delete e.warmArrangementAsync;
+    await new Promise((res) => setTimeout(res, 300)); // play() is async (it would load a track)
+    const afterLeak = {
+      poked, lab: e.playing, seq: e.sequencePlaying, preview: e.libraryPreviewing(),
+      tp: e.transportState ? e.transportState().tag : "stopped", cursorKept: e.insertBeat === cursorBefore,
+    };
+
     e.arrangement.loop.on = true;
     const lp = await e.renderMixOffline({ range: "loop" });
     e.arrangement.loop.on = false;
@@ -165,7 +194,7 @@ try {
       expectLen: Math.ceil(e.bounceLengthSec("full") * sr),
       len: a?.length, channels: a?.numberOfChannels, secs: a ? a.length / sr : 0, wall,
       rms: a ? rms(a) : 0, hashA: a && hash(a), hashB: b && hash(b), hashNoPrune: np && hash(np),
-      diffAB: maxDiff(a, b), diffPrune: maxDiff(a, np),
+      diffAB: maxDiff(a, b), diffPrune: maxDiff(a, np), diffLeak: maxDiff(a, leak), afterLeak,
       lag: comp && bare ? bestLag(comp, bare) : null,
       masterOff: e.masterDevices().filter((d) => d.params?.on === false).length,
       sameCtx: e.ctx === liveCtx, sameMaster: e.nodes.master === liveMaster,
@@ -282,6 +311,12 @@ try {
   if (!(r.rms > 1e-3)) fails.push(`2: silent (rms ${r.rms})`);
   if (!(r.diffAB <= 1e-5)) fails.push(`3: two bounces differ by ${r.diffAB}`);
   if (!(r.diffPrune <= 1e-5)) fails.push(`3b: pruning off devices changed the render by ${r.diffPrune}`);
+  const L = r.afterLeak;
+  if (!L.poked) fails.push("11: the verbs weren't pressed mid-render (harness)");
+  if (!(r.diffLeak <= 1e-5)) fails.push(`11: verbs pressed mid-render got into the file (Δ ${r.diffLeak})`);
+  if (L.lab || L.seq || L.preview || L.tp !== "stopped") fails.push(`11: after the bounce something claims to play ${JSON.stringify(L)}`);
+  if (!L.cursorKept) fails.push("11: a mid-render seek moved the cursor");
+  console.log(`11 verbs mid-render: Δ vs clean ${r.diffLeak.toExponential(1)} · after: ${L.tp}`);
   if (r.lag !== 0) fails.push(`7: bounce is ${r.lag} samples off the device-free one (latency not compensated)`);
   console.log(`repeat Δ ${r.diffAB.toExponential(1)} · prune Δ ${r.diffPrune.toExponential(1)} · lag vs device-free ${r.lag}`);
   console.log(`rendered ${r.secs.toFixed(2)} s in ${r.wall.toFixed(2)} s — ×${(r.secs / r.wall).toFixed(1)} realtime (first render, incl. setup)`);

@@ -27,6 +27,8 @@ jobs:
       - run: npm run check:build-assets
       # AudioContext lifecycle FSM: every phase × event against the hand-written table (Node only)
       - run: npm run check:context-fsm
+      # transport FSM: every state × event against the hand-written table (Node only)
+      - run: npm run check:transport-fsm
 
   rust:
     name: rust dsp · native tests · wasm reproducible

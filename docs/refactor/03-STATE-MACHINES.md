@@ -101,7 +101,11 @@ startup call to the default device did exactly that, which the new check caught)
 **Invariants (enforced):**
 - **The transport never claims to be playing on a stopped clock.** Any `clockDown` phase
   (`suspended | interrupted | failed | closed`) — or a refused resume while interrupted —
-  runs `stopForLostClock()`: the arrangement stops with the cursor left where the clock froze
+  runs `stopForLostClock()` — on *news* only (a browser `STATE`, `RESUME_FAILED`,
+  `DEVICE_ERROR`), never on our own `RESUME` request, which `ensureCtx` dispatches
+  synchronously (reacting to it once stopped a play from inside `playSequence`, leaving its
+  scheduler running on a stopped transport; `check:context-lifecycle` now asserts the
+  scheduler timer runs ⇔ the transport plays): the arrangement stops with the cursor left where the clock froze
   (never behind the start of a play that never took), a running take is finished and kept,
   library preview and the Lab A/B pause.
 - **`resume()` is awaited and its failure surfaces:** `failed` + a "couldn't start" nudge;
@@ -164,72 +168,68 @@ tap gains, never on source timing.
 
 The central machine. Owns "what is driving the graph right now".
 
-**As-is** — nine fields spread over the class:
+**Built (Phase 3):** the table is [`src/daw/engine/transport-fsm.ts`](../../src/daw/engine/transport-fsm.ts)
+(pure, import-free); `engine.ts` holds one `_tp` and every change goes through `tp(event)`.
+The five fields that used to be set independently are **read-only views** of it:
 
-| Field | Where | Meaning |
-| --- | --- | --- |
-| `playing` | lab player | A/B track playing |
-| `sequencePlaying` | sequencer | clock running |
-| `transportMode` | `"track" \| "sequence"` | which of the two drives `sum` |
-| `arrangeMode` | | sequencer is playing the arrangement (vs a lab clip) |
-| `recording` | `engine.ts:2465` | a take is open |
-| `bouncing` | `engine.ts:5468` | a bounce owns the transport |
-| `_pendingLaunch` | | quantized seek queued |
-| `_libPreview` | | library audition playing |
-| `inCountIn()` | derived | anchor is in the future |
+| View (old field) | Is |
+| --- | --- |
+| `playing` | `tag = lab` |
+| `sequencePlaying` | `tag = seq`, or a bounce whose own sequencer runs |
+| `transportMode` | `"sequence"` when the sequencer runs, else `"track"` |
+| `arrangeMode` | the sequencer's source is the arrangement (no longer lingers after a stop, a bounce or an abandoned record arm) |
+| `bouncing` | `tag = bouncing` |
 
-Mutual exclusion today is enforced by hand: `play()` stops the sequencer, `playSequence()`
-pauses the lab, every user verb starts with `if (this.bouncing) return;`.
-
-**Target** — one union. Recording and bounce become *sub-states of playing*, not parallel flags:
+Checks: `check:transport-fsm` (84 state × event cells against a hand-written table, the views,
+the paths); `check:offline-bounce` #11 (user verbs pressed mid-render are rejected, audit B8).
 
 ```ts
 type TransportState =
-  | { tag: "stopped"; cursorBeat: number }
-  | { tag: "labPlaying"; trackId: string }                      // A/B lab
-  | { tag: "clipPlaying"; clipId: string; anchor: Anchor }       // lab clip / piano-roll audition
-  | { tag: "previewing"; bufId: string }                         // library audition
-  | { tag: "countIn"; anchor: Anchor; then: PlayIntent }
-  | { tag: "arrangePlaying"; anchor: Anchor; take?: TakeRef; pending?: Launch }
-  | { tag: "bouncing"; bounceId: number; anchor: Anchor; cancelling: boolean };
+  | { tag: "stopped" }
+  | { tag: "lab" }                                  // the A/B track player
+  | { tag: "seq"; source: "clip" | "arrange" }      // the lookahead scheduler, count-in included
+  | { tag: "bouncing"; seq: "arrange" | null };     // a bounce owns it; `seq` = its own sequencer
 ```
 
 ```mermaid
 stateDiagram-v2
   [*] --> stopped
-  stopped --> labPlaying: LAB_PLAY
-  stopped --> clipPlaying: CLIP_PLAY
-  stopped --> previewing: PREVIEW(buf)
-  stopped --> countIn: ARR_PLAY [countInBars>0]
-  stopped --> arrangePlaying: ARR_PLAY [countInBars=0]
-  stopped --> bouncing: BOUNCE
-
-  labPlaying --> stopped: LAB_PAUSE
-  labPlaying --> arrangePlaying: ARR_PLAY / stop lab first
-  clipPlaying --> stopped: STOP
-  previewing --> stopped: PREVIEW_END / STOP
-  previewing --> arrangePlaying: ARR_PLAY / stop preview first
-
-  countIn --> arrangePlaying: anchor reached (clock)
-  countIn --> stopped: STOP
-
-  arrangePlaying --> stopped: STOP (cursor=home) / PAUSE (cursor=here)
-  arrangePlaying --> arrangePlaying: SEEK [quant=0] / re-anchor
-  arrangePlaying --> arrangePlaying: SEEK [quant>0] / queue launch (§5)
-  arrangePlaying --> arrangePlaying: BRACE_TOGGLE / reseat · BRACE_EDIT / rematerialize (§6)
-
-  bouncing --> stopped: BOUNCE_DONE / BOUNCE_CANCELLED
+  stopped --> lab: LAB_PLAY
+  lab --> stopped: LAB_STOP
+  stopped --> seq: SEQ_PLAY(clip | arrange)
+  seq --> seq: SEQ_PLAY / re-anchor or switch source
+  seq --> stopped: SEQ_STOP
+  stopped --> bouncing: BOUNCE_START
+  bouncing --> bouncing: SEQ_PLAY / SEQ_STOP (by bounce)
+  bouncing --> stopped: BOUNCE_END
   note right of bouncing
-    every user verb is Rejected here
-    (replaces the N "if bouncing return" guards)
+    every user event is Rejected here
+    (replaces the "if bouncing return" guards)
   end note
 ```
 
-**Invariants:** exactly one source drives `sum` (no double-sum — the reason `transportMode`
-exists) · `take` present ⇒ tag is `countIn`/`arrangePlaying` · stopping always releases
-scheduled voices and stops audio-clip sources · `CONTEXT_LOST` from §1 forces `stopped` from any
-state · the stopped cursor is `insertBeat`; the playing cursor is `currentBeat()` (one cursor,
-AUDIO.md).
+**Who's asking.** Events carry `by: "user" | "bounce"`. The bounce's one call into the transport
+(`playSequence(span.start, "arrange")` in `renderMixOffline`) is wrapped in `_byBounce`;
+everything else is a user. `_offline` can't tell them apart — it's set for the whole render,
+user clicks included, which is how B8 happened.
+
+**Rejected vs illegal.** A user event mid-bounce is *rejected*: expected, ignored (`VERB` is the
+permission-only event for preview, seek, record and cursor verbs). *Illegal* is a bug and throws
+in dev: `SEQ_PLAY` or `BOUNCE_START` while the lab plays, `LAB_PLAY` while the sequencer runs —
+the caller must stop the other source first (that ordering *is* the mutual exclusion), and the
+bounce pauses the lab and stops the arrangement before `BOUNCE_START`.
+
+**Deliberately not in this machine** (the old target folded them in; they stay their own):
+- **Library preview** (§12) is an audition layer — it plays over the arrangement, as it always
+  has; it is only *gated* here (`VERB`, rejected mid-bounce).
+- **Recording / arming** (§7) and the **launch queue** (§5). `take ⇒ arrangement playing` is
+  §7's invariant.
+- **Count-in** is `seq:arrange` with the anchor in the future (`inCountIn()`), not a tag.
+
+**Invariants (enforced):** exactly one source drives `sum` (lab xor sequencer — no state has
+both, and reaching one from the other without a stop is illegal) · nothing a user does reaches
+a bounce's file · the clock-down handling of §1 stops whatever the views say is playing · the
+stopped cursor is `insertBeat`; the playing cursor is `currentBeat()` (one cursor, AUDIO.md).
 
 ## 5. Launch quantize queue
 

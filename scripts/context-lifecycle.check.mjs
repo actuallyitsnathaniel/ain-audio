@@ -51,6 +51,7 @@ const res = await page.evaluate(async () => {
       playing: engine.sequencePlaying,
       beat: engine.insertBeat,
       nudges: engine.audioNudges.map((n) => n.id),
+      schedTimer: !!engine._schedTimer, // the scheduler only runs while the transport plays
     };
     out.push(r);
     return r;
@@ -59,6 +60,12 @@ const res = await page.evaluate(async () => {
   const fakeState = (st) =>
     Object.defineProperty(ctx, "state", { configurable: true, get: () => st });
   const realState = () => delete ctx.state; // own property gone → the prototype getter again
+  // a real interruption also stops the clock: currentTime holds still until it's over
+  const freezeClock = () => {
+    const t = ctx.currentTime;
+    Object.defineProperty(ctx, "currentTime", { configurable: true, get: () => t });
+  };
+  const thawClock = () => delete ctx.currentTime;
   const fire = (type) => ctx.dispatchEvent(new Event(type));
   const rejectResume = (err) => {
     ctx.resume = () => Promise.reject(err);
@@ -71,6 +78,7 @@ const res = await page.evaluate(async () => {
   snap("playing");
 
   // A) interrupted under playback
+  freezeClock();
   fakeState("interrupted");
   fire("statechange");
   await sleep(50);
@@ -78,12 +86,20 @@ const res = await page.evaluate(async () => {
 
   // B) play during the interruption: resume() rejects
   rejectResume(new DOMException("context is interrupted", "InvalidStateError"));
+  const tPress = performance.now();
+  let tStopped = null;
+  const watch = () => {
+    if (!engine.sequencePlaying) tStopped = performance.now();
+    else requestAnimationFrame(watch);
+  };
   engine.playArrangement(engine.insertBeat);
+  watch();
   await sleep(150);
-  snap("B play while interrupted");
+  snap("B play while interrupted").refusedMs = tStopped === null ? null : tStopped - tPress;
 
   // C) device handed back
   realResume();
+  thawClock();
   realState();
   fire("statechange");
   await sleep(50);
@@ -141,6 +157,7 @@ ok(A.beat > 0.2, `A: cursor kept where the clock stopped (beat ${A.beat.toFixed(
 ok(A.nudges.includes("ctxInterrupted"), "A: interrupted nudge shown");
 const B = at("B play while interrupted");
 ok(Math.abs(B.beat - A.beat) < 1e-9, `B: the refused play leaves the cursor alone (${A.beat.toFixed(2)} → ${B.beat.toFixed(2)})`);
+ok(B.refusedMs !== null && B.refusedMs < 50, `B: the refused play is stopped promptly (${B.refusedMs?.toFixed(1)} ms)`);
 ok(B.phase === "interrupted" && !B.error, "B: rejected resume while interrupted → still interrupted, no failure");
 ok(!B.playing, "B: transport not left playing on a dead clock");
 ok(!B.nudges.includes("ctxFailed"), "B: no 'couldn't start' nudge");
@@ -160,6 +177,8 @@ const F = at("F after device error");
 ok(!F.playing, "F: device error stops the transport");
 ok(F.nudges.includes("outputSink"), "F: output nudge shown");
 ok(F.phase === "running" && F.error === null, "F: the recovery resume brings it back");
+for (const r of res)
+  ok(r.schedTimer === r.playing, `${r.label}: scheduler timer ${r.schedTimer ? "running" : "off"} ⇔ transport ${r.playing ? "playing" : "stopped"}`);
 ok(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
 
 await browser.close();

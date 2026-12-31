@@ -279,9 +279,12 @@ playhead reads `getSequencePosition()` (a pure clock read) from `useRafLoop`. Te
 re-anchor the clock so the playhead doesn't jump. API: `setActiveClip`/`getClip`, `setBpm`,
 `setLoop`, `playSequence`/`stopSequence`/`toggleSequence`, `getSequencePosition()`.
 
-**Transport mutual-exclusion.** `transportMode: "track" | "sequence"`. `playSequence()` calls
-`pause()` (track playback feeds the taps; the sequencer feeds `sum` — both at once double-sums and
-corrupts metering); `play()` calls `stopSequence()`.
+**Transport mutual-exclusion.** One state machine (`engine/transport-fsm.ts`,
+03-STATE-MACHINES §4): stopped · lab · seq(clip | arrange) · bouncing. `playing`,
+`sequencePlaying`, `transportMode`, `arrangeMode` and `bouncing` are read-only views of it.
+`playSequence()` calls `pause()` and `play()` calls `stopSequence()` first (track playback feeds
+the taps; the sequencer feeds `sum` — both at once double-sums and corrupts metering); skipping
+that stop is an illegal transition and throws in dev.
 
 **Consolidate = real bounce (audio).** `consolidateSelection()` (⌘J) is async: audio tracks
 render their selected clips through an `OfflineAudioContext` (`renderAudioSpan`) into ONE new
@@ -588,7 +591,9 @@ nothing (no file, no cached bounce); `renderMixOffline` resolves `null` and `bou
 `null`. Hitting **Space** mid-bounce raises
 [BounceCancelConfirm](components/arrangement/BounceCancelConfirm.tsx) — a real dialog, not
 `window.confirm`, which would block the main thread. While a bounce runs it owns the transport:
-`toggleArrangement` / `seekArrangement` / `toggleRecord` and friends no-op.
+every user verb is rejected by the transport FSM — arrangement play / seek / record, and also the
+transport bar's lab play, library preview and the piano-roll audition, which mid-render would
+otherwise land on the offline graph and in the file (audit B8, `check:offline-bounce` #11).
 
 | Zip path | Contents |
 |----------|----------|
