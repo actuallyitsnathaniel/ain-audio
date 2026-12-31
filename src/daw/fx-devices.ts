@@ -511,6 +511,67 @@ export function filterMorphToBiquad(
   };
 }
 
+// ── exact bypass ──
+// "Off" must be the dry signal exactly, not the device parked somewhere "neutral" (audit B4:
+// a 20 kHz lowpass, an allpass chain at 20 kHz, a compressor gliding toward a wet gain of 0
+// it never reaches). A device with a bypass routes in → dry → out beside in → device → wet
+// → out and crossfades with LINEAR ramps, which land on exactly 0 and 1 (setTargetAtTime
+// only approaches them). On a node's first apply the gains are set outright: a fresh
+// context — every offline bounce — must not open with a glide from construction values.
+
+const BYPASS_RAMP_S = 0.03;
+
+/** A param driven by [`rampExact`]: its last target (NaN = never set). */
+interface ExactParam {
+  param: AudioParam;
+  target: number;
+}
+
+const exactParam = (param: AudioParam): ExactParam => ({ param, target: NaN });
+
+/**
+ * Move to `v`: outright the first time, else a linear ramp that ends exactly on `v`. The
+ * same target again does nothing — devices are re-applied with unchanged params all the
+ * time, and re-scheduling would cancel the exact value and restart from `param.value`,
+ * which on a context that hasn't rendered yet is still the construction default.
+ */
+function rampExact(p: ExactParam, v: number, t: number) {
+  if (p.target === v) return;
+  const first = Number.isNaN(p.target);
+  p.target = v;
+  const param = p.param;
+  if (first) {
+    param.cancelScheduledValues(t);
+    param.setValueAtTime(v, t);
+    return;
+  }
+  // hold wherever a running ramp has got to, then head for the new target
+  const hold = (param as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam })
+    .cancelAndHoldAtTime;
+  if (hold) hold.call(param, t);
+  else {
+    param.cancelScheduledValues(t);
+    param.setValueAtTime(param.value, t);
+  }
+  param.linearRampToValueAtTime(v, t + BYPASS_RAMP_S);
+}
+
+/** in → dry → out and in → (device) → wet → out; `set(on, t)` crossfades exactly. */
+function bypassPair(ctx: AudioContext, inGain: GainNode, outGain: GainNode, deviceOut: AudioNode) {
+  const dry = ctx.createGain();
+  const wet = ctx.createGain();
+  inGain.connect(dry);
+  dry.connect(outGain);
+  deviceOut.connect(wet);
+  wet.connect(outGain);
+  const w = exactParam(wet.gain);
+  const d = exactParam(dry.gain);
+  return (on: boolean, t: number) => {
+    rampExact(w, on ? 1 : 0, t);
+    rampExact(d, on ? 0 : 1, t);
+  };
+}
+
 function buildFilter(ctx: AudioContext): FxDeviceNodes {
   const filter = ctx.createBiquadFilter();
   filter.type = "lowpass";
@@ -519,22 +580,24 @@ function buildFilter(ctx: AudioContext): FxDeviceNodes {
   const inGain = ctx.createGain();
   const outGain = ctx.createGain();
   inGain.connect(filter);
-  filter.connect(outGain);
+  const bypass = bypassPair(ctx, inGain, outGain, filter);
   return {
     in: inGain,
     out: outGain,
     apply: (p, c) => {
       const fx = p as FxParams["filter"];
       const t = c.currentTime;
+      // the filter keeps its settings while off (exact dry via the bypass), so turning it
+      // back on doesn't sweep in from a parked 20 kHz
       const { type, cut, q } = filterParamsToBiquad(
         fx.mode ?? "low",
         fx.freq ?? 2000,
         fx.reso ?? 0.7,
-        fx.on,
       );
       filter.type = type;
       filter.frequency.setTargetAtTime(cut, t, 0.03);
       filter.Q.setTargetAtTime(q, t, 0.03);
+      bypass(!!fx.on, t);
     },
   };
 }
@@ -559,6 +622,8 @@ function buildComp(ctx: AudioContext): FxDeviceNodes {
   wet.connect(outGain);
   const viz = createFxVizSlot("comp", COMP_VIZ_BINS);
   let liveOn = false;
+  const wetP = exactParam(wet.gain);
+  const dryP = exactParam(dry.gain);
   return {
     in: inGain,
     out: outGain,
@@ -575,16 +640,11 @@ function buildComp(ctx: AudioContext): FxDeviceNodes {
         comp.release.setTargetAtTime(Math.max(0.01, fx.release), t, 0.03);
         comp.knee.setTargetAtTime(Math.max(0, Math.min(40, fx.knee ?? 6)), t, 0.03);
         makeup.gain.setTargetAtTime(db2lin(fx.makeup), t, 0.03);
-        wet.gain.setTargetAtTime(mix, t, 0.03);
-        dry.gain.setTargetAtTime(1 - mix, t, 0.03);
-      } else {
-        comp.threshold.setTargetAtTime(0, t, 0.03);
-        comp.ratio.setTargetAtTime(1, t, 0.03);
-        comp.knee.setTargetAtTime(0, t, 0.03);
-        makeup.gain.setTargetAtTime(1, t, 0.03);
-        wet.gain.setTargetAtTime(0, t, 0.03);
-        dry.gain.setTargetAtTime(1, t, 0.03);
       }
+      // dry / wet with exact endpoints: off is the dry signal exactly (audit B4 — these used
+      // to glide toward 0 / 1 from wet 1 / dry 0, so a fresh context opened compressed)
+      rampExact(wetP, fx.on ? mix : 0, t);
+      rampExact(dryP, fx.on ? 1 - mix : 1, t);
     },
     tick: () => {
       const gr = liveOn ? Math.min(1, Math.max(0, -comp.reduction / 24)) : 0;
@@ -816,7 +876,7 @@ function buildDisperser(ctx: AudioContext): FxDeviceNodes {
     stages.push(ap);
     prev = ap;
   }
-  prev.connect(outGain);
+  const bypass = bypassPair(ctx, inGain, outGain, prev);
 
   return {
     in: inGain,
@@ -824,13 +884,15 @@ function buildDisperser(ctx: AudioContext): FxDeviceNodes {
     apply: (p, c) => {
       const fx = p as FxParams["disperser"];
       const t = c.currentTime;
-      const tuned = disperserStageParams(fx.on, fx.freq, fx.amount);
+      // stages keep their tuning while off (exact dry via the bypass)
+      const tuned = disperserStageParams(true, fx.freq, fx.amount);
       for (let i = 0; i < DISPERSER_STAGES; i++) {
         const ap = stages[i];
         const s = tuned[i];
         ap.frequency.setTargetAtTime(s.freq, t, 0.03);
         ap.Q.setTargetAtTime(s.q, t, 0.03);
       }
+      bypass(!!fx.on, t);
     },
   };
 }

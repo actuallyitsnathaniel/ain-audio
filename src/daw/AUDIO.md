@@ -43,7 +43,7 @@ blob into it (ramped via `setTargetAtTime`, click-safe). Adding a new effect = o
 | Type     | Node(s)                             | Notes                                                                                                                                                                                                                                                                                                                                  |
 | -------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `filter` | BiquadFilter | Ableton-style multimode: **LP / HP / BP / Notch** chips + **freq** + **reso** (Q). Old `morph` migrates. Magnitude viz. |
-| `comp`   | DynamicsCompressor + makeup + dry/wet | Ableton-style: thresh / ratio / attack / release / knee / makeup / mix. Off ⇒ dry pass. Live GR viz. |
+| `comp`   | DynamicsCompressor + makeup + dry/wet | Ableton-style: thresh / ratio / attack / release / knee / makeup / mix. Off ⇒ exactly dry. Live GR viz. |
 | `delay`  | Delay + feedback (internal dry/wet) | internal parallel/feedback branch. **SYNC** locks delay time to the tempo: the `div` knob steps the straight divisions (`DELAY_DIVS`, 1/16→1/1); separate **`.`/`T`** chips set `feel` dotted (×1.5) / triplet (×2/3). `delaySec = beats × feelMult × 60/bpm`, clamped to 2s; `setBpm` re-applies every chain. Off = free ms (`time`). Persisted `space` migrates → `delay`. |
 | `chorus` | Dual Delay + LFO + feedback (internal dry/wet) | Stereo dual-voice chorus; rate / depth / feedback / mix. Native nodes only. |
 | `comb` | Feedback Delay + damp | Comb filter: `freq` sets delay (=1/f); bipolar **fdbk** (neg = invert); **damp** softens the loop; mix. Magnitude viz. |
@@ -112,9 +112,17 @@ period. PSOLA / Fairbanks remain for `CYCLE_SPLICE=false` only.
 `input → [dev0 → dev1 → …] → output` (empty = passthrough). `addDevice`/`removeDevice`/
 `moveDevice` rebuild the internal connections click-safely by ducking the chain's own output
 gain ~8 ms around the rewire. Serialized form: `FxDeviceState = { id, type, params }` —
-`states()` snapshots, `setDevices(states)` rebuilds. A device is **bypassed by neutralizing it
-in place** via its `apply` (filter → 20 kHz, comp → neutral, wet gains → 0, shaper → null
-curve), so on/off never reconnects — only add/remove/reorder do.
+`states()` snapshots, `setDevices(states)` rebuilds. A device is **bypassed in place** via its
+`apply`, so on/off never reconnects — only add/remove/reorder do — and **off is the dry signal
+exactly**, measured device by device (`check:offline-bounce` #10). Filter, comp and disperser
+crossfade a dry path against the device (`bypassPair` / `rampExact`): linear 30 ms ramps that land
+on exactly 0 and 1, set outright on a node's first apply so a fresh context doesn't open with a
+glide, and skipped when the target hasn't changed (re-scheduling at t = 0 would cancel the exact
+value and restart from `param.value`, which is stale before the first render). The filter and
+disperser keep their settings while off, so turning them back on doesn't sweep in. (They used to
+park "neutral": a 20 kHz lowpass at Q 0.5, an allpass chain smearing ~333 samples of group delay,
+a compressor gliding toward a wet gain it never reached — audit B4.) The rest were already exact:
+wet gains → 0, the shaper → null curve, the Rust devices → their bypass delay.
 
 **Master chain** — `sum → [devices] → anOut`, persisted in localStorage (`ain-master-fx`);
 fresh visitors get the classic five (filter · comp · delay · crush · reverb), all bypassed.
@@ -552,9 +560,9 @@ scheduler and the FX tick are stepped on the render clock (`suspend()` every ~26
 inside the 120 ms lookahead) instead of `setInterval`. Then:
 
 - **Off devices are pruned** (`FxChain` `pruneOff`, offline only): an off device is built as a plain
-  delay of its bypass latency. Only types measured bit-exact when off are pruned (`PRUNABLE_OFF`) —
-  filter, comp and disperser still color the signal when off (audit B4), so they stay built and the
-  bounce matches what you hear. This is most of the speed: a neutralized convolver still convolves.
+  delay of its bypass latency (`PRUNABLE_OFF`: every type, each measured bit-exact against the
+  device built in place — `check:offline-bounce` #10). This is most of the speed: an off reverb's
+  convolver would still convolve.
 - **Latency compensated:** the chains' reported delay (≈5,300 samples for the default master rack,
   which keeps its STFT devices' delay when they're off) is rendered extra and trimmed off the head,
   so the file starts on the downbeat and keeps its whole tail. Track ADC pads are set outright
