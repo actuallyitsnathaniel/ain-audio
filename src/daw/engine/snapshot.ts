@@ -14,6 +14,19 @@ export interface Emitter<E extends string> {
   off(event: E, fn: () => void): void;
 }
 
+/** What a component gets: the compiler refuses writes anywhere in it, and refuses handing a
+ * piece of it to an engine method that takes a mutable object (copy it first). */
+export type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
+/** A private, writable working copy of a snapshot piece (to edit, then hand to the engine). */
+export const mutableCopy = <T>(v: DeepReadonly<T>): T => structuredClone(v) as T;
+
 export interface SnapshotStore<T> {
   subscribe(onChange: () => void): () => void;
   getSnapshot(): T;
@@ -44,14 +57,21 @@ function deepFreeze<T>(v: T): T {
 const DEV = !!(import.meta as { env?: { DEV?: boolean } }).env?.DEV;
 
 /**
- * A store over one module's view. `read` must build a fresh plain object from engine state
- * and never return engine internals (a live array, a node) — the view is copied data.
+ * A store over one module's view.
+ *
+ * Without `copy`, `read` must build a fresh plain object from engine state (a view) and never
+ * return engine internals. With `copy`, `read` may return the engine's LIVE data (e.g. the
+ * arrangement tree): it's compared with the last copy on every read and copied again only
+ * when it differs, so the component never holds a live object. A copied store isn't frozen
+ * (`freeze` should be false): what it hands out may be passed back into the engine, which
+ * must never end up holding a frozen object. Its immutability is the type's (DeepReadonly).
  */
 export function snapshotStore<T extends object, E extends string>(
   emitter: Emitter<E>,
   events: readonly E[],
   read: () => T,
   freeze = DEV,
+  copy?: (live: T) => T,
 ): SnapshotStore<T> {
   let current: T | null = null;
   return {
@@ -62,7 +82,8 @@ export function snapshotStore<T extends object, E extends string>(
     getSnapshot() {
       const next = read();
       if (current !== null && sameValue(current, next)) return current;
-      current = freeze ? deepFreeze(next) : next;
+      const own = copy ? copy(next) : next;
+      current = freeze ? deepFreeze(own) : own;
       return current;
     },
   };

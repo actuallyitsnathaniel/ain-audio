@@ -3,6 +3,8 @@
 import { useRef } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useArrangement } from "../../hooks/useArrangement";
+import { useEdit } from "../../hooks/useEdit";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { shortDeviceLabel } from "../../audio-capability";
 import { dbToMeter, fmtDb, lin2db } from "../../db-fader";
@@ -16,6 +18,8 @@ export function StudioStatusStrip({
   onOpenIo: () => void;
 }) {
   const eng = useEngine(["transport", "fx", "arrange", "midi"]);
+  const arr = useArrangement();
+  const ed = useEdit();
   const rmsRef = useRef<HTMLDivElement>(null);
   const peakRef = useRef<HTMLDivElement>(null);
   const dbRef = useRef<HTMLSpanElement>(null);
@@ -125,12 +129,12 @@ export function StudioStatusStrip({
               ? "n/a"
               : eng.midiStatus}
         </span>
-        {eng.armedChannel && (
+        {ed.armedChannel && (
           <>
             <span className="text-faint">·</span>
             <span className="text-[#e98c79]">
               armed{" "}
-              {eng.arrangement.tracks.find((t) => t.id === eng.armedChannel)
+              {arr.tracks.find((t) => t.id === ed.armedChannel)
                 ?.name || "track"}
             </span>
           </>

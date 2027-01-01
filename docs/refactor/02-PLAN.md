@@ -152,8 +152,17 @@ effects and rAF callbacks pass). Sixth: the **lab player** → `engine.labView()
 display fields copied — catalogue objects never handed out — loading / ready / error, duration, the
 A/B position, level match); 11 render reads moved, the five lab components no longer use
 `useEngine`; `check:ui-snapshots` covers JLM's project page (A/B dial, load → play, mini transport,
-the error banner). Next modules, one PR each: arrangement, mixer, session (input / nudges), then
-`useEngine` goes. `engine.ts` stays where it
+the error banner). Seventh: the **arrangement** → `useArrangement()` (the arrangement tree) +
+`useEdit()` over `engine.editView()` (selection, armed track, time selection, insert point,
+brace focus, the primary clip, undo / record stamps). The engine edits its tree *in place*, so
+this store runs in **copy mode**: it `structuredClone`s the live tree when it differs and hands
+out the copy, typed `DeepReadonly` and not frozen (a frozen object that leaked back into the
+engine would throw on its next in-place edit). The other half of that rule is **copy on
+ingest**: `setClipContent` clones what the UI hands it, and pure helpers (`cloneClip`,
+`patternToNotes`, `reconcileGridEdit`, …) take `DeepReadonly` inputs; a component that edits a
+piece makes a `mutableCopy()` first. Six studio components moved; `check:ui-snapshots` adds
+the track headers (add / rename / arm / remove) and the tempo knob; `check:snapshot` covers
+copy mode. Next modules, one PR each: mixer, session (input / nudges), then `useEngine` goes. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 

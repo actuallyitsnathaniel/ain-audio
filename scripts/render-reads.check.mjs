@@ -34,6 +34,7 @@ const CHECKED = {
     "transportState()", "contextState()",
   ],
   lab: ["track", "buffers", "loading", "ready", "error", "duration", "levelMatch", "lmDb", "wet"],
+  arrangement: ["arrangement", "insertBeat", "selTrackId", "selClip", "armedChannel", "braceFocus", "timeSel", "selClips", "primaryClip()", "getArrClip()", "undoStamp", "recordStamp"],
 };
 const FIELDS = new Map();
 for (const [mod, list] of Object.entries(CHECKED))

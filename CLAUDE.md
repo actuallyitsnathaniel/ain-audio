@@ -84,8 +84,10 @@ The live site is **`src/daw/`**. Almost everything is there.
   `dsp/crates/ain-export` via `export-wav.ts` (BS.1770-4 loudness, true peak, TPDF dither, WAV).
   Anything new that's random, timer-driven or posts to a worklet must stay deterministic offline
   (`rng.ts`, `_offline` guards, acked `postToDevice`) — `check:offline-bounce` catches it.
-- **Hooks** (`src/daw/hooks/`): `useTransport()` and `useLab()` (immutable snapshots over
-  `useSyncExternalStore`, `engine/snapshot.ts`), `useEngine(events?)` (subscribe + re-render —
+- **Hooks** (`src/daw/hooks/`): `useTransport()`, `useLab()`, `useArrangement()` and `useEdit()`
+  (immutable snapshots over `useSyncExternalStore`, `engine/snapshot.ts`; the arrangement is a
+  `DeepReadonly` *copy* of a tree the engine mutates in place — engine setters that store a
+  UI-provided object `structuredClone` it, and a component edits a `mutableCopy()`), `useEngine(events?)` (subscribe + re-render —
   being replaced module by module, 02-PLAN 3.4), `useRafLoop(fn)` (rAF loop with a stall
   fallback), `useMediaQuery(q)`. **In render, read the snapshot hooks, not engine fields**
   (`check:render-reads` fails the build): `tp.seqPlaying`, never `engine.sequencePlaying`.

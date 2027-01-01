@@ -280,7 +280,7 @@ const empty = () => new Array(STEPS).fill(false);
 export const STEP_COUNTS = [16, 32, 48, 64] as const;
 
 // grow with `false` / shrink by slice, preserving existing steps
-export const resizeRow = (arr: boolean[] | undefined, n: number): boolean[] => {
+export const resizeRow = (arr: readonly boolean[] | undefined, n: number): boolean[] => {
   const a = (arr || []).slice(0, n);
   while (a.length < n) a.push(false);
   return a;

@@ -85,5 +85,20 @@ ok(calls === 2 && (ls.get("transport") ?? []).length === 0 && (ls.get("arrange")
 const prod = snapshotStore(emitter, ["transport"], () => ({ x: 1 }), false);
 ok(!Object.isFrozen(prod.getSnapshot()), "not frozen when freeze is off (production)");
 
+// copy mode (the arrangement): read returns the engine's LIVE tree, mutated in place.
+// The snapshot must be a private copy — never the live object — re-copied only when the
+// live value differs, and never frozen (a frozen copy ingested back into the engine
+// would throw on its next in-place edit).
+const live = { tracks: [{ id: "t1", clips: [{ id: "c1", startBeat: 0 }] }], bpm: 120 };
+const copied = snapshotStore(emitter, ["arrange"], () => live, false, (v) => structuredClone(v));
+const s1 = copied.getSnapshot();
+ok(s1 !== live && s1.tracks[0] !== live.tracks[0], "copy mode: snapshot is a private copy, not the live tree");
+ok(copied.getSnapshot() === s1, "copy mode: same snapshot while the live tree is unchanged");
+live.tracks[0].clips[0].startBeat = 4; // the engine's in-place edit
+const s2 = copied.getSnapshot();
+ok(s2 !== s1 && s2.tracks[0].clips[0].startBeat === 4, "copy mode: an in-place edit yields a new snapshot");
+ok(s1.tracks[0].clips[0].startBeat === 0, "copy mode: the old snapshot keeps its values (render stays consistent)");
+ok(!Object.isFrozen(s2), "copy mode: copies are not frozen");
+
 console.log(fails ? `snapshot check: ${fails} failure(s)` : "snapshot check: ok");
 process.exit(fails ? 1 : 0);

@@ -7,6 +7,8 @@ import { useRef, type ReactNode } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
 import { useTransport } from "../../hooks/useTransport";
+import { useArrangement } from "../../hooks/useArrangement";
+import { useEdit } from "../../hooks/useEdit";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { Knob } from "../Knob";
 import { GridMenu } from "./GridMenu";
@@ -76,10 +78,12 @@ export function PlaybackPane() {
   const tp = useTransport();
   const audition = !!tp.previewing;
   const playing = (tp.seqPlaying && tp.arranging) || audition;
-  const bpb = eng.arrangement.beatsPerBar;
-  const loop = eng.arrangement.loop;
+  const arr = useArrangement();
+  const ed = useEdit();
+  const bpb = arr.beatsPerBar;
+  const loop = arr.loop;
   const loopOn = !!loop?.on;
-  const hasSel = !!(eng.timeSel || eng.selClips.size);
+  const hasSel = !!(ed.timeSel || ed.selClipIds.length);
   const barBeat = useRef<HTMLSpanElement>(null);
   const timeStr = useRef<HTMLSpanElement>(null);
   const lastSample = useRef(0);
@@ -351,7 +355,7 @@ export function PlaybackPane() {
             tap
           </button>
           <Knob
-            value={eng.arrangement.bpm}
+            value={arr.bpm}
             min={40}
             max={220}
             defaultValue={120}

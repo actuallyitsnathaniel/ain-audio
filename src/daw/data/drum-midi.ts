@@ -8,6 +8,7 @@ import type { DrumKit } from "./kits";
 import type { Note, NoteClip } from "./clips";
 import type { SequenceClip } from "./kits";
 import { newNoteId } from "./clips";
+import type { DeepReadonly } from "../engine/snapshot";
 
 export const DRUM_BASE = 36; // MIDI pitch of the first (lowest) kit lane
 
@@ -30,7 +31,7 @@ const STEP_BEATS = 0.25; // 1/16
 
 // step pattern → note clip: every "on" step becomes a 1/16 note at its lane's pitch.
 // accent → higher velocity. This is the seed when you first open a step clip in the roll.
-export function patternToNotes(pat: SequenceClip, kit: DrumKit): NoteClip {
+export function patternToNotes(pat: DeepReadonly<SequenceClip>, kit: DrumKit): NoteClip {
   const notes: Note[] = [];
   for (const lane of kit.lanes) {
     const on = pat.on[lane.id];
@@ -49,7 +50,7 @@ export function patternToNotes(pat: SequenceClip, kit: DrumKit): NoteClip {
 // note clip → step pattern: quantise each note to the nearest 1/16, light that lane's
 // step, velocity ≥ 0.85 → accent. Off-grid detail is LOST (the step grid can't hold it);
 // that's the expected lossy direction (roll → grid). Notes off the kit are dropped.
-export function notesToPattern(clip: NoteClip, kit: DrumKit, steps: number): SequenceClip {
+export function notesToPattern(clip: DeepReadonly<NoteClip>, kit: DrumKit, steps: number): SequenceClip {
   const on: Record<string, boolean[]> = {};
   const accent: Record<string, boolean[]> = {};
   for (const lane of kit.lanes) {
@@ -74,7 +75,7 @@ export function notesToPattern(clip: NoteClip, kit: DrumKit, steps: number): Seq
 //   · length     — a note not ~one step long
 //   · multi      — more than one note landing in this step
 //   · velocity   — velocity that isn't ~0.7 (normal) or ~1.0 (accent)
-export function stepDiscrepancy(notes: NoteClip, kit: DrumKit, laneId: string, step: number): boolean {
+export function stepDiscrepancy(notes: DeepReadonly<NoteClip>, kit: DrumKit, laneId: string, step: number): boolean {
   const pitch = laneToPitch(kit, laneId);
   const center = step * STEP_BEATS;
   let hits = 0;
@@ -96,7 +97,7 @@ export function stepDiscrepancy(notes: NoteClip, kit: DrumKit, laneId: string, s
 // grid has it OFF but a note is there, remove that cell's notes. Notes that already match
 // the grid (including off-grid ones whose cell is still ON) are left untouched — so
 // toggling one step never disturbs a nudged/held hit elsewhere.
-export function reconcileGridEdit(prev: NoteClip, pat: SequenceClip, kit: DrumKit): NoteClip {
+export function reconcileGridEdit(prev: DeepReadonly<NoteClip>, pat: SequenceClip, kit: DrumKit): NoteClip {
   const kept: Note[] = [];
   // index prev notes by (pitch, step-cell)
   const cellHas = new Set<string>();

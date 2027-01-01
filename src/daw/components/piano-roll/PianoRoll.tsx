@@ -28,6 +28,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { engine } from "../../engine";
 import { openContextMenu, type MenuItem } from "../context-menu-bus";
 import { useRafLoop } from "../../hooks/useRafLoop";
+import type { DeepReadonly } from "../../engine/snapshot";
 import { cloneClip, clipBeats, newNoteId, type AutoPoint, type Note, type NoteClip } from "../../data/clips";
 import { Knob } from "../Knob";
 
@@ -80,7 +81,7 @@ interface View {
 // A MIDI clip editor. Binds to an arrangement clip (`onCommit` writes it back) or,
 // standalone, the Audio-Lab's active clip. `trackId` routes note-preview auditions
 // through that track's instrument; undefined ⇒ the global Audio-Lab patch.
-export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchLabel }: { height?: number; trackId?: string; initialClip?: NoteClip; onCommit?: (clip: NoteClip) => void; pitchLabel?: (pitch: number) => string | null }) {
+export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchLabel }: { height?: number; trackId?: string; initialClip?: DeepReadonly<NoteClip>; onCommit?: (clip: NoteClip) => void; pitchLabel?: (pitch: number) => string | null }) {
   const auditionId = trackId;
   const ref = useRef<HTMLCanvasElement>(null);
   const clipRef = useRef<NoteClip | null>(null);
@@ -121,7 +122,7 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
     else engine.setActiveClip(clipRef.current); // Audio-Lab active clip
   };
 
-  const centerOn = (clip: NoteClip) => {
+  const centerOn = (clip: DeepReadonly<NoteClip>) => {
     const h = gridH();
     let mid = 60;
     if (clip.notes.length) {
@@ -137,7 +138,7 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
     view.current.scrollX = 0;
   };
 
-  const loadClip = (clip: NoteClip) => {
+  const loadClip = (clip: DeepReadonly<NoteClip>) => {
     clipRef.current = cloneClip(clip);
     sel.current = new Set();
     centerOn(clipRef.current);

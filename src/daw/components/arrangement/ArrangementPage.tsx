@@ -9,6 +9,10 @@ import { useEffect, useRef, useState } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
 import { useTransport } from "../../hooks/useTransport";
+import { useArrangement } from "../../hooks/useArrangement";
+import { useEdit } from "../../hooks/useEdit";
+import { findArrClip } from "../../hooks/useArrangement";
+import type { DeepReadonly } from "../../engine/snapshot";
 import { useAinFileLaunch } from "../../hooks/useAinFileLaunch";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Knob } from "../Knob";
@@ -73,7 +77,7 @@ function TrackHeader({
   onArm,
   onFx,
 }: {
-  t: ArrTrack;
+  t: DeepReadonly<ArrTrack>;
   armed: boolean;
   arming?: boolean;
   selected: boolean;
@@ -276,7 +280,7 @@ function MasterHeader({ fxOpen, onFx }: { fxOpen: boolean; onFx: () => void }) {
 }
 
 // The selected track's FX chain, bound to the engine's per-track device API.
-function TrackFxPanel({ t }: { t: ArrTrack }) {
+function TrackFxPanel({ t }: { t: DeepReadonly<ArrTrack> }) {
   useEngine(["fx"]);
   return (
     <div className="border-t border-line pt-3.5">
@@ -304,7 +308,9 @@ export function ArrangementPage() {
   const eng = useEngine(["arrange", "transport", "preset", "patch", "synth", "select", "fx", "clip"]);
   const tp = useTransport();
   useAinFileLaunch();
-  const tracks = eng.arrangement.tracks;
+  const arr = useArrangement();
+  const ed = useEdit();
+  const tracks = arr.tracks;
   // which track's FX panel is open (toggled from the track header's fx chip)
   const [fxTrackId, setFxTrackId] = useState<string | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
@@ -387,16 +393,16 @@ export function ArrangementPage() {
   // arrow-key, split result…), it edits that clip. A multi-selection keeps the last single
   // editor open. `editSel` is a local fallback (e.g. a double-clicked clip within a multi).
   const [editSel, setEditSel] = useState<{ trackId: string; clipId: string } | null>(null);
-  const primary = eng.selClips.size === 1 ? engine.primaryClip() : null;
-  const sel = primary ?? (editSel && engine.getArrClip(editSel.trackId, editSel.clipId) ? editSel : null);
+  const primary = ed.primaryClip;
+  const sel = primary ?? (editSel && findArrClip(arr, editSel.trackId, editSel.clipId) ? editSel : null);
   // Instrument panel: Ableton — the armed MIDI track is what you play/edit.
   // Fall back to the selected MIDI clip's track, then the selected MIDI track.
   const selTrack = sel ? tracks.find((t) => t.id === sel.trackId) : undefined;
-  const armedTrack = eng.armedChannel
-    ? tracks.find((t) => t.id === eng.armedChannel)
+  const armedTrack = ed.armedChannel
+    ? tracks.find((t) => t.id === ed.armedChannel)
     : undefined;
-  const focusedTrack = eng.selTrackId
-    ? tracks.find((t) => t.id === eng.selTrackId)
+  const focusedTrack = ed.selTrackId
+    ? tracks.find((t) => t.id === ed.selTrackId)
     : undefined;
   const instrumentTrack =
     (armedTrack?.kind === "midi" ? armedTrack : undefined) ||
@@ -919,13 +925,13 @@ export function ArrangementPage() {
                       <TrackHeader
                         key={t.id}
                         t={t}
-                        armed={eng.armedChannel === t.id}
+                        armed={ed.armedChannel === t.id}
                         arming={
-                          eng.armedChannel === t.id &&
+                          ed.armedChannel === t.id &&
                           t.kind === "audio" &&
                           eng.inputStatus === "pending"
                         }
-                        selected={eng.selTrackId === t.id}
+                        selected={ed.selTrackId === t.id}
                         fxOpen={fxTrackId === t.id}
                         onArm={tryArm}
                         onFx={toggleFx}
@@ -982,7 +988,7 @@ export function ArrangementPage() {
                 <span className="min-w-0 truncate font-mono text-[12px] text-dim">
                   {[
                     sel &&
-                      (engine.getArrClip(sel.trackId, sel.clipId)?.name ||
+                      (findArrClip(arr, sel.trackId, sel.clipId)?.name ||
                         selTrack?.name ||
                         "clip"),
                     selMidiTrack && `${selMidiTrack.name} · instrument`,
