@@ -148,8 +148,12 @@ begins → `engine/snapshot.ts` (a `useSyncExternalStore` store compared by valu
 it can't go stale; frozen in dev) and `hooks/useTransport()` over `engine.transportView()`; every
 render read of transport state moved to it (9 components), enforced by `check:render-reads`
 (TypeScript AST: a checked field read in a component / hook / useMemo body fails; handlers,
-effects and rAF callbacks pass). Next modules, one PR each: lab player, arrangement, mixer,
-session (input / nudges), then `useEngine` goes. `engine.ts` stays where it
+effects and rAF callbacks pass). Sixth: the **lab player** → `engine.labView()` + `useLab()` (track
+display fields copied — catalogue objects never handed out — loading / ready / error, duration, the
+A/B position, level match); 11 render reads moved, the five lab components no longer use
+`useEngine`; `check:ui-snapshots` covers JLM's project page (A/B dial, load → play, mini transport,
+the error banner). Next modules, one PR each: arrangement, mixer, session (input / nudges), then
+`useEngine` goes. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 

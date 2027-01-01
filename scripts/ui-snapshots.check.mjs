@@ -7,6 +7,13 @@
  *   B) an engine-side change with no click re-renders it (engine event → snapshot → UI)
  *   C) the metronome and follow toggles repaint
  *   D) the bounce state reaches the File menu while a render runs
+ *   JLM's project page (/projects/jlm — where the lab player lives), through `useLab()` /
+ *   `useTransport()`:
+ *   E) the A/B dial's A · MIX / B · MASTER buttons follow the engine's wet position
+ *   F) loading JLM: either it decodes (▶ → ⏸, the top bar's mini transport appears, level match
+ *      toggles) or this Chromium can't decode AAC and the error banner shows the engine's error —
+ *      both prove the snapshot reaches the UI; which one happened is printed
+ *   G) a track whose files are missing: the error banner shows the engine's error
  *   + React never warns that getSnapshot isn't cached, and no update loop / page error
  *
  *   npm run dev   # then:
@@ -107,6 +114,60 @@ const sawBounce = await page.evaluate(async () => {
 });
 ok(sawBounce.seen, "D: the File menu showed the bounce while it rendered");
 ok(!sawBounce.after, "D: and stopped showing it after");
+
+// ── JLM's project page: the lab player ──
+await page.goto(base + "/projects/jlm", { waitUntil: "domcontentloaded" });
+await page.waitForFunction(() => !!window.__ainEngine, null, { timeout: 30000 });
+await page.locator("text=A · MIX").first().waitFor({ timeout: 15000 });
+const abCls = () =>
+  page.evaluate(() => {
+    const find = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === t)?.className ?? "";
+    return { a: find("A · MIX"), b: find("B · MASTER") };
+  });
+await page.evaluate(() => window.__ainEngine.setWet(0));
+await page.waitForTimeout(100);
+const e0 = await abCls();
+await page.evaluate(() => window.__ainEngine.setWet(1));
+await page.waitForTimeout(100);
+const e1 = await abCls();
+ok(e0.a !== e1.a && e0.b !== e1.b && e0.a !== e0.b, "E: A · MIX / B · MASTER follow setWet(0) / setWet(1)");
+
+const labBtn = () =>
+  page.evaluate(() => {
+    const b = [...document.querySelectorAll('button[aria-label="play"], button[aria-label="pause"]')].find((x) => x.offsetParent);
+    return b ? b.getAttribute("aria-label") + (b.querySelector(".play-spinner") ? "+loading" : "") : null;
+  });
+await page.evaluate(() => window.__ainEngine.ensureCtx());
+await page.locator('button[aria-label="play"]').first().click();
+await page.waitForFunction(() => window.__ainEngine.ready || window.__ainEngine.error, null, { timeout: 30000 });
+await page.waitForTimeout(200);
+const loaded = await page.evaluate(() => ({ ready: window.__ainEngine.ready, error: window.__ainEngine.error, playing: window.__ainEngine.playing }));
+if (loaded.ready) {
+  console.log("      (JLM decoded here — the playing path)");
+  ok((await labBtn()) === "pause" && loaded.playing, "F: the lab's ▶ shows ⏸ once JLM plays");
+  ok(await page.locator('button[aria-label="play / pause"]').first().isVisible(), "F: the top bar's mini transport appears once the lab is ready");
+  await page.evaluate(() => window.__ainEngine.pause());
+  await page.waitForTimeout(100);
+  ok((await labBtn()) === "play", "F: pause() from code flips it back to ▶");
+} else {
+  console.log("      (this Chromium can't decode the AAC files — the error path: " + loaded.error + ")");
+  const banner = await page.evaluate((err) => document.body.innerText.includes("⚠ " + err), loaded.error);
+  ok(banner, "F: the error banner shows the engine's error");
+}
+
+// G) the error banner, whatever this Chromium decodes
+const gErr = await page.evaluate(async () => {
+  const e = window.__ainEngine;
+  const bad = { id: "chk-missing", kind: "pair", title: "missing", subtitle: "", mixUrl: "/audio/nope-mix.m4a", masterUrl: "/audio/nope-master.m4a", notes: "", art: "" };
+  e.pause();
+  e.setTrackMeta(bad);
+  await e.loadTrack(bad, { autoplay: false }).catch(() => {});
+  for (let i = 0; i < 100 && !e.error; i++) await new Promise((r) => setTimeout(r, 20));
+  return e.error;
+});
+await page.waitForTimeout(150);
+const gShown = !!gErr && (await page.evaluate((err) => document.body.innerText.includes("⚠ " + err), gErr));
+ok(gShown, `G: missing files → the error banner shows "${gErr}"`);
 
 ok(warnings.length === 0, "no getSnapshot / update-loop warnings or page errors" + (warnings.length ? ": " + warnings.join(" | ") : ""));
 await browser.close();

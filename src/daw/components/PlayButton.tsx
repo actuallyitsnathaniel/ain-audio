@@ -1,9 +1,9 @@
 import { engine } from "../engine";
-import { useEngine } from "../hooks/useEngine";
 import { useTransport } from "../hooks/useTransport";
+import { useLab } from "../hooks/useLab";
 
 export function PlayButton({ size = 55 }: { size?: number }) {
-  const eng = useEngine(["state"]);
+  const lab = useLab();
   const tp = useTransport();
   return (
     <button
@@ -12,7 +12,7 @@ export function PlayButton({ size = 55 }: { size?: number }) {
       onClick={() => engine.toggle()}
       aria-label={tp.labPlaying ? "pause" : "play"}
     >
-      {eng.loading ? (
+      {lab.loading ? (
         <span className="play-spinner" />
       ) : tp.labPlaying ? (
         <span className="icon-pause" />

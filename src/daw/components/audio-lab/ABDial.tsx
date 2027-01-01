@@ -1,12 +1,11 @@
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
+import { useLab } from "../../hooks/useLab";
 import { Knob } from "../Knob";
 import { abSnap, abSnapActive } from "../../lab-utils";
 
 // MIX ← dry/wet dial → MASTER. Equal-power crossfade lives in the engine.
 export function ABDial() {
-  const eng = useEngine(["wet"]);
-  const wet = eng.wet;
+  const wet = useLab().wet;
   return (
     <div className="flex items-center justify-center gap-7 px-0 pt-2.5 pb-1">
       <button className={wet < 0.02 ? abSnapActive : abSnap} onClick={() => engine.setWet(0)}>
