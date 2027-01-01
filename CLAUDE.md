@@ -35,7 +35,7 @@ npm run check:dsp-wasm-live   # WASM devices live + the 404 → passthrough + no
 # browser checks: real engine in Chromium, against a running `npm run dev`
 # (needs .env.local — copy .env.example; the app throws without Sanity ids)
 npm run check:fx-dispose && npm run check:record-arming && npm run check:record-take \
-  && npm run check:launch-live && npm run check:ui-snapshots \
+  && npm run check:launch-live && npm run check:ui-snapshots && npm run check:sched-cull \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
   && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle \
   && npm run check:timeline-redraw
@@ -155,6 +155,13 @@ removed. Don't go looking for them or recreate those patterns; build new UI in `
 - **Engine invariant — don't break phase lock.** The JLM mix↔master A/B starts both buffer sources on
   the *same* `AudioContext` sample (`engine` → `startSources`). Re-ordering or re-timing the source
   start will comb-filter the audio. Leave it alone.
+- **The scheduler culls clips by window** (audit P7): `schedTick` skips a MIDI / drum clip whose
+  events can't reach the lookahead window (`clipMayEmit`: clip start → clip end + 0.25 beat, folded
+  through the loop brace). Anything new that makes a clip sound *outside* that range (a pre-roll,
+  a negative offset, a wider swing) must widen it — or those notes silently never play.
+  `check:sched-cull` bounces a tricky session culled and unculled and requires identical voices.
+  A track's voice / strip is resolved once per tick, before culling, so strips are still created
+  on the same tick as before.
 
 ## Pinned / not yet built
 
