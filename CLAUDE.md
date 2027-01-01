@@ -96,9 +96,9 @@ The live site is **`src/daw/`**. Almost everything is there.
   by `DawHome`). There is no Audio Lab section on the home page any more.
 - **Lab player** (the phase-locked A/B track player, `engine.play/pause/toggle`): lives on JLM's
   project page (`DawProjectPage` → `ProjectLab`: `PlayButton`, `Waveform`, `ABDial`, `Spectrum`,
-  `LabErrorBanner`) and the transport bar's mini transport. `components/audio-lab/AudioLab.tsx`
-  (and the `RollLab` piano-roll inside it) is **not mounted anywhere** — orphaned since the home
-  lab section went. `FxRack` and `Instrument` from that folder are used by the studio.
+  `LabErrorBanner`) and the transport bar's mini transport. The old home-page Audio Lab
+  (`AudioLab.tsx`, with its `RollLab` piano-roll demo) was deleted; `components/audio-lab/` now
+  holds only what the studio and the project page use (`FxRack`, `Instrument`, `ABDial`, …).
 - **Primitives**: `components/{Knob, LevelMeter, Spectrum, Waveform, DeviceShell, SectionHead,
   RoleChip, PlayButton, TimeReadout, TrackSection, Discography}`.
 - **Data** (typed, art via Vite imports): `src/daw/data/{projects, discography, site, tracks}.ts`.

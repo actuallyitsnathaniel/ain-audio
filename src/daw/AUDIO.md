@@ -763,9 +763,8 @@ MIDI Note Editor (non-draw-mode). The canvas is `tabIndex=0` (focusable) so keyb
 - **Purity:** the clip + selection refs are populated in the mount effect / handlers and only read
   inside handlers/rAF — never during render (react-hooks v7 `refs` rule).
 
-[components/piano-roll/RollLab.tsx](components/piano-roll/RollLab.tsx) wraps it with play/stop, a
-tempo `Knob`, loop + reset, and loads the selected preset's `defaultPhrase` on preset change (via a
-`pr-load` CustomEvent on the canvas).
+The studio's clip editor (`ClipEditor.tsx`) is its only host now; the home-page Audio Lab's
+`RollLab` demo that also wrapped it was deleted.
 
 **Not yet implemented (Ableton parity, future):** alt-drag-vertical on a note for velocity (the lane
 covers the common case), and note-stretch markers (scale a selection in time).
