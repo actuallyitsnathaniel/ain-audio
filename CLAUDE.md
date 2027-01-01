@@ -25,6 +25,7 @@ npm run check:render-reads   # no component reads snapshotted engine state durin
 # that ships, compare to scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
 # the new golden in the same PR, saying why. :perf → ×realtime per device (docs/refactor/PERF.md)
 npm run dsp:golden    # / dsp:golden:update / dsp:perf
+npm run perf:studio   # studio repaint + MIDI-take main-thread load on generated sessions (needs dev server; PERF.md)
 
 # Rust DSP (dsp/ → src/daw/dsp/ain_dsp.wasm, committed). See dsp/README.md.
 npm run dsp:test      # native cargo test (alloc guard, denormal tail, precision specs) + clippy
@@ -85,9 +86,11 @@ The live site is **`src/daw/`**. Almost everything is there.
   Anything new that's random, timer-driven or posts to a worklet must stay deterministic offline
   (`rng.ts`, `_offline` guards, acked `postToDevice`) — `check:offline-bounce` catches it.
 - **Hooks** (`src/daw/hooks/`): `useTransport()`, `useLab()`, `useArrangement()` and `useEdit()`
-  (immutable snapshots over `useSyncExternalStore`, `engine/snapshot.ts`; the arrangement is a
-  `DeepReadonly` *copy* of a tree the engine mutates in place — engine setters that store a
-  UI-provided object `structuredClone` it, and a component edits a `mutableCopy()`), `useEngine(events?)` (subscribe + re-render —
+  (snapshots over `useSyncExternalStore`, `engine/snapshot.ts`). The arrangement is the engine's
+  **live** tree behind a versioned handle (`versionedStore`: a new handle per arrange/clip event,
+  never copied — copying it was 8x slower, 01-AUDIT P4), typed `DeepReadonly`: read-only by type
+  only, so engine setters that store a UI-provided object `structuredClone` it, and a component
+  edits a `mutableCopy()`, never the snapshot. Also `useEngine(events?)` (subscribe + re-render —
   being replaced module by module, 02-PLAN 3.4), `useRafLoop(fn)` (rAF loop with a stall
   fallback), `useMediaQuery(q)`. **In render, read the snapshot hooks, not engine fields**
   (`check:render-reads` fails the build): `tp.seqPlaying`, never `engine.sequencePlaying`.

@@ -11,7 +11,7 @@
  *
  *   node scripts/snapshot.check.mjs
  */
-import { snapshotStore, sameValue } from "../src/daw/engine/snapshot.ts";
+import { snapshotStore, sameValue, versionedStore } from "../src/daw/engine/snapshot.ts";
 
 let fails = 0;
 const ok = (c, m) => {
@@ -85,20 +85,31 @@ ok(calls === 2 && (ls.get("transport") ?? []).length === 0 && (ls.get("arrange")
 const prod = snapshotStore(emitter, ["transport"], () => ({ x: 1 }), false);
 ok(!Object.isFrozen(prod.getSnapshot()), "not frozen when freeze is off (production)");
 
-// copy mode (the arrangement): read returns the engine's LIVE tree, mutated in place.
-// The snapshot must be a private copy — never the live object — re-copied only when the
-// live value differs, and never frozen (a frozen copy ingested back into the engine
-// would throw on its next in-place edit).
+// versioned store (the arrangement): the engine's LIVE tree, edited in place, never copied.
+// Each event → one new wrapper around the same live object (however many subscribers);
+// reads between events → the same wrapper; a replaced tree → a new wrapper even with no event.
 const live = { tracks: [{ id: "t1", clips: [{ id: "c1", startBeat: 0 }] }], bpm: 120 };
-const copied = snapshotStore(emitter, ["arrange"], () => live, false, (v) => structuredClone(v));
-const s1 = copied.getSnapshot();
-ok(s1 !== live && s1.tracks[0] !== live.tracks[0], "copy mode: snapshot is a private copy, not the live tree");
-ok(copied.getSnapshot() === s1, "copy mode: same snapshot while the live tree is unchanged");
-live.tracks[0].clips[0].startBeat = 4; // the engine's in-place edit
-const s2 = copied.getSnapshot();
-ok(s2 !== s1 && s2.tracks[0].clips[0].startBeat === 4, "copy mode: an in-place edit yields a new snapshot");
-ok(s1.tracks[0].clips[0].startBeat === 0, "copy mode: the old snapshot keeps its values (render stays consistent)");
-ok(!Object.isFrozen(s2), "copy mode: copies are not frozen");
+let liveRef = live;
+const vs = versionedStore(emitter, ["arrange", "clip"], () => liveRef);
+const v1 = vs.getSnapshot();
+ok(v1.value === live, "versioned: hands out the live tree itself (no copy)");
+ok(vs.getSnapshot() === v1, "versioned: same wrapper while nothing happened");
+let hits = 0;
+const unA = vs.subscribe(() => hits++);
+const unB = vs.subscribe(() => hits++);
+ok((ls.get("arrange") ?? []).length === 1 && (ls.get("clip") ?? []).length === 1, "versioned: one engine listener per event, not one per subscriber");
+live.tracks[0].clips[0].startBeat = 4; // the engine's in-place edit…
+emitter.emit("arrange"); // …and its event
+const v2 = vs.getSnapshot();
+ok(v2 !== v1 && v2.value === live && v2.rev === v1.rev + 1, "versioned: an event → exactly one new wrapper, same live tree");
+ok(hits === 2, "versioned: every subscriber is told");
+ok(vs.getSnapshot() === v2, "versioned: stable again after the event");
+liveRef = { tracks: [], bpm: 90 }; // the engine replaced the tree (load / import)
+const v3 = vs.getSnapshot();
+ok(v3 !== v2 && v3.value === liveRef, "versioned: a replaced tree is a change even with no event");
+unA();
+unB();
+ok((ls.get("arrange") ?? []).length === 0 && (ls.get("clip") ?? []).length === 0, "versioned: the engine listener goes with the last subscriber");
 
 console.log(fails ? `snapshot check: ${fails} failure(s)` : "snapshot check: ok");
 process.exit(fails ? 1 : 0);

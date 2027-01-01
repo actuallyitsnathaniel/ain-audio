@@ -155,14 +155,19 @@ A/B position, level match); 11 render reads moved, the five lab components no lo
 the error banner). Seventh: the **arrangement** → `useArrangement()` (the arrangement tree) +
 `useEdit()` over `engine.editView()` (selection, armed track, time selection, insert point,
 brace focus, the primary clip, undo / record stamps). The engine edits its tree *in place*, so
-this store runs in **copy mode**: it `structuredClone`s the live tree when it differs and hands
-out the copy, typed `DeepReadonly` and not frozen (a frozen object that leaked back into the
-engine would throw on its next in-place edit). The other half of that rule is **copy on
-ingest**: `setClipContent` clones what the UI hands it, and pure helpers (`cloneClip`,
+#81 first copied it per change, which measured up to 8x slower (01-AUDIT P4), so it now
+goes through `versionedStore`: every arrange / clip event hands React a new handle on the
+**live** tree — no copy, no compare — typed `DeepReadonly`, read-only by type only. The other
+half of that rule is **copy on ingest**: `setClipContent` clones what the UI hands it, and pure helpers (`cloneClip`,
 `patternToNotes`, `reconcileGridEdit`, …) take `DeepReadonly` inputs; a component that edits a
 piece makes a `mutableCopy()` first. Six studio components moved; `check:ui-snapshots` adds
 the track headers (add / rename / arm / remove) and the tempo knob; `check:snapshot` covers
-copy mode. Next modules, one PR each: mixer, session (input / nudges), then `useEngine` goes. `engine.ts` stays where it
+the versioned store; `npm run perf:studio` measures it (PERF.md "Studio UI"). Next: a
+**profiling spike** — even at baseline, a big session at phone-class CPU is ~87% busy during a
+take because every arrangement event re-renders the whole studio; split that time between React,
+the timeline canvas and the engine before choosing between imperative canvas views for the hot
+surfaces and structural sharing in the engine (or both), ahead of the mobile UI. Then the
+modules, one PR each: mixer, session (input / nudges), then `useEngine` goes. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 
