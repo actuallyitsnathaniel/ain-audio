@@ -41,7 +41,7 @@ npm run check:fx-dispose && npm run check:record-arming && npm run check:record-
   && npm run check:timeline-redraw
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the eleven browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the twelve browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -175,7 +175,7 @@ removed. Don't go looking for them or recreate those patterns; build new UI in `
 
 **Refactor (in progress):** [docs/refactor/](docs/refactor/README.md) — `01-AUDIT` (findings +
 status), `02-PLAN` (phases; Phase 0 done), `03-STATE-MACHINES` (every FSM, as-is and target),
-`PERF` (worklet ×realtime baseline). Decisions are ADRs in [docs/adr/](docs/adr/). Audio-thread
+`PERF` (worklet ×realtime baseline; studio UI and production-profile numbers). Decisions are ADRs in [docs/adr/](docs/adr/). Audio-thread
 rules for agents: `.cursor/rules/audio-thread.mdc`. **Update the matching FSM section in
 03-STATE-MACHINES.md in the same PR as any change to that machine.**
 

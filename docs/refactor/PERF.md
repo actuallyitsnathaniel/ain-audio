@@ -55,6 +55,16 @@ time per second of wall time:
 | playing — native / timeline / engine | 475 / 68 / 261 | 371 / 45 / 376* |
 | MIDI take — native / timeline / engine | 468 / 57 / 260 | 344 / 57 / 322* |
 
-React is 2–60 ms/s in every state: it is not the bottleneck. What's left: the scheduler (P7) and
-the always-on meters / background canvas (P8). *Engine time varies run to run by about ±50 ms/s
-on this machine; P5/P6 don't touch it.
+React is 2–60 ms/s in every state: it is not the bottleneck. *Engine time varies run to run by
+about ±50 ms/s on this machine; P5/P6 don't touch it.
+
+Then the scheduler's window culling (P7, #84) — same setup, the two builds back to back, two runs
+each:
+
+| State | Before P7 | After P7 |
+| --- | --- | --- |
+| playing — busy / engine / GC | 1015–1021 / 225–244 / 49–65 | 913–915 / 40 / 19–27 |
+| MIDI take — busy / engine / GC | 978–992 / 244–247 / 49–55 | 890–926 / 40–47 / 21–29 |
+
+Engine time drops ~82%, but total busy only ~10%: the freed time goes to per-frame rendering —
+what's left is the always-on meters / background canvas (P8).
