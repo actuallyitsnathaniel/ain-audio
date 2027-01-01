@@ -1,6 +1,6 @@
 // ── LAB PANEL — shared chrome for Audio-Lab sections ─────────────────────────
 // Unifies the divider + header (caret · title · inline controls) that PresetLab,
-// SynthEditor, RollLab, etc. each used to hand-roll. Collapsible to just the header
+// SynthEditor, etc. each used to hand-roll. Collapsible to just the header
 // so heavy panels (the synth editor) don't force a long scroll. `controls` sit on
 // the header line (selectors / transport); `children` is the collapsible body.
 

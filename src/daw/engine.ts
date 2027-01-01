@@ -7307,8 +7307,9 @@ class AudioEngine {
       if (key.startsWith(clipId + "@")) delete this._stretchFired[key];
   }
 
-  // piano-roll transport — the Audio Lab's clip audition (RollLab). Plays the active
-  // `_clip` through the shared lookahead scheduler (not the arrangement).
+  // piano-roll clip audition: plays the active `_clip` through the shared lookahead
+  // scheduler (not the arrangement). Its UI (the home-page Audio Lab's RollLab) was deleted;
+  // no component calls this any more — kept for the transport FSM's "clip" source and checks.
   toggleSequence() {
     if (this.sequencePlaying) {
       this.stopSequence();
@@ -9358,7 +9359,7 @@ class AudioEngine {
       return;
     }
 
-    // Audio Lab single-clip audition (RollLab): the shared scheduler walks `_clip`.
+    // single-clip audition (`toggleSequence`): the shared scheduler walks `_clip`.
     const clip = this._clip;
     if (!clip) {
       this._scheduledThrough = horizon;

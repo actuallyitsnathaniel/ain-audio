@@ -50,9 +50,6 @@ to blue then nudged toward teal. If asked to re-tint, blend from these two ancho
 - **Mobile project detail = bottom sheet.** On `≤767px`, tapping a clip in `ProjectsSection.tsx`
   opens the detail as a dismissible bottom sheet (so the selection change is visible); desktop keeps
   the inline panel. Gated by `useMediaQuery("(max-width: 767px)")`.
-- **Mobile Audio Lab reorder.** In `components/audio-lab/AudioLab.tsx`, the three columns use
-  `order-1/2/3` on mobile and the artwork is dropped (`max-[767px]:hidden`) so the player surfaces
-  immediately. Description stays in the meta block (above the player).
 
 ## Plain-CSS escape hatches (in `src/index.css`)
 
