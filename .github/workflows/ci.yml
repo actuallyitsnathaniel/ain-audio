@@ -107,6 +107,8 @@ jobs:
       - run: npm run check:monitor-fx
       # offline bounce: lossless, repeatable, latency-compensated; the Rust export's real download
       - run: npm run check:offline-bounce
+      # scheduler window culling never changes what's scheduled (culled vs unculled bounces, audit P7)
+      - run: npm run check:sched-cull
       # lost audio clock (interruption, browser suspend, refused resume, device error) stops the transport
       - run: npm run check:context-lifecycle
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json

@@ -9162,6 +9162,9 @@ class AudioEngine {
   // schedule every event landing in (_scheduledThrough, currentTime+AHEAD],
   // mapping clip beats onto absolute ctx times and wrapping at the loop boundary.
   // Branches: the linear arrangement, or the Audio Lab's single-clip audition.
+  /** Test hook (dev checks only): schedule with window culling off, as before audit P7 —
+   * `check:sched-cull` renders the same session both ways and requires identical voices. */
+  _schedCullOff = false;
   private schedTick() {
     const c = this.ctx;
     if (!c || !this.sequencePlaying) return;
@@ -9278,12 +9281,44 @@ class AudioEngine {
           if (!brace) break;
         }
       };
+      // Window culling (audit P7). A MIDI / drum clip's events sound at
+      // clip.startBeat + local + swing, with local in [0, lengthBeats) (slippedLocals) and
+      // swing in [0, 0.125] beat (swingDelay). A clip whose range can't reach this window —
+      // folded through the brace when it's on, exactly as emitRun / emitDrum fire — would
+      // emit nothing, so it's skipped before any per-note work. Conservative (EPS + a
+      // quarter-beat margin), so what's scheduled is unchanged; before, every clip's notes
+      // were filtered, sorted and walked on every tick.
+      const EPS = 1e-6;
+      const winLen = toBeatAbs - fromBeatAbs;
+      const foldFrom = brace
+        ? brace.start + ((((fromBeatAbs - brace.start) % braceLen) + braceLen) % braceLen)
+        : 0;
+      const clipMayEmit = (clip: ArrClip) => {
+        if (this._schedCullOff) return true; // check:sched-cull's reference run
+        const lo = clip.startBeat - EPS;
+        const hi = clip.startBeat + clip.lengthBeats + 0.25;
+        if (!brace) return hi >= fromBeatAbs && lo < toBeatAbs;
+        const a = Math.max(lo, brace.start); // events only fire inside the brace
+        const b = Math.min(hi, brace.end);
+        if (b < a) return false;
+        if (winLen >= braceLen - EPS) return true;
+        const fe = foldFrom + winLen; // the window folded into the brace…
+        if (b >= foldFrom - EPS && a < fe + EPS) return true;
+        // …and its part past the brace end, wrapped to the brace start
+        return fe > brace.end && a < brace.start + (fe - brace.end) + EPS;
+      };
       for (const t of this.arrangement.tracks) {
         if (this.trackGain(t) <= 0) continue;
+        // the track's voice / strip: resolved once per tick on its first active clip (it was
+        // once per clip — the same gain / pan writes, repeated). Still before culling, so a
+        // strip (and its FX worklets) is created on the same tick as before.
+        let sel: VoiceSel | null = null;
+        let strip: AudioNode | null = null;
         for (const clip of t.clips) {
           if (clip.muted) continue; // deactivated clip — drawn dim, never scheduled
           if (clip.content.kind === "midi") {
-            const sel = this.trackVoice(t);
+            sel ??= this.trackVoice(t);
+            if (!clipMayEmit(clip)) continue;
             const vibLane = clip.content.clip.autos?.find(
               (a) => a.target === "vibrato",
             );
@@ -9306,9 +9341,11 @@ class AudioEngine {
               }
             }
           } else if (clip.content.kind === "drum") {
+            strip ??= this.trackStrip(t);
+            if (!clipMayEmit(clip)) continue;
+            const dest = strip;
             const pat = clip.content.pattern;
             const kit = findKit(pat.kitId);
-            const dest = this.trackStrip(t);
             const contentLen = Math.max(0.25, pat.steps * STEP_BEATS);
             const notes = clip.content.notes; // lossless source of truth when present
             // per-lane mute/solo within THIS clip's pattern: a lane is audible unless
