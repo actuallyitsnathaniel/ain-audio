@@ -7,6 +7,7 @@
 // engine path forgot to emit: the events only decide WHEN React re-reads, never WHAT it sees.
 //
 // Snapshots are frozen in dev, so a component that tries to write through one throws.
+// Live data the engine edits in place (the arrangement) goes through `versionedStore` instead.
 // No imports, no DOM: `scripts/snapshot.check.mjs` runs this file directly under Node.
 
 export interface Emitter<E extends string> {
@@ -57,21 +58,14 @@ function deepFreeze<T>(v: T): T {
 const DEV = !!(import.meta as { env?: { DEV?: boolean } }).env?.DEV;
 
 /**
- * A store over one module's view.
- *
- * Without `copy`, `read` must build a fresh plain object from engine state (a view) and never
- * return engine internals. With `copy`, `read` may return the engine's LIVE data (e.g. the
- * arrangement tree): it's compared with the last copy on every read and copied again only
- * when it differs, so the component never holds a live object. A copied store isn't frozen
- * (`freeze` should be false): what it hands out may be passed back into the engine, which
- * must never end up holding a frozen object. Its immutability is the type's (DeepReadonly).
+ * A store over one module's view. `read` must build a fresh plain object from engine state (a
+ * view) and never return engine internals — for live engine data use `versionedStore`.
  */
 export function snapshotStore<T extends object, E extends string>(
   emitter: Emitter<E>,
   events: readonly E[],
   read: () => T,
   freeze = DEV,
-  copy?: (live: T) => T,
 ): SnapshotStore<T> {
   let current: T | null = null;
   return {
@@ -82,8 +76,63 @@ export function snapshotStore<T extends object, E extends string>(
     getSnapshot() {
       const next = read();
       if (current !== null && sameValue(current, next)) return current;
-      const own = copy ? copy(next) : next;
-      current = freeze ? deepFreeze(own) : own;
+      current = freeze ? deepFreeze(next) : next;
+      return current;
+    },
+  };
+}
+
+/** A versioned handle on live engine data: a new wrapper per change, the same `value` inside. */
+export interface Versioned<T> {
+  readonly rev: number;
+  readonly value: T;
+}
+
+/**
+ * A store over LIVE engine data that the engine edits in place (the arrangement tree), where
+ * copying or comparing the whole thing per read is too slow (01-AUDIT P4: a deep compare +
+ * `structuredClone` per read made a 51k-note session 8x slower to repaint and kept the main
+ * thread ~87% busy during a MIDI take).
+ *
+ * Every listed event bumps `rev` and hands out a NEW wrapper around the same live object, so
+ * React re-renders; reads between events return the same wrapper, so it doesn't loop. If
+ * `read()` returns a different object (the engine replaced the tree), that's a change too.
+ *
+ * Nothing is copied, so the guarantees are narrower than `snapshotStore`'s:
+ *  - it's only as fresh as the events: an engine edit that emits nothing isn't seen until the
+ *    next event (same as `useEngine`, which it replaces);
+ *  - read-only is the TYPE's (DeepReadonly), not enforced at runtime — a cast that writes
+ *    through it writes the engine's tree. Engine setters still copy what they're handed, and
+ *    a component edits a `mutableCopy()`.
+ * No tearing: React re-renders external-store updates synchronously, and the engine only
+ * edits outside render.
+ */
+export function versionedStore<T extends object, E extends string>(
+  emitter: Emitter<E>,
+  events: readonly E[],
+  read: () => T,
+): SnapshotStore<Versioned<T>> {
+  let current: Versioned<T> = { rev: 0, value: read() };
+  const bump = () => {
+    current = { rev: current.rev + 1, value: read() };
+  };
+  // one engine listener for all subscribers: one bump per event, however many components
+  const listeners = new Set<() => void>();
+  const on = () => {
+    bump();
+    listeners.forEach((fn) => fn());
+  };
+  return {
+    subscribe(onChange) {
+      if (listeners.size === 0) events.forEach((e) => emitter.on(e, on));
+      listeners.add(onChange);
+      return () => {
+        listeners.delete(onChange);
+        if (listeners.size === 0) events.forEach((e) => emitter.off(e, on));
+      };
+    },
+    getSnapshot() {
+      if (read() !== current.value) bump();
       return current;
     },
   };
