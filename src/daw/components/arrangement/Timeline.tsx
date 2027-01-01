@@ -13,7 +13,7 @@
 
 import { useEffect, useRef } from "react";
 import type { MutableRefObject, PointerEvent as ReactPointerEvent } from "react";
-import { engine } from "../../engine";
+import { engine, type EngineEvent } from "../../engine";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { openContextMenu } from "../context-menu-bus";
 import { clipBeats } from "../../data/clips";
@@ -33,6 +33,7 @@ import {
 
 const HEAD_H = 38; // ruler height (must match ArrangementPage) — tall enough for brace grips
 const ROW_H = 80; // track lane height (must match ArrangementPage ROW_H)
+const IDLE_MS = 500; // idle safety redraw (nothing live, no poke)
 const KEY_W = 0; // no gutter (headers are a separate column)
 const MIN_PPB = 4;
 const MAX_PPB = 64;
@@ -774,6 +775,38 @@ export function Timeline({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomApiRef]);
 
+  // ── redraw gating (01-AUDIT P6) ──
+  // The canvas used to repaint every frame, stopped or not. Now it repaints every frame
+  // only while something moves on its own (playing, recording / arming, a drag, a queued
+  // launch), and otherwise when poked: any engine event, input on the canvas, a key, a
+  // resize, or a React re-render of this component. An idle redraw every IDLE_MS catches
+  // anything that changes without an event (a waveform decoding, an accent change).
+  const dirty = useRef(true);
+  const lastDraw = useRef(0);
+  useEffect(() => {
+    dirty.current = true; // every re-render (props / state) → one redraw
+  });
+  useEffect(() => {
+    const poke = () => {
+      dirty.current = true;
+    };
+    const events: EngineEvent[] = ["state", "wet", "fx", "track", "ready", "synth", "preset", "transport", "clip", "midi", "patch", "arrange", "select", "save"];
+    events.forEach((e) => engine.on(e, poke));
+    const cv = ref.current;
+    const input = ["pointermove", "pointerdown", "pointerup", "pointerleave", "wheel", "dragover", "dragleave", "drop", "dblclick"] as const;
+    input.forEach((e) => cv?.addEventListener(e, poke, { passive: true }));
+    window.addEventListener("keydown", poke);
+    window.addEventListener("keyup", poke);
+    window.addEventListener("resize", poke);
+    return () => {
+      events.forEach((e) => engine.off(e, poke));
+      input.forEach((e) => cv?.removeEventListener(e, poke));
+      window.removeEventListener("keydown", poke);
+      window.removeEventListener("keyup", poke);
+      window.removeEventListener("resize", poke);
+    };
+  }, []);
+
   // ── render ──
   useRafLoop(() => {
     const cv = ref.current;
@@ -781,7 +814,14 @@ export function Timeline({
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = cv.clientWidth;
     const h = cv.clientHeight;
-    if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) {
+    const resized = cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr);
+    const moving =
+      engine.sequencePlaying || engine.recording || engine.recordArming || !!drag.current || !!engine.pendingLaunch();
+    const now = performance.now();
+    if (!moving && !resized && !dirty.current && now - lastDraw.current < IDLE_MS) return;
+    dirty.current = false;
+    lastDraw.current = now;
+    if (resized) {
       cv.width = Math.floor(w * dpr);
       cv.height = Math.floor(h * dpr);
     }

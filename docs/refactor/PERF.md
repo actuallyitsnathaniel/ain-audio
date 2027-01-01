@@ -39,3 +39,22 @@ MIDI take, on generated sessions loaded into the real engine (`npm run perf:stud
 
 The last row is the open problem: at phone-class CPU a big session is ~87% busy during a take
 whichever store is used, because every arrangement event re-renders the whole studio.
+
+### Production profile (where the main thread goes)
+
+The table above is the dev server, where dev React dominates. What users run is the production
+build: profiled with the CDP sampler, mapped back to source through the build's sourcemaps (a
+local build with the engine hook exposed, not committed). 32 tracks x 32 clips x 50 notes, 1500x950
+window, **1x** — CPU throttling shows up as native "program" time in a profile, so native shares
+from a throttled run are inflated; use unthrottled runs for them. Milliseconds of main-thread
+time per second of wall time:
+
+| State | Before P5/P6 | After P5/P6 |
+| --- | --- | --- |
+| stopped, idle — busy / native / timeline | 955 / 779 / 52 | 687 / 570 / 31 |
+| playing — native / timeline / engine | 475 / 68 / 261 | 371 / 45 / 376* |
+| MIDI take — native / timeline / engine | 468 / 57 / 260 | 344 / 57 / 322* |
+
+React is 2–60 ms/s in every state: it is not the bottleneck. What's left: the scheduler (P7) and
+the always-on meters / background canvas (P8). *Engine time varies run to run by about ±50 ms/s
+on this machine; P5/P6 don't touch it.
