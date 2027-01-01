@@ -28,6 +28,7 @@
     "check:fx-rewire-click": "node scripts/fx-rewire-click.check.mjs",
     "check:monitor-fx": "node scripts/monitor-fx.check.mjs",
     "check:offline-bounce": "node scripts/offline-bounce.check.mjs",
+    "check:sched-cull": "node scripts/sched-cull.check.mjs",
     "check:arrangement-persist": "node scripts/arrangement-persist.check.mjs",
     "check:build-assets": "node scripts/build-assets.check.mjs",
     "check:context-fsm": "node scripts/context-fsm.check.mjs",
@@ -39,8 +40,7 @@
     "check:launch-brace": "node scripts/launch-brace.check.mjs",
     "check:launch-live": "node scripts/launch-live.check.mjs",
     "check:record-take": "node scripts/record-take.check.mjs",
-    "check:context-lifecycle": "node scripts/context-lifecycle.check.mjs",
-    "check:sched-cull": "node scripts/sched-cull.check.mjs"
+    "check:context-lifecycle": "node scripts/context-lifecycle.check.mjs"
   },
   "dependencies": {
     "@portabletext/react": "^8.0.1",
