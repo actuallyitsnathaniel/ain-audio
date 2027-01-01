@@ -6,6 +6,7 @@
 //
 // Timing is in beats (float). 1 beat = 1 quarter note. Convert to seconds with
 // `beat * 60 / bpm`. A 1/16 step = 0.25 beat; snapping is computed at edit time.
+import type { DeepReadonly } from "../engine/snapshot";
 
 export interface Note {
   id: string; // stable id for edit/drag/delete
@@ -75,7 +76,7 @@ let _nid = 0;
 export const newNoteId = () => "n" + (_nid++).toString(36) + Date.now().toString(36);
 
 // deep-ish copy so edits never mutate a preset's shipped defaultPhrase
-export const cloneClip = (clip: NoteClip): NoteClip => ({
+export const cloneClip = (clip: DeepReadonly<NoteClip>): NoteClip => ({
   bars: clip.bars,
   beatsPerBar: clip.beatsPerBar,
   notes: clip.notes.map((n) => ({ ...n })),

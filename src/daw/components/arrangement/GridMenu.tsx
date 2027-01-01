@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
 import { useTransport } from "../../hooks/useTransport";
+import { useArrangement } from "../../hooks/useArrangement";
 
 const ctl =
   "flex h-9 items-center justify-center rounded-sm border font-mono text-[12.5px] transition-colors ";
@@ -67,7 +68,7 @@ function launchLabel(n: number, bpb: number): string {
 export function GridMenu() {
   const eng = useEngine(["transport", "arrange"]);
   const tp = useTransport();
-  const bpb = eng.arrangement.beatsPerBar;
+  const bpb = useArrangement().beatsPerBar;
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 

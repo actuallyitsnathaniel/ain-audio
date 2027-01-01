@@ -19,6 +19,7 @@ import {
   libraryBufIdFromDrag,
 } from "../../library-drag";
 import { filesFromDataTransfer } from "../../file-source";
+import { mutableCopy, type DeepReadonly } from "../../engine/snapshot";
 
 const BAR_STEPS = 16;
 const STEP_BEATS = 0.25;
@@ -32,8 +33,8 @@ export function DrumClipGrid({
   onSelectLane,
   onCommit,
 }: {
-  pattern: SequenceClip;
-  notes?: NoteClip;
+  pattern: DeepReadonly<SequenceClip>;
+  notes?: DeepReadonly<NoteClip>;
   startBeat: number;
   kitId?: string;
   selectedLaneId: string;
@@ -72,7 +73,7 @@ export function DrumClipGrid({
 
   // toggle a step (or its accent) on a cloned pattern → commit
   const toggle = (laneId: string, s: number, accent: boolean) => {
-    const p: SequenceClip = { ...pattern, on: { ...pattern.on }, accent: { ...pattern.accent } };
+    const p: SequenceClip = mutableCopy<SequenceClip>(pattern); // a working copy to edit
     const on = (p.on[laneId] = [...(p.on[laneId] || Array(p.steps).fill(false))]);
     const ac = (p.accent[laneId] = [...(p.accent[laneId] || Array(p.steps).fill(false))]);
     if (accent) {
@@ -85,10 +86,11 @@ export function DrumClipGrid({
   };
   // per-lane mute/solo within this clip's pattern
   const toggleMix = (laneId: string, field: "mute" | "solo") => {
-    const laneMix = { ...(pattern.laneMix || {}) };
+    const p: SequenceClip = mutableCopy<SequenceClip>(pattern);
+    const laneMix = { ...(p.laneMix || {}) };
     const cur = laneMix[laneId] || { mute: false, solo: false };
     laneMix[laneId] = { ...cur, [field]: !cur[field] };
-    onCommit({ ...pattern, laneMix });
+    onCommit({ ...p, laneMix });
   };
   const msBtn = (on: boolean, danger?: boolean) =>
     "w-4 rounded-xs border py-0.25 font-mono text-[10px] leading-none transition-colors " +

@@ -5,7 +5,9 @@
 
 import { useState } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
+import { findArrClip, useArrangement } from "../../hooks/useArrangement";
+import { useEdit } from "../../hooks/useEdit";
+import type { DeepReadonly } from "../../engine/snapshot";
 import { Knob } from "../Knob";
 import { PianoRoll } from "../piano-roll/PianoRoll";
 import { DrumClipGrid } from "./DrumClipGrid";
@@ -38,7 +40,7 @@ function SwingKnob({ trackId, clipId, value }: { trackId: string; clipId: string
 // `content.notes` — the source of truth. The sequence grid shows those notes on-grid and
 // hatch-flags any step whose notes it can't fully represent. A grid edit is on-grid, so
 // it regenerates the notes from the grid.
-function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: { trackId: string; clipId: string; pat: SequenceClip; notes?: NoteClip; startBeat: number; swing?: number; stamp: string }) {
+function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: { trackId: string; clipId: string; pat: DeepReadonly<SequenceClip>; notes?: DeepReadonly<NoteClip>; startBeat: number; swing?: number; stamp: string }) {
   const [view, setView] = useState<"seq" | "roll">("seq");
   const kit = findKit(pat.kitId);
   const [laneId, setLaneId] = useState(kit.lanes[0]?.id ?? "kick");
@@ -174,12 +176,13 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
 }
 
 export function ClipEditor({ trackId, clipId }: { trackId: string; clipId: string }) {
-  useEngine(["arrange"]);
-  const clip = engine.getArrClip(trackId, clipId);
+  const arr = useArrangement();
+  const ed = useEdit();
+  const clip = findArrClip(arr, trackId, clipId);
   // undo/redo bumps undoStamp → the roll/grid remount and reload the RESTORED content
   // (they edit a working copy, so without this they'd re-commit stale notes).
   // recordStamp remounts after a MIDI take so newly captured notes appear.
-  const stamp = engine.undoStamp + ":" + engine.recordStamp;
+  const stamp = ed.undoStamp + ":" + ed.recordStamp;
   if (!clip) return null;
 
   if (clip.content.kind === "midi") {

@@ -14,6 +14,11 @@
  *      toggles) or this Chromium can't decode AAC and the error banner shows the engine's error —
  *      both prove the snapshot reaches the UI; which one happened is printed
  *   G) a track whose files are missing: the error banner shows the engine's error
+ *   The arrangement (useArrangement / useEdit — a copy-mode snapshot over a tree mutated in place):
+ *   H) addTrack / renameTrack from code repaint the track headers
+ *   I) armChannel flips the header's arm button
+ *   J) setArrangementBpm repaints the tempo knob
+ *   K) removeTrack removes the header
  *   + React never warns that getSnapshot isn't cached, and no update loop / page error
  *
  *   npm run dev   # then:
@@ -114,6 +119,38 @@ const sawBounce = await page.evaluate(async () => {
 });
 ok(sawBounce.seen, "D: the File menu showed the bounce while it rendered");
 ok(!sawBounce.after, "D: and stopped showing it after");
+
+// ── the arrangement, through `useArrangement()` / `useEdit()` ──
+// The engine edits its arrangement tree IN PLACE; the copy-mode snapshot must still see
+// every edit (a same-reference snapshot would never re-render).
+const headerText = (name) =>
+  page.evaluate((n) => [...document.querySelectorAll('button[title="rename"], button[data-tip="rename"]')].some((b) => b.textContent?.trim() === n), name);
+const tid = await page.evaluate(() => window.__ainEngine.addTrack("midi", "chk-arr-a").id);
+await page.waitForTimeout(120);
+ok(await headerText("chk-arr-a"), "H: addTrack from code → a new track header renders");
+await page.evaluate((id) => window.__ainEngine.renameTrack(id, "chk-arr-b"), tid);
+await page.waitForTimeout(120);
+ok((await headerText("chk-arr-b")) && !(await headerText("chk-arr-a")), "H: renameTrack (an in-place edit) → the header repaints");
+const armedOf = () =>
+  page.evaluate(() => {
+    const b = [...document.querySelectorAll('button[title="rename"], button[data-tip="rename"]')].find((x) => x.textContent?.trim() === "chk-arr-b");
+    return b?.parentElement?.querySelector("button[aria-pressed]")?.getAttribute("aria-pressed") ?? null;
+  });
+await page.evaluate((id) => window.__ainEngine.armChannel(id), tid);
+await page.waitForTimeout(120);
+const armedOn = await armedOf();
+await page.evaluate(() => window.__ainEngine.armChannel(null));
+await page.waitForTimeout(120);
+const armedOff = await armedOf();
+ok(armedOn === "true" && armedOff === "false", `I: armChannel → the arm button follows (${armedOn} → ${armedOff})`);
+const hasTempo = (v) => page.evaluate((s) => document.body.innerText.split(/\s+/).includes(s), String(v));
+await page.evaluate(() => window.__ainEngine.setArrangementBpm(173));
+await page.waitForTimeout(120);
+ok(await hasTempo(173), "J: setArrangementBpm(173) → the tempo knob reads 173");
+await page.evaluate((id) => window.__ainEngine.removeTrack(id), tid);
+await page.waitForTimeout(120);
+ok(!(await headerText("chk-arr-b")), "K: removeTrack → the header goes away");
+await page.evaluate(() => window.__ainEngine.setArrangementBpm(120));
 
 // ── JLM's project page: the lab player ──
 await page.goto(base + "/projects/jlm", { waitUntil: "domcontentloaded" });

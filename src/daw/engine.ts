@@ -129,6 +129,7 @@ import {
 import { parseMidi } from "./data/midi-file";
 import { AudioContextLifecycle } from "./engine/context";
 import { clockDown, type CtxEvent, type CtxState } from "./engine/context-fsm";
+import type { DeepReadonly } from "./engine/snapshot";
 import {
   TRANSPORT_INITIAL,
   bounceOn,
@@ -316,6 +317,26 @@ export interface LabView {
   wet: number;
   levelMatch: boolean;
   lmDb: number;
+}
+
+/** The studio's editing state as React sees it (read through `useEdit()`): what's selected,
+ * armed and where the insert cursor is. The song itself is `useArrangement()`. */
+export interface EditView {
+  selTrackId: string | null;
+  /** the track the keyboard / MIDI plays into */
+  armedChannel: string | null;
+  timeSel: { start: number; end: number; trackIds: string[] } | null;
+  /** selected clips (multi-select), by id */
+  selClipIds: string[];
+  /** the stopped cursor (paste / create / split reference) */
+  insertBeat: number;
+  /** the loop brace is the selection (keys act on it) */
+  braceFocus: boolean;
+  /** the clip the bottom editor follows when exactly one is selected */
+  primaryClip: { trackId: string; clipId: string } | null;
+  /** bumped by undo / redo and by a finished take: editors holding a working copy remount */
+  undoStamp: number;
+  recordStamp: number;
 }
 
 export type EngineEvent =
@@ -691,6 +712,21 @@ class AudioEngine {
   /** the transport state, for UI and checks */
   transportState(): TransportState {
     return this._tp;
+  }
+  /** The editing state as plain copied data, for `useEdit()` (hooks/useEdit.ts). */
+  editView(): EditView {
+    const ts = this.timeSel;
+    return {
+      selTrackId: this.selTrackId,
+      armedChannel: this.armedChannel,
+      timeSel: ts ? { start: ts.start, end: ts.end, trackIds: [...ts.trackIds] } : null,
+      selClipIds: [...this.selClips],
+      insertBeat: this.insertBeat,
+      braceFocus: this.braceFocus,
+      primaryClip: this.selClips.size === 1 ? this.primaryClip() : null,
+      undoStamp: this.undoStamp,
+      recordStamp: this.recordStamp,
+    };
   }
   /** The lab player as plain copied data, for `useLab()` (hooks/useLab.ts). */
   labView(): LabView {
@@ -4967,7 +5003,7 @@ class AudioEngine {
   setClipContent(
     trackId: string,
     clipId: string,
-    content: ArrClip["content"],
+    content: DeepReadonly<ArrClip["content"]>,
     undoable = true,
   ) {
     const found = this.findClip(trackId, clipId);
@@ -4976,7 +5012,9 @@ class AudioEngine {
     // coalesced per clip so a knob drag or a burst of note edits is ONE ⌘Z. Without
     // this, ⌘Z after editing notes silently reverted the last TIMELINE op instead.
     if (found && undoable) this.pushUndoCoalesced("content:" + clipId);
-    if (found) found[1].content = content;
+    // copy on the way in: the UI edits from (readonly) snapshot pieces, and the live tree is
+    // edited in place later (a take pushing notes…) — it must own every object it holds
+    if (found) found[1].content = structuredClone(content) as ArrClip["content"];
     // left complex mode → the live stretch node is dead weight; drop it
     if (
       found &&
@@ -5599,7 +5637,7 @@ class AudioEngine {
   // Does this audio clip overflow its content (so it auto-loops to fill)? Asks the
   // SAME resolver the scheduler uses (warp/varispeed/trim all included), gated by
   // the per-clip loop toggle. Used by the editor to show/hide the loop-seam controls.
-  audioClipLoops(clip: ArrClip): boolean {
+  audioClipLoops(clip: DeepReadonly<ArrClip>): boolean {
     if (clip.content.kind !== "audio") return false;
     const cc = clip.content;
     if (cc.loop === false || !cc.bufId) return false;
@@ -8711,7 +8749,7 @@ class AudioEngine {
   // auto-normalize makeup). Shared by the live scheduler and the consolidate bounce
   // so both voice a clip IDENTICALLY.
   private audioClipSource(
-    clip: ArrClip,
+    clip: DeepReadonly<ArrClip>,
     bd: number,
     bpm = this.bpm,
     opts?: { noWarpSwap?: boolean },

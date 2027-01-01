@@ -4,6 +4,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { engine } from "../../engine";
 import { useTransport } from "../../hooks/useTransport";
+import { useArrangement } from "../../hooks/useArrangement";
 import { WAV_FORMATS, type BounceReport, type WavFormat } from "../../export-wav";
 
 const field =
@@ -25,7 +26,7 @@ export function BounceMixPanel({
   onBusy?: (busy: boolean) => void;
 }) {
   const nameId = useId();
-  const loopOn = !!engine.arrangement.loop?.on;
+  const loopOn = !!useArrangement().loop?.on;
   const [name, setName] = useState("mix");
   const [range, setRange] = useState<BounceRange>(loopOn ? "loop" : "full");
   const [format, setFormat] = useState<WavFormat>("pcm24");
