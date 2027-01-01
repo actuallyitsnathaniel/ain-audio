@@ -780,11 +780,16 @@ export function ArrangementPage() {
     <main
       id="studio"
       data-screen-label="studio"
-      className="relative z-1 flex min-h-[calc(100vh-3.5rem)] flex-col pt-14"
+      // Desktop: a real height, not just a minimum. The timeline owns vertical scroll, so the
+      // page must not grow with the track list (it did — the canvas was sized to every track,
+      // 2600 px at 32 tracks, and repainted whole; 01-AUDIT P5). Below 560 px tall the page
+      // scrolls instead of crushing the timeline. Mobile keeps page scroll: the pre-tabs
+      // layout leaves the timeline a sliver, so the page is how you reach the tracks.
+      className="relative z-1 flex min-h-[calc(100vh-3.5rem)] flex-col pt-14 min-[768px]:h-dvh min-[768px]:min-h-[560px]"
     >
       {/* Studio app chrome — full-bleed DAW, not a numbered portfolio section.
           Padding matches the site transport bar (px-4) so File lines up under AIN·STUDIO. */}
-      <div className="mx-auto flex w-full max-w-400 flex-1 flex-col px-4 pb-3 max-[767px]:px-3">
+      <div className="mx-auto flex min-h-0 w-full max-w-400 flex-1 flex-col px-4 pb-3 max-[767px]:px-3">
         {/* toolbar — File flush left; no redundant "studio" title (lives in the nav mark) */}
         <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line py-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -872,7 +877,7 @@ export function ArrangementPage() {
               Timeline owns vertical scroll (Ableton plain-wheel); headers follow via onScrollY. */}
           <div
             className={
-              "relative mx-2 mb-2 flex min-h-0 flex-1 overflow-hidden rounded-sm border border-line" +
+              "relative mx-2 mb-2 flex min-h-0 flex-1 overflow-hidden rounded-sm border border-line min-[768px]:min-h-[260px]" +
               (editorOpen && paneShown === "timeline" ? focusRing : "")
             }
           >
@@ -976,7 +981,9 @@ export function ArrangementPage() {
           {editorOpen && (
             <div
               className={
-                "mx-2 mb-2 flex flex-col gap-2.5 rounded-sm border border-line2 bg-[#0a0a0e] p-2.5 " +
+                // desktop: the studio has a fixed height now, so the editor takes at most half
+                // of the workspace and scrolls inside past that — the timeline keeps the rest
+                "mx-2 mb-2 flex shrink-0 flex-col gap-2.5 rounded-sm border border-line2 bg-[#0a0a0e] p-2.5 min-[768px]:max-h-[50%] min-[768px]:overflow-y-auto " +
                 (paneShown === "editor" ? focusRing : "")
               }
               onPointerDownCapture={() => focusPane("editor")}

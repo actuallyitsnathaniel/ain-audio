@@ -109,6 +109,8 @@ jobs:
       - run: npm run check:offline-bounce
       # lost audio clock (interruption, browser suspend, refused resume, device error) stops the transport
       - run: npm run check:context-lifecycle
+      # the timeline canvas stays viewport-sized and only repaints when something changed (audit P5/P6)
+      - run: npm run check:timeline-redraw
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
       # (tolerance-based — CI's Chromium differs from the one the golden was made with)
       - run: npm run dsp:golden
