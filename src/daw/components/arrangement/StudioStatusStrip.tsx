@@ -8,6 +8,7 @@ import { useEdit } from "../../hooks/useEdit";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { shortDeviceLabel } from "../../audio-capability";
 import { dbToMeter, fmtDb, lin2db } from "../../db-fader";
+import { writeText, writeStyle, pct } from "../../dom-write";
 
 const chip =
   "rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[11.5px] text-faint transition-colors hover:border-accent hover:text-dim";
@@ -26,10 +27,9 @@ export function StudioStatusStrip({
 
   useRafLoop(() => {
     const { rms, peak } = engine.masterLevel();
-    if (rmsRef.current) rmsRef.current.style.width = dbToMeter(rms) * 100 + "%";
-    if (peakRef.current)
-      peakRef.current.style.left = dbToMeter(peak) * 100 + "%";
-    if (dbRef.current) dbRef.current.textContent = fmtDb(lin2db(eng.masterVol));
+    writeStyle(rmsRef.current, "width", pct(dbToMeter(rms)));
+    writeStyle(peakRef.current, "left", pct(dbToMeter(peak)));
+    writeText(dbRef.current, fmtDb(lin2db(eng.masterVol)));
   });
 
   const label = eng.selectedInputLabel();

@@ -9,6 +9,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import type { Levels } from "../../engine";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { posToGain, gainToPos, lin2db, fmtDb, dbToMeter, MAX_DB, MIN_DB } from "../../db-fader";
+import { writeText, writeStyle, pct } from "../../dom-write";
 
 export function TrackFader({
   gain,
@@ -44,10 +45,11 @@ export function TrackFader({
       hold.current.t = now;
     }
     if (peak >= -0.1) hold.current.clip = now; // clip latch at ~0 dBFS
-    if (rmsRef.current) rmsRef.current.style.width = dbToMeter(rms) * 100 + "%";
-    if (peakRef.current) peakRef.current.style.left = dbToMeter(hold.current.v) * 100 + "%";
-    if (clipRef.current) clipRef.current.style.opacity = now - hold.current.clip < 2000 ? "1" : "0";
-    if (readRef.current && !editing) readRef.current.textContent = fmtDb(lin2db(gain));
+    // only what changed reaches the DOM — a silent meter writes nothing (audit P8)
+    writeStyle(rmsRef.current, "width", pct(dbToMeter(rms)));
+    writeStyle(peakRef.current, "left", pct(dbToMeter(hold.current.v)));
+    writeStyle(clipRef.current, "opacity", now - hold.current.clip < 2000 ? "1" : "0");
+    if (!editing) writeText(readRef.current, fmtDb(lin2db(gain)));
   });
 
   const posFromX = (clientX: number) => {
