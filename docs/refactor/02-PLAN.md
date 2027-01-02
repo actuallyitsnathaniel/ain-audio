@@ -186,8 +186,11 @@ and its two effects became a ref callback on its root (U4). Tenth, and last: the
 `useProject()` (event stores; parameterized reads — `hasImport(id)`, `hasDrumLaneSample(lane,
 kit)`, `audioClipLoops(clip)` — precomputed as maps; static data like the sample presets
 imported directly). **`useEngine` is deleted, and `check:render-reads` is strict: any engine
-member read during render fails** — 3.4 is done. Next: the U4 effect pass over the last
-effect-heavy files (ArrangementPage, FileMenu, Instrument, DrumLaneEditor, GridMenu, LibraryPanel). `engine.ts` stays where it
+member read during render fails** — 3.4 is done. Then the U4 effect pass over those files: 56 → 43
+effects (ArrangementPage 6 → 2, FileMenu 3 → 0, Instrument 2 → 0, DrumLaneEditor 2 → 0, GridMenu
+and LibraryPanel 1 → 0), `check:studio-keys`, and the rule written into CLAUDE.md ("Effects are for
+real external sync only"). Open: the synth-sync pair (01-AUDIT U4 — a design decision), then P9
+(playhead overlay), then the mobile UI. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 

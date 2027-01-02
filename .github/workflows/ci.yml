@@ -119,6 +119,8 @@ jobs:
       - run: npm run check:fx-rack-ui
       # instrument / library / audio + drum clip editors / bounce panel, operated against frozen snapshots
       - run: npm run check:studio-panels
+      # keyboard paths + light-dismiss popovers that moved off effects (menus, ⌘S, MIDI keys, Space, pane reset)
+      - run: npm run check:studio-keys
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
       # (tolerance-based — CI's Chromium differs from the one the golden was made with)
       - run: npm run dsp:golden

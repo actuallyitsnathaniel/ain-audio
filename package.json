@@ -44,7 +44,8 @@
     "check:timeline-redraw": "node scripts/timeline-redraw.check.mjs",
     "check:idle-render": "node scripts/idle-render.check.mjs",
     "check:fx-rack-ui": "node scripts/fx-rack-ui.check.mjs",
-    "check:studio-panels": "node scripts/studio-panels.check.mjs"
+    "check:studio-panels": "node scripts/studio-panels.check.mjs",
+    "check:studio-keys": "node scripts/studio-keys.check.mjs"
   },
   "dependencies": {
     "@portabletext/react": "^8.0.1",

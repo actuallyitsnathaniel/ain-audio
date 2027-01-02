@@ -1,7 +1,7 @@
 // ── FILE MENU — Ableton-style File panel (top-left, above transport)
 // New / Open / Save · Bounce · I/O prefs. Project + audio session actions live here.
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useCallback } from "react";
 import { AIN_ICON } from "../../ain-pack";
 import { engine } from "../../engine";
 import { useSession } from "../../hooks/useSession";
@@ -68,12 +68,17 @@ export function FileMenu({
   const [rereadAccept, setRereadAccept] = useState(false);
   const [busy, setBusy] = useState<"save" | "open" | "bounce" | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  // `busy` for async handlers to read mid-flight: the ref is set where the state is set, not
+  // synced after render by an effect (audit U4)
   const busyRef = useRef(busy);
-  useEffect(() => {
-    busyRef.current = busy;
-  }, [busy]);
+  const setBusyNow = useCallback((b: "save" | "open" | "bounce" | null) => {
+    busyRef.current = b;
+    setBusy(b);
+  }, []);
 
-  const openAin = async (file: File, handle?: FileSystemFileHandle) => {
+  // These use only stable things (setters, refs, the engine) — useCallback with no deps, so the
+  // window command listener below can subscribe once and lint proves the closures stay right.
+  const openAin = useCallback(async (file: File, handle?: FileSystemFileHandle) => {
     if (busyRef.current) return;
     if (
       !window.confirm(
@@ -81,7 +86,7 @@ export function FileMenu({
       )
     )
       return;
-    setBusy("open");
+    setBusyNow("open");
     try {
       await engine.importAin(file, { handle });
     } catch (e) {
@@ -89,24 +94,24 @@ export function FileMenu({
         e instanceof Error ? e.message : "Couldn't open AIN project",
       );
     } finally {
-      setBusy(null);
+      setBusyNow(null);
     }
-  };
+  }, [setBusyNow]);
 
-  const runOpen = async () => {
+  const runOpen = useCallback(async () => {
     if (busyRef.current) return;
     setMenuOpen(false);
     const picked = await pickAinProject();
     if (!picked) return;
     await openAin(picked.file, picked.handle);
-  };
+  }, [openAin]);
 
-  const runSave = async (saveAs: boolean) => {
+  const runSave = useCallback(async (saveAs: boolean) => {
     if (busyRef.current) return;
     setMenuOpen(false);
     setBounceOpen(false);
     if (!saveAs && engine.hasProjectFileHandle()) {
-      setBusy("save");
+      setBusyNow("save");
       try {
         const ok = await engine.saveAinInPlace();
         if (!ok) setSaveOpen(true);
@@ -115,50 +120,60 @@ export function FileMenu({
           e instanceof Error ? e.message : "Couldn't save AIN project",
         );
       } finally {
-        setBusy(null);
+        setBusyNow(null);
       }
       return;
     }
     setSaveOpen(true);
-  };
+  }, [setBusyNow]);
 
-  useEffect(() => {
-    const onCmd = (e: Event) => {
-      const action = (e as CustomEvent<"save" | "saveAs" | "open">).detail;
-      if (action === "open") void runOpen();
-      else if (action === "saveAs") void runSave(true);
-      else void runSave(false);
-    };
-    window.addEventListener("ain-file-cmd", onCmd);
-    return () => window.removeEventListener("ain-file-cmd", onCmd);
-    // runOpen/runSave close over latest engine + setters
-  });
+  // ⌘S / ⌘⇧S / ⌘O arrive as a window "ain-file-cmd" (ArrangementPage's shortcut handler). One
+  // subscription for the menu's lifetime, from a ref callback on its root — it used to be an
+  // effect with no deps, re-subscribing on every render to catch fresh closures.
+  const rootRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      root.current = el;
+      if (!el) return;
+      const onCmd = (e: Event) => {
+        const action = (e as CustomEvent<"save" | "saveAs" | "open">).detail;
+        if (action === "open") void runOpen();
+        else if (action === "saveAs") void runSave(true);
+        else void runSave(false);
+      };
+      window.addEventListener("ain-file-cmd", onCmd);
+      return () => {
+        root.current = null;
+        window.removeEventListener("ain-file-cmd", onCmd);
+      };
+    },
+    [runOpen, runSave],
+  );
 
-  useEffect(() => {
-    if (!menuOpen && !saveOpen && !bounceOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuOpen(false);
-        if (!busy) {
-          setSaveOpen(false);
-          setBounceOpen(false);
-        }
+  // Esc / a click outside closes the menu and panels (save / bounce stay open while busy). The
+  // listeners live exactly as long as a popover is open: a ref callback on their wrapper; busy is
+  // read live from the ref, so a busy change doesn't re-attach anything.
+  const dismissRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const close = () => {
+      setMenuOpen(false);
+      if (!busyRef.current) {
+        setSaveOpen(false);
+        setBounceOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
     const onPtr = (e: PointerEvent) => {
-      const el = root.current;
-      if (!el) return;
+      const host = root.current;
+      if (!host) return;
       const t = e.target as Node;
-      if (el.contains(t)) return;
+      if (host.contains(t)) return;
       if ((t as HTMLElement).closest?.("[data-audio-prefs-open]")) return;
       if ((t as HTMLElement).closest?.("[data-audio-accept]")) return;
       if ((t as HTMLElement).closest?.("[data-ain-save]")) return;
       if ((t as HTMLElement).closest?.("[data-ain-bounce]")) return;
-      setMenuOpen(false);
-      if (!busy) {
-        setSaveOpen(false);
-        setBounceOpen(false);
-      }
+      close();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onPtr, true);
@@ -166,7 +181,9 @@ export function FileMenu({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onPtr, true);
     };
-  }, [menuOpen, saveOpen, bounceOpen, busy]);
+  }, []);
+
+
 
   const openPrefs = () => {
     setMenuOpen(false);
@@ -216,7 +233,7 @@ export function FileMenu({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div ref={root} className="relative flex items-center gap-2">
+      <div ref={rootRef} className="relative flex items-center gap-2">
         <button
           type="button"
           data-file-menu
@@ -245,6 +262,8 @@ export function FileMenu({
           </span>
         </button>
 
+        {(menuOpen || saveOpen || bounceOpen) && (
+        <div ref={dismissRef} className="contents">
         {menuOpen && (
           <div
             role="menu"
@@ -341,9 +360,9 @@ export function FileMenu({
           <SaveAinPanel
             onClose={() => {
               setSaveOpen(false);
-              setBusy(null);
+              setBusyNow(null);
             }}
-            onBusy={(on) => setBusy(on ? "save" : null)}
+            onBusy={(on) => setBusyNow(on ? "save" : null)}
           />
         )}
 
@@ -351,10 +370,12 @@ export function FileMenu({
           <BounceMixPanel
             onClose={() => {
               setBounceOpen(false);
-              setBusy(null);
+              setBusyNow(null);
             }}
-            onBusy={(on) => setBusy(on ? "bounce" : null)}
+            onBusy={(on) => setBusyNow(on ? "bounce" : null)}
           />
+        )}
+        </div>
         )}
 
         {prefsOpen && (

@@ -39,10 +39,10 @@ npm run check:fx-dispose && npm run check:record-arming && npm run check:record-
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
   && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle \
   && npm run check:timeline-redraw && npm run check:idle-render && npm run check:fx-rack-ui \
-  && npm run check:studio-panels
+  && npm run check:studio-panels && npm run check:studio-keys
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the fifteen browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the sixteen browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -150,6 +150,14 @@ removed. Don't go looking for them or recreate those patterns; build new UI in `
 - **Lint enforces React purity** (`react-hooks` v7): no `ref.current = x` or `performance.now()`
   *during render*. See `hooks/useRafLoop.ts` and `TransportBar.tsx`'s `CpuMeter` for the accepted
   patterns (assign refs in an effect; lazy-init refs).
+- **Effects are for real external sync only** (audit U4). Before writing `useEffect`, use the
+  better tool: compute it during render (derived state — e.g. ClipEditor's effective drum lane);
+  reset with a `key`; do it in the event handler that causes it; read engine state through a
+  snapshot hook; tie a listener / subscription to its element with a React 19 **ref callback that
+  returns its cleanup** (stable via `useCallback`) — menus' Esc / outside-click, window key
+  handlers, the studio lifecycle on its root `<main>`. A "latest value" ref is set where the value
+  is set (FileMenu's `setBusyNow`) or captured when the gesture starts (FxChainRack's drag), never
+  synced by an effect. `useRafLoop(fn)` passes `rendered` for "redraw after a re-render".
 - **Canvas/SVG read `--accent` at runtime** via `getComputedStyle`, so theme changes are live.
   Meters/waveform/spectrum are **imperative ref-driven**, not React-state-driven — don't convert them.
 - **The timeline canvas repaints only when poked** (audit P6): every frame while something moves

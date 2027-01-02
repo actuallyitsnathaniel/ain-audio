@@ -1,6 +1,6 @@
 // ── GRID MENU — snap / launch / follow / keys (decluttered from the transport bar)
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 import { engine } from "../../engine";
 import { useKeys } from "../../hooks/useInstrument";
 import { useTransport } from "../../hooks/useTransport";
@@ -72,15 +72,16 @@ export function GridMenu() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
+  // Esc / a click outside closes it — listeners that live exactly as long as the open panel:
+  // a React 19 ref callback with cleanup on the panel, not an effect keyed on `open` (audit U4)
+  const panelRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
     const onPtr = (e: PointerEvent) => {
-      const el = root.current;
-      if (!el) return;
-      if (el.contains(e.target as Node)) return;
+      // the wrapper holds the toggle button too: clicking it isn't "outside"
+      if (root.current?.contains(e.target as Node)) return;
       setOpen(false);
     };
     window.addEventListener("keydown", onKey);
@@ -89,7 +90,7 @@ export function GridMenu() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onPtr, true);
     };
-  }, [open]);
+  }, []);
 
   const summary = snapLabel(keys.snapBeats, bpb);
   const activeExtras = keys.midiKeys || tp.launchQuant > 0;
@@ -109,6 +110,7 @@ export function GridMenu() {
 
       {open && (
         <div
+          ref={panelRef}
           role="dialog"
           aria-label="grid settings"
           className="absolute top-[calc(100%+6px)] left-0 z-40 w-[275px] rounded-sm border border-line bg-[#0e0e12] p-3 shadow-[0_12px_40px_rgba(0,0,0,0.55)]"

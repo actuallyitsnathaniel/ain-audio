@@ -4,7 +4,7 @@
 // second decode). ▶ / ↵ auditions through the master bus — not startSources.
 // Selection: click · ⇧ range · ⌘ toggle · ⌘A · arrows · ⌫ delete · drag the set.
 
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, useCallback } from "react";
 import { engine, type LibraryEntry } from "../../engine";
 import { useTransport } from "../../hooks/useTransport";
 import { useRafLoop } from "../../hooks/useRafLoop";
@@ -392,15 +392,25 @@ export function LibraryPanel({
     }
   };
 
-  useEffect(() => {
-    const clear = () => disarmDrop();
+  // a drag that ends anywhere (dropped elsewhere, Esc) disarms the drop highlight. The listener
+  // lives as long as the panel: a React 19 ref callback with cleanup, not an effect (audit U4)
+  const panelHost = useCallback((el: HTMLDivElement | null) => {
+    panelRef.current = el;
+    if (!el) return;
+    const clear = () => {
+      overRef.current = false;
+      setOver(false);
+    };
     window.addEventListener("dragend", clear);
-    return () => window.removeEventListener("dragend", clear);
+    return () => {
+      panelRef.current = null;
+      window.removeEventListener("dragend", clear);
+    };
   }, []);
 
   return (
     <div
-      ref={panelRef}
+      ref={panelHost}
       data-library-panel
       tabIndex={0}
       className="relative flex h-full min-h-0 w-56 shrink-0 flex-col border-r border-line bg-[#0e0e12] focus:outline-none"

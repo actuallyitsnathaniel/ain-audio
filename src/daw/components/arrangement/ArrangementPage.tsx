@@ -5,7 +5,7 @@
 // vocabulary (name/mute/solo/vol/pan/preset). The timeline schedules from the
 // engine's arrangement; everything auto-saves to localStorage.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { engine } from "../../engine";
 import { useInstrument } from "../../hooks/useInstrument";
 import { useTransport } from "../../hooks/useTransport";
@@ -415,82 +415,338 @@ export function ArrangementPage() {
     (focusedTrack?.kind === "midi" ? focusedTrack : undefined);
   const selMidiTrack = instrumentTrack;
 
-  useEffect(() => {
-    engine.setStudioOpen(true); // live MIDI belongs to tracks; Lab patch stays on `/`
-    void engine.loadPersistedAudio(); // re-hydrate imported audio clips from IndexedDB
-    engine.warmArrangement(); // decode restored tracks' instruments up front
-    return () => {
-      engine.setStudioOpen(false);
-      if (engine.arrangeMode) engine.stopArrangement();
-    };
+  // Everything the studio sets up for as long as it's on screen hangs off its root element — a
+  // React 19 ref callback with cleanup, not three mount effects (audit U4). Each block returns its
+  // own cleanup: (1) the studio lifecycle (live MIDI → tracks, persisted audio, instrument warm-up;
+  // leaving stops the arrangement), (2) the computer MIDI keyboard, (3) the global shortcuts + paste.
+  const studioRef = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const cleanups = [
+      (() => {
+        engine.setStudioOpen(true); // live MIDI belongs to tracks; Lab patch stays on `/`
+        void engine.loadPersistedAudio(); // re-hydrate imported audio clips from IndexedDB
+        engine.warmArrangement(); // decode restored tracks' instruments up front
+        return () => {
+          engine.setStudioOpen(false);
+          if (engine.arrangeMode) engine.stopArrangement();
+        };
+      })(),
+      (() => {
+        const held: Record<string, number> = {};
+        const typing = (t: EventTarget | null) => {
+          const el = t as HTMLElement | null;
+          const tag = (el?.tagName || "").toLowerCase();
+          return tag === "input" || tag === "textarea" || !!el?.isContentEditable;
+        };
+        const inLibrary = (t: EventTarget | null) =>
+          !!(t as HTMLElement | null)?.closest?.("[data-library-panel]");
+        const releaseAll = () => {
+          for (const k of Object.keys(held)) {
+            engine.noteOff(held[k]);
+            delete held[k];
+          }
+        };
+        const dn = (e: KeyboardEvent) => {
+          if (!engine.midiKeys) return;
+          if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+          if (typing(e.target) || inLibrary(e.target)) return;
+          const key = e.key.toLowerCase();
+          if (key === "z") {
+            e.preventDefault();
+            engine.setMidiOctave(engine.midiOctave - 1);
+            return;
+          }
+          if (key === "x") {
+            e.preventDefault();
+            engine.setMidiOctave(engine.midiOctave + 1);
+            return;
+          }
+          if (key === "c") {
+            e.preventDefault();
+            engine.setMidiVel(engine.midiVel - 0.1);
+            return;
+          }
+          if (key === "v") {
+            e.preventDefault();
+            engine.setMidiVel(engine.midiVel + 0.1);
+            return;
+          }
+          const base = PL_KEYMAP[key];
+          if (base === undefined || held[key] !== undefined) return;
+          e.preventDefault();
+          const m = base + engine.midiOctave * 12;
+          held[key] = m;
+          engine.noteOn(m, engine.midiVel);
+        };
+        const up = (e: KeyboardEvent) => {
+          const key = e.key.toLowerCase();
+          if (held[key] !== undefined) {
+            engine.noteOff(held[key]);
+            delete held[key];
+          }
+          // toggling M off mid-hold: release everything
+          if (key === "m" && !engine.midiKeys) releaseAll();
+        };
+        window.addEventListener("keydown", dn);
+        window.addEventListener("keyup", up);
+        return () => {
+          releaseAll();
+          window.removeEventListener("keydown", dn);
+          window.removeEventListener("keyup", up);
+        };
+      })(),
+      (() => {
+        const typing = (t: EventTarget | null) => {
+          const el = t as HTMLElement | null;
+          const tag = (el?.tagName || "").toLowerCase();
+          return tag === "input" || tag === "textarea" || !!el?.isContentEditable;
+        };
+        const inLibrary = (t: EventTarget | null) =>
+          !!(t as HTMLElement | null)?.closest?.("[data-library-panel]");
+        const onKey = (e: KeyboardEvent) => {
+          if (typing(e.target)) return;
+          const lib = inLibrary(e.target);
+          const meta = e.metaKey || e.ctrlKey;
+          const key = e.key.toLowerCase();
+          // Ableton M — Computer MIDI Keyboard on/off (before other letter shortcuts)
+          if (key === "m" && !meta && !e.shiftKey && !e.altKey) {
+            if (lib) return;
+            e.preventDefault();
+            engine.toggleMidiKeys();
+            return;
+          }
+          // when MIDI keys are on, letter-row pitches + Z/X/C/V are owned by the play
+          // handler above — don't steal them for L-loop / etc.
+          if (engine.midiKeys && !meta) {
+            if (PL_KEYMAP[key] !== undefined || key === "z" || key === "x" || key === "c" || key === "v") return;
+          }
+          // ── a realtime bounce owns the transport ──
+          // Space asks to cancel (the reflex when you want the noise to stop); the other
+          // transport keys are swallowed, since moving the playhead mid-capture would
+          // record the jump into the file.
+          if (engine.bouncing) {
+            if (e.code === "Space" || e.code === "Home" || e.code === "End" || key === "l") {
+              e.preventDefault();
+              if (e.code === "Space") setConfirmBounceId(engine.bounceId);
+              return;
+            }
+          }
+          if (meta && key === "s") {
+            e.preventDefault();
+            if (!engine.bouncing)
+              window.dispatchEvent(
+                new CustomEvent("ain-file-cmd", {
+                  detail: e.shiftKey ? "saveAs" : "save",
+                }),
+              );
+            return;
+          }
+          if (meta && key === "o") {
+            e.preventDefault();
+            if (!engine.bouncing)
+              window.dispatchEvent(
+                new CustomEvent("ain-file-cmd", { detail: "open" }),
+              );
+            return;
+          }
+          // ── GLOBAL: transport + undo, whatever pane is focused ──
+          if (e.code === "Space") { e.preventDefault(); if (e.shiftKey) engine.playArrangementFromCursor(); else engine.toggleArrangement(); return; }
+          if (e.code === "Home") { if (lib) return; e.preventDefault(); engine.cursorToStart(); return; }
+          if (e.code === "End") { if (lib) return; e.preventDefault(); engine.cursorToEnd(); return; }
+          if (key === "l" && !meta) {
+            if (lib) return;
+            e.preventDefault();
+            const l = engine.arrangement.loop;
+            if (l) engine.setArrangementLoop(l.start, l.end, !l.on);
+            else engine.setArrangementLoop(0, engine.arrangement.beatsPerBar * 4, true);
+            return;
+          }
+          // ⌘L — set loop brace from the time / clip selection (and turn it on)
+          // ⌘⇧L — Ableton Select Loop: select everything inside the brace + focus it
+          if (key === "l" && meta) {
+            e.preventDefault();
+            if (e.shiftKey) {
+              engine.selectLoopContents();
+              return;
+            }
+            if (!engine.loopFromSelection()) {
+              const l = engine.arrangement.loop;
+              if (l) engine.setArrangementLoop(l.start, l.end, !l.on);
+              else engine.setArrangementLoop(0, engine.arrangement.beatsPerBar * 4, true);
+            }
+            return;
+          }
+          // MIDI record (first slice) — Shift+R so bare R keeps reverse-selection
+          if (key === "r" && e.shiftKey && !meta) {
+            e.preventDefault();
+            engine.toggleRecord();
+            return;
+          }
+          // (undo keeps the surviving selection, so the editor stays open — the ClipEditor
+          // remounts its roll/grid via engine.undoStamp to show the restored content).
+          // Editor pane: scope ⌘Z to that clip's content/slip/swing edits (roll-local) —
+          // timeline focus undoes anything on the shared stack. Read clip id live from the
+          // engine (this effect has [] deps — don't close over React `sel`).
+          if (meta && e.key.toLowerCase() === "z") {
+            e.preventDefault();
+            const clip = engine.selClips.size === 1 ? engine.primaryClip() : null;
+            const scope =
+              paneRef.current === "editor" && clip ? "content:" + clip.clipId : undefined;
+            if (e.shiftKey) engine.redo(scope);
+            else engine.undo(scope);
+            return;
+          }
+          if (meta && e.key.toLowerCase() === "y") {
+            e.preventDefault();
+            const clip = engine.selClips.size === 1 ? engine.primaryClip() : null;
+            const scope =
+              paneRef.current === "editor" && clip ? "content:" + clip.clipId : undefined;
+            engine.redo(scope);
+            return;
+          }
+          // grid size: ⌘1 finer · ⌘2 coarser (Ableton) — PANE-AWARE: steps the timeline's
+          // snap ladder or the piano roll's own grid, whichever pane has key focus
+          if (meta && (e.key === "1" || e.key === "2")) {
+            e.preventDefault();
+            if (paneRef.current === "timeline") {
+              const grid = [engine.arrangement.beatsPerBar, 1, 0.5, 0.25, 0.125]; // bar → 1/32
+              const i = grid.findIndex((g) => Math.abs(g - engine.snapBeats) < 1e-6);
+              engine.setSnapBeats(e.key === "1" ? (i < 0 ? 0.25 : grid[Math.min(grid.length - 1, i + 1)]) : i < 0 ? 1 : grid[Math.max(0, i - 1)]);
+            } else {
+              const grid = [1, 0.5, 0.25, 0.125]; // 1/4 → 1/32
+              const i = grid.findIndex((g) => Math.abs(g - engine.rollSnapBeats) < 1e-6);
+              const at = i < 0 ? 2 : i; // unknown value → treat as 1/16
+              engine.setRollSnapBeats(e.key === "1" ? grid[Math.min(grid.length - 1, at + 1)] : grid[Math.max(0, at - 1)]);
+            }
+            return;
+          }
+          // ── everything below is TIMELINE-scoped: skip when the editor pane has focus
+          // (the piano roll / editors handle their own keys there) or the library list
+          // (Finder-style select / arrows / ⌫ / ⌘A live on the panel) ──
+          if (paneRef.current !== "timeline" || lib) return;
+          // timeline zoom: + / − Ableton-style, and ⌘+/− (intercepted — this page's zoom,
+          // not the browser's). "=" is the unshifted + key.
+          if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomApiRef.current?.zoom(1.25); return; }
+          if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomApiRef.current?.zoom(1 / 1.25); return; }
+          // select-all
+          if (meta && e.key.toLowerCase() === "a") { e.preventDefault(); engine.selectAllClips(); return; }
+          // delete every selected clip
+          if (e.key === "Delete" || e.key === "Backspace") {
+            const ids = [...engine.selClips];
+            if (!ids.length) return;
+            e.preventDefault();
+            engine.deleteSelectedClips();
+            setEditSel(null);
+            return;
+          }
+          // duplicate every selected clip (⌘D)
+          if (meta && e.key.toLowerCase() === "d") {
+            if (!engine.selClips.size) return;
+            e.preventDefault();
+            engine.duplicateSelectedClips();
+            return;
+          }
+          // time-editing: ⌘E split · ⌘J consolidate · ⌘I insert silence (at the insert marker)
+          if (meta && e.key.toLowerCase() === "e") { e.preventDefault(); engine.splitAtInsert(); return; }
+          if (meta && e.key.toLowerCase() === "j") { e.preventDefault(); void engine.consolidateSelection(); return; }
+          if (meta && e.key.toLowerCase() === "i") { e.preventDefault(); engine.insertSilence(); return; }
+          // clipboard: ⌘C copy · ⌘X cut · ⌘V paste (at the insert marker)
+          if (meta && e.key.toLowerCase() === "c") { if (engine.selClips.size) { e.preventDefault(); engine.copySelection(); } return; }
+          if (meta && e.key.toLowerCase() === "x") { if (engine.selClips.size) { e.preventDefault(); engine.cutSelection(); setEditSel(null); } return; }
+          // ⌘V: OS file paste is the `paste` listener (Finder files → down tracks).
+          // In-app clip clipboard is handled there too so Finder files can win.
+          // arrow keys — brace focus wins (Ableton), then selection, then cursor
+          if (engine.braceFocus && engine.arrangement.loop) {
+            const grid = engine.snapBeats > 0 ? engine.snapBeats : 1;
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              if (meta) engine.resizeLoopBrace(-grid);
+              else engine.nudgeLoopBrace(-grid);
+              return;
+            }
+            if (e.key === "ArrowRight") {
+              e.preventDefault();
+              if (meta) engine.resizeLoopBrace(grid);
+              else engine.nudgeLoopBrace(grid);
+              return;
+            }
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              if (meta) engine.scaleLoopBrace(0.5);
+              else engine.nudgeLoopBraceByLength(-1);
+              return;
+            }
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              if (meta) engine.scaleLoopBrace(2);
+              else engine.nudgeLoopBraceByLength(1);
+              return;
+            }
+          }
+          if (engine.selClips.size) {
+            // "0" — deactivate/reactivate the selected clips (Ableton)
+            if (e.key === "0" && !meta) { e.preventDefault(); engine.toggleMuteSelection(); return; }
+            const step = meta ? 0.25 : engine.snapBeats > 0 ? engine.snapBeats : 1; // ⌘ = fine (1/16)
+            if (e.key === "ArrowLeft") { e.preventDefault(); if (e.shiftKey) engine.resizeSelection(-step); else engine.nudgeSelection(-step); return; }
+            if (e.key === "ArrowRight") { e.preventDefault(); if (e.shiftKey) engine.resizeSelection(step); else engine.nudgeSelection(step); return; }
+            if (e.key === "ArrowUp") { e.preventDefault(); engine.moveSelectionTracks(-1); return; }
+            if (e.key === "ArrowDown") { e.preventDefault(); engine.moveSelectionTracks(1); return; }
+            if (e.key.toLowerCase() === "r" && !meta) { e.preventDefault(); engine.reverseSelection(); return; }
+          } else {
+            // no selection → arrows move the merged cursor. ⌘⇧←/→ jumps to the prev/next
+            // clip edge; ⌘←/→ steps fine (1/16); plain ←/→ steps the grid.
+            if (e.key === "ArrowLeft") { e.preventDefault(); if (meta && e.shiftKey) engine.cursorToClipEdge(-1); else engine.moveCursor(-1, meta); return; }
+            if (e.key === "ArrowRight") { e.preventDefault(); if (meta && e.shiftKey) engine.cursorToClipEdge(1); else engine.moveCursor(1, meta); return; }
+          }
+          if (e.key === "Escape") { engine.clearSelection(); setEditSel(null); return; }
+        };
+        const onPaste = (e: ClipboardEvent) => {
+          if (typing(e.target)) return;
+          if (inLibrary(e.target)) return;
+          const list = e.clipboardData?.files;
+          const audio: ImportFile[] = [];
+          const seen = new Set<string>();
+          const add = (f: File) => {
+            const k = `${f.name}|${f.size}|${f.lastModified}`;
+            if (seen.has(k) || !looksLikeAudioFile(f)) return;
+            seen.add(k);
+            audio.push({ file: f, ...importSourceFromFile(f) });
+          };
+          if (list) for (const f of Array.from(list)) add(f);
+          const items = e.clipboardData?.items;
+          if (items) {
+            for (const it of Array.from(items)) {
+              if (it.kind !== "file") continue;
+              const f = it.getAsFile();
+              if (f) add(f);
+            }
+          }
+          if (audio.length) {
+            e.preventDefault();
+            void engine.importAudioBatch(audio).then((ids) => {
+              if (!ids.length) return;
+              engine.placeLibraryClips(ids, { acrossTracks: true });
+            });
+            return;
+          }
+          if (paneRef.current !== "timeline") return;
+          if (!engine.hasClipboard()) return;
+          e.preventDefault();
+          engine.pasteClipboard();
+        };
+        window.addEventListener("keydown", onKey);
+        window.addEventListener("paste", onPaste);
+        return () => {
+          window.removeEventListener("keydown", onKey);
+          window.removeEventListener("paste", onPaste);
+        };
+      })(),
+    ];
+    return () => cleanups.forEach((c) => c?.());
   }, []);
 
   // Ableton Computer MIDI Keyboard (M): when on, letter keys play the armed/selected
   // track via noteOn — independent of whether Instrument is mounted (that was the bug).
-  useEffect(() => {
-    const held: Record<string, number> = {};
-    const typing = (t: EventTarget | null) => {
-      const el = t as HTMLElement | null;
-      const tag = (el?.tagName || "").toLowerCase();
-      return tag === "input" || tag === "textarea" || !!el?.isContentEditable;
-    };
-    const inLibrary = (t: EventTarget | null) =>
-      !!(t as HTMLElement | null)?.closest?.("[data-library-panel]");
-    const releaseAll = () => {
-      for (const k of Object.keys(held)) {
-        engine.noteOff(held[k]);
-        delete held[k];
-      }
-    };
-    const dn = (e: KeyboardEvent) => {
-      if (!engine.midiKeys) return;
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (typing(e.target) || inLibrary(e.target)) return;
-      const key = e.key.toLowerCase();
-      if (key === "z") {
-        e.preventDefault();
-        engine.setMidiOctave(engine.midiOctave - 1);
-        return;
-      }
-      if (key === "x") {
-        e.preventDefault();
-        engine.setMidiOctave(engine.midiOctave + 1);
-        return;
-      }
-      if (key === "c") {
-        e.preventDefault();
-        engine.setMidiVel(engine.midiVel - 0.1);
-        return;
-      }
-      if (key === "v") {
-        e.preventDefault();
-        engine.setMidiVel(engine.midiVel + 0.1);
-        return;
-      }
-      const base = PL_KEYMAP[key];
-      if (base === undefined || held[key] !== undefined) return;
-      e.preventDefault();
-      const m = base + engine.midiOctave * 12;
-      held[key] = m;
-      engine.noteOn(m, engine.midiVel);
-    };
-    const up = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase();
-      if (held[key] !== undefined) {
-        engine.noteOff(held[key]);
-        delete held[key];
-      }
-      // toggling M off mid-hold: release everything
-      if (key === "m" && !engine.midiKeys) releaseAll();
-    };
-    window.addEventListener("keydown", dn);
-    window.addEventListener("keyup", up);
-    return () => {
-      releaseAll();
-      window.removeEventListener("keydown", dn);
-      window.removeEventListener("keyup", up);
-    };
-  }, []);
 
   // ── the arrangement is the KEYBOARD AUTHORITY (not DOM focus) — with PANE FOCUS ──
   // A single page-level handler routes keys. TRANSPORT + UNDO are global (Space always
@@ -499,252 +755,6 @@ export function ArrangementPage() {
   // the last pointer-down (Ableton/Logic's last-clicked-area model). The piano roll's
   // own note keys live on its DOM-focused canvas, so they're exclusive by nature; when
   // the timeline takes focus back we blur that canvas so keys can't double-fire.
-  useEffect(() => {
-    const typing = (t: EventTarget | null) => {
-      const el = t as HTMLElement | null;
-      const tag = (el?.tagName || "").toLowerCase();
-      return tag === "input" || tag === "textarea" || !!el?.isContentEditable;
-    };
-    const inLibrary = (t: EventTarget | null) =>
-      !!(t as HTMLElement | null)?.closest?.("[data-library-panel]");
-    const onKey = (e: KeyboardEvent) => {
-      if (typing(e.target)) return;
-      const lib = inLibrary(e.target);
-      const meta = e.metaKey || e.ctrlKey;
-      const key = e.key.toLowerCase();
-      // Ableton M — Computer MIDI Keyboard on/off (before other letter shortcuts)
-      if (key === "m" && !meta && !e.shiftKey && !e.altKey) {
-        if (lib) return;
-        e.preventDefault();
-        engine.toggleMidiKeys();
-        return;
-      }
-      // when MIDI keys are on, letter-row pitches + Z/X/C/V are owned by the play
-      // handler above — don't steal them for L-loop / etc.
-      if (engine.midiKeys && !meta) {
-        if (PL_KEYMAP[key] !== undefined || key === "z" || key === "x" || key === "c" || key === "v") return;
-      }
-      // ── a realtime bounce owns the transport ──
-      // Space asks to cancel (the reflex when you want the noise to stop); the other
-      // transport keys are swallowed, since moving the playhead mid-capture would
-      // record the jump into the file.
-      if (engine.bouncing) {
-        if (e.code === "Space" || e.code === "Home" || e.code === "End" || key === "l") {
-          e.preventDefault();
-          if (e.code === "Space") setConfirmBounceId(engine.bounceId);
-          return;
-        }
-      }
-      if (meta && key === "s") {
-        e.preventDefault();
-        if (!engine.bouncing)
-          window.dispatchEvent(
-            new CustomEvent("ain-file-cmd", {
-              detail: e.shiftKey ? "saveAs" : "save",
-            }),
-          );
-        return;
-      }
-      if (meta && key === "o") {
-        e.preventDefault();
-        if (!engine.bouncing)
-          window.dispatchEvent(
-            new CustomEvent("ain-file-cmd", { detail: "open" }),
-          );
-        return;
-      }
-      // ── GLOBAL: transport + undo, whatever pane is focused ──
-      if (e.code === "Space") { e.preventDefault(); if (e.shiftKey) engine.playArrangementFromCursor(); else engine.toggleArrangement(); return; }
-      if (e.code === "Home") { if (lib) return; e.preventDefault(); engine.cursorToStart(); return; }
-      if (e.code === "End") { if (lib) return; e.preventDefault(); engine.cursorToEnd(); return; }
-      if (key === "l" && !meta) {
-        if (lib) return;
-        e.preventDefault();
-        const l = engine.arrangement.loop;
-        if (l) engine.setArrangementLoop(l.start, l.end, !l.on);
-        else engine.setArrangementLoop(0, engine.arrangement.beatsPerBar * 4, true);
-        return;
-      }
-      // ⌘L — set loop brace from the time / clip selection (and turn it on)
-      // ⌘⇧L — Ableton Select Loop: select everything inside the brace + focus it
-      if (key === "l" && meta) {
-        e.preventDefault();
-        if (e.shiftKey) {
-          engine.selectLoopContents();
-          return;
-        }
-        if (!engine.loopFromSelection()) {
-          const l = engine.arrangement.loop;
-          if (l) engine.setArrangementLoop(l.start, l.end, !l.on);
-          else engine.setArrangementLoop(0, engine.arrangement.beatsPerBar * 4, true);
-        }
-        return;
-      }
-      // MIDI record (first slice) — Shift+R so bare R keeps reverse-selection
-      if (key === "r" && e.shiftKey && !meta) {
-        e.preventDefault();
-        engine.toggleRecord();
-        return;
-      }
-      // (undo keeps the surviving selection, so the editor stays open — the ClipEditor
-      // remounts its roll/grid via engine.undoStamp to show the restored content).
-      // Editor pane: scope ⌘Z to that clip's content/slip/swing edits (roll-local) —
-      // timeline focus undoes anything on the shared stack. Read clip id live from the
-      // engine (this effect has [] deps — don't close over React `sel`).
-      if (meta && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        const clip = engine.selClips.size === 1 ? engine.primaryClip() : null;
-        const scope =
-          paneRef.current === "editor" && clip ? "content:" + clip.clipId : undefined;
-        if (e.shiftKey) engine.redo(scope);
-        else engine.undo(scope);
-        return;
-      }
-      if (meta && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        const clip = engine.selClips.size === 1 ? engine.primaryClip() : null;
-        const scope =
-          paneRef.current === "editor" && clip ? "content:" + clip.clipId : undefined;
-        engine.redo(scope);
-        return;
-      }
-      // grid size: ⌘1 finer · ⌘2 coarser (Ableton) — PANE-AWARE: steps the timeline's
-      // snap ladder or the piano roll's own grid, whichever pane has key focus
-      if (meta && (e.key === "1" || e.key === "2")) {
-        e.preventDefault();
-        if (paneRef.current === "timeline") {
-          const grid = [engine.arrangement.beatsPerBar, 1, 0.5, 0.25, 0.125]; // bar → 1/32
-          const i = grid.findIndex((g) => Math.abs(g - engine.snapBeats) < 1e-6);
-          engine.setSnapBeats(e.key === "1" ? (i < 0 ? 0.25 : grid[Math.min(grid.length - 1, i + 1)]) : i < 0 ? 1 : grid[Math.max(0, i - 1)]);
-        } else {
-          const grid = [1, 0.5, 0.25, 0.125]; // 1/4 → 1/32
-          const i = grid.findIndex((g) => Math.abs(g - engine.rollSnapBeats) < 1e-6);
-          const at = i < 0 ? 2 : i; // unknown value → treat as 1/16
-          engine.setRollSnapBeats(e.key === "1" ? grid[Math.min(grid.length - 1, at + 1)] : grid[Math.max(0, at - 1)]);
-        }
-        return;
-      }
-      // ── everything below is TIMELINE-scoped: skip when the editor pane has focus
-      // (the piano roll / editors handle their own keys there) or the library list
-      // (Finder-style select / arrows / ⌫ / ⌘A live on the panel) ──
-      if (paneRef.current !== "timeline" || lib) return;
-      // timeline zoom: + / − Ableton-style, and ⌘+/− (intercepted — this page's zoom,
-      // not the browser's). "=" is the unshifted + key.
-      if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomApiRef.current?.zoom(1.25); return; }
-      if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomApiRef.current?.zoom(1 / 1.25); return; }
-      // select-all
-      if (meta && e.key.toLowerCase() === "a") { e.preventDefault(); engine.selectAllClips(); return; }
-      // delete every selected clip
-      if (e.key === "Delete" || e.key === "Backspace") {
-        const ids = [...engine.selClips];
-        if (!ids.length) return;
-        e.preventDefault();
-        engine.deleteSelectedClips();
-        setEditSel(null);
-        return;
-      }
-      // duplicate every selected clip (⌘D)
-      if (meta && e.key.toLowerCase() === "d") {
-        if (!engine.selClips.size) return;
-        e.preventDefault();
-        engine.duplicateSelectedClips();
-        return;
-      }
-      // time-editing: ⌘E split · ⌘J consolidate · ⌘I insert silence (at the insert marker)
-      if (meta && e.key.toLowerCase() === "e") { e.preventDefault(); engine.splitAtInsert(); return; }
-      if (meta && e.key.toLowerCase() === "j") { e.preventDefault(); void engine.consolidateSelection(); return; }
-      if (meta && e.key.toLowerCase() === "i") { e.preventDefault(); engine.insertSilence(); return; }
-      // clipboard: ⌘C copy · ⌘X cut · ⌘V paste (at the insert marker)
-      if (meta && e.key.toLowerCase() === "c") { if (engine.selClips.size) { e.preventDefault(); engine.copySelection(); } return; }
-      if (meta && e.key.toLowerCase() === "x") { if (engine.selClips.size) { e.preventDefault(); engine.cutSelection(); setEditSel(null); } return; }
-      // ⌘V: OS file paste is the `paste` listener (Finder files → down tracks).
-      // In-app clip clipboard is handled there too so Finder files can win.
-      // arrow keys — brace focus wins (Ableton), then selection, then cursor
-      if (engine.braceFocus && engine.arrangement.loop) {
-        const grid = engine.snapBeats > 0 ? engine.snapBeats : 1;
-        if (e.key === "ArrowLeft") {
-          e.preventDefault();
-          if (meta) engine.resizeLoopBrace(-grid);
-          else engine.nudgeLoopBrace(-grid);
-          return;
-        }
-        if (e.key === "ArrowRight") {
-          e.preventDefault();
-          if (meta) engine.resizeLoopBrace(grid);
-          else engine.nudgeLoopBrace(grid);
-          return;
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          if (meta) engine.scaleLoopBrace(0.5);
-          else engine.nudgeLoopBraceByLength(-1);
-          return;
-        }
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          if (meta) engine.scaleLoopBrace(2);
-          else engine.nudgeLoopBraceByLength(1);
-          return;
-        }
-      }
-      if (engine.selClips.size) {
-        // "0" — deactivate/reactivate the selected clips (Ableton)
-        if (e.key === "0" && !meta) { e.preventDefault(); engine.toggleMuteSelection(); return; }
-        const step = meta ? 0.25 : engine.snapBeats > 0 ? engine.snapBeats : 1; // ⌘ = fine (1/16)
-        if (e.key === "ArrowLeft") { e.preventDefault(); if (e.shiftKey) engine.resizeSelection(-step); else engine.nudgeSelection(-step); return; }
-        if (e.key === "ArrowRight") { e.preventDefault(); if (e.shiftKey) engine.resizeSelection(step); else engine.nudgeSelection(step); return; }
-        if (e.key === "ArrowUp") { e.preventDefault(); engine.moveSelectionTracks(-1); return; }
-        if (e.key === "ArrowDown") { e.preventDefault(); engine.moveSelectionTracks(1); return; }
-        if (e.key.toLowerCase() === "r" && !meta) { e.preventDefault(); engine.reverseSelection(); return; }
-      } else {
-        // no selection → arrows move the merged cursor. ⌘⇧←/→ jumps to the prev/next
-        // clip edge; ⌘←/→ steps fine (1/16); plain ←/→ steps the grid.
-        if (e.key === "ArrowLeft") { e.preventDefault(); if (meta && e.shiftKey) engine.cursorToClipEdge(-1); else engine.moveCursor(-1, meta); return; }
-        if (e.key === "ArrowRight") { e.preventDefault(); if (meta && e.shiftKey) engine.cursorToClipEdge(1); else engine.moveCursor(1, meta); return; }
-      }
-      if (e.key === "Escape") { engine.clearSelection(); setEditSel(null); return; }
-    };
-    const onPaste = (e: ClipboardEvent) => {
-      if (typing(e.target)) return;
-      if (inLibrary(e.target)) return;
-      const list = e.clipboardData?.files;
-      const audio: ImportFile[] = [];
-      const seen = new Set<string>();
-      const add = (f: File) => {
-        const k = `${f.name}|${f.size}|${f.lastModified}`;
-        if (seen.has(k) || !looksLikeAudioFile(f)) return;
-        seen.add(k);
-        audio.push({ file: f, ...importSourceFromFile(f) });
-      };
-      if (list) for (const f of Array.from(list)) add(f);
-      const items = e.clipboardData?.items;
-      if (items) {
-        for (const it of Array.from(items)) {
-          if (it.kind !== "file") continue;
-          const f = it.getAsFile();
-          if (f) add(f);
-        }
-      }
-      if (audio.length) {
-        e.preventDefault();
-        void engine.importAudioBatch(audio).then((ids) => {
-          if (!ids.length) return;
-          engine.placeLibraryClips(ids, { acrossTracks: true });
-        });
-        return;
-      }
-      if (paneRef.current !== "timeline") return;
-      if (!engine.hasClipboard()) return;
-      e.preventDefault();
-      engine.pasteClipboard();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("paste", onPaste);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("paste", onPaste);
-    };
-  }, []);
 
   // load the track's patch into the shared Instrument (armed / selected MIDI track)
   useEffect(() => {
@@ -773,18 +783,23 @@ export function ArrangementPage() {
   };
 
   // when nothing renders in the editor region, key focus falls back to the timeline.
-  // The ref resets in an effect; the VISIBLE pane derives (no setState-in-effect) —
-  // any editor reopening path (double-click, fx chip) calls focusPane itself.
+  // The VISIBLE pane derives; the key handler's ref resets when the editor pane unmounts — its
+  // ref callback's cleanup, however it closed (no effect, audit U4). Any editor reopening path
+  // (double-click, fx chip) calls focusPane itself.
   const editorOpen = !!(selMidiTrack || sel || fxTrack || fxTrackId === MASTER_ID);
-  useEffect(() => {
-    if (!editorOpen) paneRef.current = "timeline";
-  }, [editorOpen]);
+  const editorPaneRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    return () => {
+      paneRef.current = "timeline";
+    };
+  }, []);
   const paneShown = editorOpen ? pane : "timeline";
   // the focused pane's cue (box-shadow ring — no layout shift)
   const focusRing = " ring-1 ring-[color-mix(in_srgb,var(--accent)_30%,transparent)]";
 
   return (
     <main
+      ref={studioRef}
       id="studio"
       data-screen-label="studio"
       // Desktop: a real height, not just a minimum. The timeline owns vertical scroll, so the
@@ -987,6 +1002,7 @@ export function ArrangementPage() {
 
           {editorOpen && (
             <div
+              ref={editorPaneRef}
               className={
                 // desktop: the studio has a fixed height now, so the editor takes at most half
                 // of the workspace and scrolls inside past that — the timeline keeps the rest
@@ -1014,7 +1030,7 @@ export function ArrangementPage() {
                 </span>
               </div>
               {sel && <ClipEditor trackId={sel.trackId} clipId={sel.clipId} />}
-              {selMidiTrack && <Instrument enableTypingKeys={false} />}
+              {selMidiTrack && <Instrument />}
               {fxTrack && <TrackFxPanel t={fxTrack} />}
               {fxTrackId === MASTER_ID && (
                 <FxRack hint="master fx — every track sums into this chain · add devices, drag ⠿ to reorder" />
