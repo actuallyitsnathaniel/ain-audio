@@ -8,6 +8,7 @@ import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useRafLoop } from "./hooks/useRafLoop";
 import { scrollToId } from "./lab-utils";
 import { HoverInfoModeToggle } from "./components/HoverInfo";
+import { writeText } from "./dom-write";
 
 type NavItem = { id?: string; path?: string; label: string; num: string };
 
@@ -33,7 +34,7 @@ function MiniTransport() {
     const m = Math.floor(p / 60),
       s = Math.floor(p % 60),
       cs = Math.floor((p % 1) * 10);
-    ref.current.textContent = m + ":" + String(s).padStart(2, "0") + "." + cs;
+    writeText(ref.current, m + ":" + String(s).padStart(2, "0") + "." + cs);
   });
   // Only surface the global transport once JLM is actually engaged (loaded/playing);
   // it's the only audio, so before that there's nothing to transport.
@@ -67,19 +68,22 @@ function MiniTransport() {
 
 function CpuMeter() {
   const ref = useRef<HTMLSpanElement>(null);
-  const acc = useRef<{ last: number; avg: number } | null>(null);
+  const acc = useRef<{ last: number; avg: number; shown: number } | null>(null);
   useRafLoop(() => {
     const now = performance.now();
-    if (!acc.current) acc.current = { last: now, avg: 16.7 };
+    if (!acc.current) acc.current = { last: now, avg: 16.7, shown: 0 };
     const dt = now - acc.current.last;
     acc.current.last = now;
     acc.current.avg = acc.current.avg * 0.95 + dt * 0.05;
-    if (ref.current) {
+    // measure every frame, show it at 4 Hz — a jittery number repainting 60x/s was
+    // itself part of the idle load it reports (audit P8)
+    if (ref.current && now - acc.current.shown >= 250) {
+      acc.current.shown = now;
       const pct = Math.min(
         99,
         Math.max(1, Math.round((acc.current.avg / 16.7) * 8)),
       );
-      ref.current.textContent = String(pct) + "%";
+      writeText(ref.current, String(pct) + "%");
     }
   });
   return (
@@ -104,7 +108,7 @@ function MemMeter() {
     const now = performance.now();
     if (now - last.current < 1000) return; // heap numbers don't need 60fps
     last.current = now;
-    ref.current.textContent = Math.round(m.usedJSHeapSize / 1048576) + "MB";
+    writeText(ref.current, Math.round(m.usedJSHeapSize / 1048576) + "MB");
   });
   if (!PERF_MEM) return null;
   return (

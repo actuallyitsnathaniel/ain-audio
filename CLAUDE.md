@@ -38,10 +38,10 @@ npm run check:fx-dispose && npm run check:record-arming && npm run check:record-
   && npm run check:launch-live && npm run check:ui-snapshots && npm run check:sched-cull \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
   && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle \
-  && npm run check:timeline-redraw
+  && npm run check:timeline-redraw && npm run check:idle-render
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the twelve browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the thirteen browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -147,6 +147,11 @@ removed. Don't go looking for them or recreate those patterns; build new UI in `
   animation, async data without an event), add it to `moving` or poke `dirty` — or it lags up to
   500 ms. `check:timeline-redraw` guards the rates. The studio has a fixed height on desktop (P5):
   don't let content grow the page — the timeline owns vertical scroll.
+- **rAF loops write the DOM through `dom-write.ts`** (audit P8): `writeText` / `writeStyle` skip
+  a write when the value is unchanged, and `pct()` rounds meter positions to 0.01%. A bare
+  `el.textContent = …` or `el.style.x = …` every frame keeps the stopped studio rendering every
+  frame (it was 2480 DOM mutations in 2 s). The background canvas's ambient mode runs at 15 fps;
+  only live audio gets 60. `check:idle-render` guards it.
 - **Live MIDI in the studio only plays MIDI/drum tracks.** `ArrangementPage` calls
   `engine.setStudioOpen(true)` on mount (`false` on unmount); while open, `noteOn` returns early
   unless the destination (explicit channel → armed → selected) is a midi/drum track, and opening

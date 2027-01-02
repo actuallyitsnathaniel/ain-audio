@@ -68,3 +68,14 @@ each:
 
 Engine time drops ~82%, but total busy only ~10%: the freed time goes to per-frame rendering —
 what's left is the always-on meters / background canvas (P8).
+
+Then the idle render work (P8) — same setup, back to back, two runs each:
+
+| State | Before P8 | After P8 |
+| --- | --- | --- |
+| stopped, idle — busy / native | 723–803 / 596–664 | 188–204 / 137–155 |
+| playing — busy / native | 774–808 / 430–497 | 730–788 / 423–424 |
+
+Stopped: −74%; the DOM goes from 2480 mutations in 2 s to none (`check:idle-render`). Playing
+is unchanged — meters legitimately move, and the timeline still repaints in full each frame to
+move the playhead (P9).

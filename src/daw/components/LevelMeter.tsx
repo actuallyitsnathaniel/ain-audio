@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import type { Levels } from "../engine";
 import { useRafLoop } from "../hooks/useRafLoop";
+import { writeText, writeStyle, pct } from "../dom-write";
 
 // Vertical level meter fed by a getter → {rms, peak} in dBFS.
 export function LevelMeter({
@@ -23,10 +24,11 @@ export function LevelMeter({
     if (peak > hold.current.v || now - hold.current.t > 1400) {
       hold.current = { v: peak, t: now };
     }
-    const pct = (db: number) => Math.min(100, Math.max(0, ((db - floor) / -floor) * 100));
-    if (rmsRef.current) rmsRef.current.style.height = pct(rms) + "%";
-    if (peakRef.current) peakRef.current.style.bottom = pct(hold.current.v) + "%";
-    if (readRef.current) readRef.current.textContent = rms <= -89 ? "−∞" : rms.toFixed(1);
+    const frac = (db: number) => Math.min(1, Math.max(0, (db - floor) / -floor));
+    // only what changed reaches the DOM — a silent meter writes nothing (audit P8)
+    writeStyle(rmsRef.current, "height", pct(frac(rms)));
+    writeStyle(peakRef.current, "bottom", pct(frac(hold.current.v)));
+    writeText(readRef.current, rms <= -89 ? "−∞" : rms.toFixed(1));
   });
 
   return (

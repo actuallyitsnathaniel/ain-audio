@@ -12,6 +12,7 @@ import { useEdit } from "../../hooks/useEdit";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { Knob } from "../Knob";
 import { GridMenu } from "./GridMenu";
+import { writeText } from "../../dom-write";
 
 const SIGS: [number, string][] = [
   [4, "4/4"],
@@ -94,14 +95,14 @@ export function PlaybackPane() {
       const bar = Math.floor(beat / bpb) + 1;
       const b = Math.floor(beat % bpb) + 1;
       const sub = Math.floor((beat % 1) * 4) + 1;
-      barBeat.current.textContent = `${bar}.${b}.${sub}`;
+      writeText(barBeat.current, `${bar}.${b}.${sub}`);
     }
     if (timeStr.current) {
       const secs = beat * (60 / eng.arrangement.bpm);
       const m = Math.floor(secs / 60);
       const s = Math.floor(secs % 60);
       const ms = Math.floor((secs % 1) * 1000);
-      timeStr.current.textContent = `${m}:${String(s).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+      writeText(timeStr.current, `${m}:${String(s).padStart(2, "0")}.${String(ms).padStart(3, "0")}`);
     }
     const now = performance.now();
     if (lastSample.current) engine.sampleUiFrame(now - lastSample.current);

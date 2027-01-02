@@ -11,7 +11,7 @@
 // time scroll · ⌘/Ctrl = zoom around cursor. Trackpad deltaX always pans time.
 // ⌘⌥-drag (Ctrl+Alt) pans both axes (hand tool).
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { MutableRefObject, PointerEvent as ReactPointerEvent } from "react";
 import { engine, type EngineEvent } from "../../engine";
 import { useRafLoop } from "../../hooks/useRafLoop";
@@ -779,28 +779,30 @@ export function Timeline({
   // The canvas used to repaint every frame, stopped or not. Now it repaints every frame
   // only while something moves on its own (playing, recording / arming, a drag, a queued
   // launch), and otherwise when poked: any engine event, input on the canvas, a key, a
-  // resize, or a React re-render of this component. An idle redraw every IDLE_MS catches
-  // anything that changes without an event (a waveform decoding, an accent change).
+  // resize, or a React re-render of this component (useRafLoop's `rendered`). An idle redraw
+  // every IDLE_MS catches anything that changes without an event (a waveform decoding, an
+  // accent change).
   const dirty = useRef(true);
   const lastDraw = useRef(0);
-  useEffect(() => {
-    dirty.current = true; // every re-render (props / state) → one redraw
-  });
-  useEffect(() => {
+  // The pokes live as long as the canvas does: a React 19 ref callback with cleanup, not an
+  // effect. Stable identity (useCallback, no deps) so React attaches it once per canvas.
+  const canvasRef = useCallback((cv: HTMLCanvasElement | null) => {
+    ref.current = cv;
+    if (!cv) return;
     const poke = () => {
       dirty.current = true;
     };
     const events: EngineEvent[] = ["state", "wet", "fx", "track", "ready", "synth", "preset", "transport", "clip", "midi", "patch", "arrange", "select", "save"];
-    events.forEach((e) => engine.on(e, poke));
-    const cv = ref.current;
     const input = ["pointermove", "pointerdown", "pointerup", "pointerleave", "wheel", "dragover", "dragleave", "drop", "dblclick"] as const;
-    input.forEach((e) => cv?.addEventListener(e, poke, { passive: true }));
+    events.forEach((e) => engine.on(e, poke));
+    input.forEach((e) => cv.addEventListener(e, poke, { passive: true }));
     window.addEventListener("keydown", poke);
     window.addEventListener("keyup", poke);
     window.addEventListener("resize", poke);
     return () => {
+      ref.current = null;
       events.forEach((e) => engine.off(e, poke));
-      input.forEach((e) => cv?.removeEventListener(e, poke));
+      input.forEach((e) => cv.removeEventListener(e, poke));
       window.removeEventListener("keydown", poke);
       window.removeEventListener("keyup", poke);
       window.removeEventListener("resize", poke);
@@ -808,9 +810,10 @@ export function Timeline({
   }, []);
 
   // ── render ──
-  useRafLoop(() => {
+  useRafLoop((rendered) => {
     const cv = ref.current;
     if (!cv) return;
+    if (rendered) dirty.current = true; // new props / state → one redraw
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = cv.clientWidth;
     const h = cv.clientHeight;
@@ -1380,7 +1383,7 @@ export function Timeline({
 
   return (
     <canvas
-      ref={ref}
+      ref={canvasRef}
       className="size-full touch-none bg-inset outline-none select-none"
       style={height != null ? { height } : undefined}
       onPointerDown={onPointerDown}

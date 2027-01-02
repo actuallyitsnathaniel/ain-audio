@@ -4,10 +4,16 @@ import { useRafLoop } from "./hooks/useRafLoop";
 
 // Audio-reactive background. Reactivity is baked to 55% (a permanent tweak).
 const REACTIVITY = 55;
+// Ambient mode (no live audio) is a slow sine drift at 3–7% opacity: 15 fps is
+// indistinguishable from 60, and this is a full-screen canvas (audit P8). Live audio stays
+// at full frame rate.
+const AMBIENT_MS = 1000 / 15;
+const ACCENT_MS = 500; // re-read --accent twice a second, not every frame (a forced style recalc)
 
 export function BgCanvas() {
   const ref = useRef<HTMLCanvasElement>(null);
   const data = useRef(new Uint8Array(1024));
+  const last = useRef({ draw: 0, accentAt: -Infinity, accent: "#54ADBD", wasLive: false });
 
   useRafLoop(() => {
     const cv = ref.current;
@@ -15,7 +21,15 @@ export function BgCanvas() {
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const w = window.innerWidth,
       h = window.innerHeight;
-    if (cv.width !== Math.floor(w * dpr)) {
+    const resized = cv.width !== Math.floor(w * dpr);
+    const live = engine.playing && engine.getSpectrum(data.current);
+    const now = performance.now();
+    const L = last.current;
+    // ambient: 15 fps; live, a resize, or the switch between the two: draw now
+    if (!live && !L.wasLive && !resized && now - L.draw < AMBIENT_MS) return;
+    L.draw = now;
+    L.wasLive = !!live;
+    if (resized) {
       cv.width = Math.floor(w * dpr);
       cv.height = Math.floor(h * dpr);
     }
@@ -26,9 +40,12 @@ export function BgCanvas() {
 
     const amt = REACTIVITY / 100;
     if (amt <= 0.01) return;
-    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#54ADBD";
-    const live = engine.playing && engine.getSpectrum(data.current);
-    const t = performance.now() / 1000;
+    if (now - L.accentAt >= ACCENT_MS) {
+      L.accentAt = now;
+      L.accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#54ADBD";
+    }
+    const accent = L.accent;
+    const t = now / 1000;
 
     const BARS = 96;
     const bw = w / BARS;
