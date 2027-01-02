@@ -22,6 +22,11 @@
  *   The mixer (useMixer — a value-compared snapshot of the master fader, limiter, FX chains):
  *   L) setMasterVol from code repaints the master fader's dB readout
  *   M) addTrackDevice from code shows the device in that track's open FX panel
+ *   The session (useSession — rebuilt once per event; live metrics written straight to the DOM):
+ *   N) a latency pref change repaints the status strip
+ *   O) the prefs panel's system tab: its live UI-frame readout and the "struggling" warning
+ *      follow the engine's frame average with nothing else in the panel re-rendering
+ *   P) the prefs panel closes on Esc and on a click outside
  *   + React never warns that getSnapshot isn't cached, and no update loop / page error
  *
  *   npm run dev   # then:
@@ -187,6 +192,67 @@ await page.waitForTimeout(200);
 const d1 = await nDev();
 ok(d1 === d0 + 1, `M: addTrackDevice → the open track FX panel shows it (${d0} → ${d1} devices)`);
 await page.evaluate((id) => window.__ainEngine.removeTrack(id), fxTid);
+
+// ── the session, through `useSession()` ──
+const hasText = (re) => page.evaluate((src) => new RegExp(src).test(document.body.innerText), re.source);
+const prefs0 = await page.evaluate(() => ({ ...window.__ainEngine.audioPrefs }));
+await page.evaluate(() => window.__ainEngine.setAudioPrefs({ latencyMode: "manual", latencyMs: 77 }));
+await page.waitForTimeout(200);
+const l77 = await hasText(/~77 ms/);
+await page.evaluate(() => window.__ainEngine.setAudioPrefs({ latencyMs: 91 }));
+await page.waitForTimeout(200);
+const l91 = await hasText(/~91 ms/);
+ok(l77 && l91, `N: setAudioPrefs → the status strip's latency repaints (77: ${l77}, 91: ${l91})`);
+await page.evaluate((p) => window.__ainEngine.setAudioPrefs({ latencyMode: p.latencyMode, latencyMs: p.latencyMs }), prefs0);
+
+const prefsOpen = () => page.evaluate(() => !!document.querySelector('[role="dialog"][aria-label="audio preferences"]'));
+await page.evaluate(() => window.__ainEngine.acceptAudioLimits()); // the panel opens behind the audio-limits prompt
+await page.evaluate(() => document.querySelector("[data-audio-prefs-open]")?.click());
+await page.waitForTimeout(300);
+const opened = await prefsOpen();
+await page.evaluate(() => [...document.querySelectorAll('[aria-label="audio preferences"] button')].find((b) => b.textContent?.trim() === "system")?.click());
+await page.waitForTimeout(300);
+const live = await page.evaluate(async () => {
+  const el = [...document.querySelectorAll('[aria-label="audio preferences"] span')].find((s) => /^UI frames/.test(s.textContent || ""));
+  if (!el) return { found: false };
+  const first = el.textContent;
+  // count React commits to the panel while the readout runs: the old panel re-rendered 4x/s
+  let muts = 0;
+  const panel = document.querySelector('[aria-label="audio preferences"]');
+  const mo = new MutationObserver((l) => l.forEach((r) => { if (!el.contains(r.target) && r.target !== el) muts++; }));
+  mo.observe(panel, { subtree: true, childList: true, characterData: true, attributes: true });
+  await new Promise((r) => setTimeout(r, 1500));
+  mo.disconnect();
+  return { found: true, first, last: el.textContent, otherMutations: muts };
+});
+ok(opened && live.found && /UI frames ~[\d.]+ ms/.test(live.last || ""), `O: the system tab's live readout shows frame metrics (${live.last})`);
+ok(live.otherMutations <= 4, `O: and nothing else in the panel churns while it runs (${live.otherMutations} other mutations in 1.5 s)`);
+// slow frames → the readout changes and the live "struggling" warning appears, without a re-render
+const slow = await page.evaluate(async () => {
+  const e = window.__ainEngine;
+  const panel = document.querySelector('[aria-label="audio preferences"]');
+  const el = [...panel.querySelectorAll("span")].find((s) => /^UI frames/.test(s.textContent || ""));
+  const warn = [...panel.querySelectorAll("li")].find((l) => /frame pacing is struggling/.test(l.textContent || ""));
+  const before = el.textContent;
+  const warnBefore = warn ? getComputedStyle(warn).display : "missing";
+  const stop = setInterval(() => { for (let i = 0; i < 20; i++) e.sampleUiFrame(80); }, 30);
+  await new Promise((r) => setTimeout(r, 1200));
+  const after = el.textContent;
+  const warnAfter = warn ? getComputedStyle(warn).display : "missing";
+  clearInterval(stop);
+  return { before, after, warnBefore, warnAfter };
+});
+ok(slow.before !== slow.after && slow.warnBefore === "none" && slow.warnAfter !== "none", `O: slow frames → the readout updates (${slow.after}) and the struggling warning shows (${slow.warnBefore} → ${slow.warnAfter})`);
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+const escClosed = !(await prefsOpen());
+await page.evaluate(() => document.querySelector("[data-audio-prefs-open]")?.click());
+await page.waitForTimeout(300);
+const reopened = await prefsOpen();
+await page.mouse.click(8, 940); // far from the panel
+await page.waitForTimeout(200);
+const outsideClosed = !(await prefsOpen());
+ok(opened && escClosed && reopened && outsideClosed, `P: the prefs panel opened (${opened}), closes on Esc (${escClosed}), reopens (${reopened}) and closes on a click outside (${outsideClosed})`);
 
 // ── JLM's project page: the lab player ──
 await page.goto(base + "/projects/jlm", { waitUntil: "domcontentloaded" });

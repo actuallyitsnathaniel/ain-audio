@@ -175,7 +175,14 @@ of every chain measured 0.9 ms per read at 99 devices, read per subscriber per e
 a knob turns); split, 0.1 ms. The module's components also lose their `useEffect`s where they
 weren't external sync (U4): `FxChainRack` 7 → 1 (the FLIP layout measurement). New
 `check:fx-rack-ui` drives the rack through the mouse, including every control of every device
-against the frozen dev snapshot. Next: session (input / nudges), then `useEngine` goes. `engine.ts` stays where it
+against the frozen dev snapshot. Ninth: the **session** → `useSession()` (devices, prefs, latency, calibration, MIDI, nudges,
+the capability report without its live metrics) and `useSaveState()`, on a new `eventStore`:
+rebuilt once per event, never between, because the latency estimate reads `ctx.outputLatency`,
+which drifts on its own — a read-every-time compare could hand React a new object on
+back-to-back reads. The live metrics (UI frame time / load, heap, the "frame pacing" warning)
+left the snapshot for a 4 Hz DOM readout; the prefs panel no longer re-renders itself 4x/s,
+and its two effects became a ref callback on its root (U4). Next: the last `useEngine` users
+(instrument / preset, project file, clip editors, library), then `useEngine` goes. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 

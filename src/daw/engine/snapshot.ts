@@ -82,6 +82,53 @@ export function snapshotStore<T extends object, E extends string>(
   };
 }
 
+/**
+ * A store whose view is rebuilt once per event, never between events. For views that read
+ * something that drifts on its own — `ctx.outputLatency`, a frame-time average — where
+ * `snapshotStore`'s read-every-time compare would hand React a different object on back-to-back
+ * reads ("getSnapshot should be cached") and can loop.
+ *
+ * On an event: mark dirty and tell subscribers (one shared engine listener, however many
+ * components). On the next read: rebuild, and keep the previous object if the new view is
+ * equal by value — so an event that changed nothing here doesn't re-render. Frozen in dev.
+ * Freshness is the events': exactly what `useEngine` (which this replaces) re-rendered on.
+ */
+export function eventStore<T, E extends string>(
+  emitter: Emitter<E>,
+  events: readonly E[],
+  read: () => T,
+  freeze = DEV,
+): SnapshotStore<T> {
+  let current: T | undefined;
+  let dirty = true;
+  const listeners = new Set<() => void>();
+  const on = () => {
+    dirty = true;
+    listeners.forEach((fn) => fn());
+  };
+  return {
+    subscribe(onChange) {
+      if (listeners.size === 0) events.forEach((e) => emitter.on(e, on));
+      listeners.add(onChange);
+      return () => {
+        listeners.delete(onChange);
+        if (listeners.size === 0) {
+          events.forEach((e) => emitter.off(e, on));
+          dirty = true; // unobserved from here on: the next reader rebuilds
+        }
+      };
+    },
+    getSnapshot() {
+      if (!dirty && current !== undefined) return current;
+      dirty = false;
+      const next = read();
+      if (current !== undefined && sameValue(current, next)) return current;
+      current = freeze ? deepFreeze(next) : next;
+      return current;
+    },
+  };
+}
+
 /** A versioned handle on live engine data: a new wrapper per change, the same `value` inside. */
 export interface Versioned<T> {
   readonly rev: number;

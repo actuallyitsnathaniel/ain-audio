@@ -2,7 +2,8 @@
 
 import { useRef } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
+import { useSession } from "../../hooks/useSession";
+import { useMixer } from "../../hooks/useMixer";
 import { useArrangement } from "../../hooks/useArrangement";
 import { useEdit } from "../../hooks/useEdit";
 import { useRafLoop } from "../../hooks/useRafLoop";
@@ -18,7 +19,8 @@ export function StudioStatusStrip({
 }: {
   onOpenIo: () => void;
 }) {
-  const eng = useEngine(["transport", "fx", "arrange", "midi"]);
+  const ses = useSession();
+  const mix = useMixer();
   const arr = useArrangement();
   const ed = useEdit();
   const rmsRef = useRef<HTMLDivElement>(null);
@@ -29,13 +31,13 @@ export function StudioStatusStrip({
     const { rms, peak } = engine.masterLevel();
     writeStyle(rmsRef.current, "width", pct(dbToMeter(rms)));
     writeStyle(peakRef.current, "left", pct(dbToMeter(peak)));
-    writeText(dbRef.current, fmtDb(lin2db(eng.masterVol)));
+    writeText(dbRef.current, fmtDb(lin2db(engine.masterVol)));
   });
 
-  const label = eng.selectedInputLabel();
+  const label = ses.inputLabel;
   const short = label ? shortDeviceLabel(label, 22) : null;
-  const report = eng.audioCapabilityReport();
-  const status = eng.inputStatus;
+  const report = ses.report;
+  const status = ses.inputStatus;
   const statusTone =
     status === "live"
       ? "text-accent"
@@ -82,10 +84,10 @@ export function StudioStatusStrip({
         <button
           type="button"
           className={chip}
-          onClick={() => engine.setMasterMeterPost(!eng.masterMeterPost)}
+          onClick={() => engine.setMasterMeterPost(!engine.masterMeterPost)}
           title="master meter tap — pre = before safety limiter · post = final output"
         >
-          {eng.masterMeterPost ? "post" : "pre"}
+          {mix.meterPost ? "post" : "pre"}
         </button>
       </div>
 
@@ -105,29 +107,29 @@ export function StudioStatusStrip({
           {short || (status === "live" ? "Default in" : "no input")}
         </span>
         <span className="text-faint">·</span>
-        <span className="text-dim">~{eng.effectiveLatencyMs()} ms</span>
+        <span className="text-dim">~{ses.effectiveLatencyMs} ms</span>
         <span className="text-faint">·</span>
         <span className="text-dim">
-          mon {eng.audioPrefs.inputMonitor ? (eng.audioPrefs.monitorFx ? "fx" : "on") : "off"}
+          mon {ses.prefs.inputMonitor ? (ses.prefs.monitorFx ? "fx" : "on") : "off"}
         </span>
         <span className="text-faint">·</span>
         <span className="text-dim">store {store}</span>
         <span className="text-faint">·</span>
         <span
           className={
-            eng.hasMidiInput
+            ses.hasMidiInput
               ? "text-accent"
-              : eng.midiStatus === "denied"
+              : ses.midiStatus === "denied"
                 ? "text-[#e98c79]"
                 : "text-dim"
           }
         >
           midi{" "}
-          {eng.midiStatus === "idle"
+          {ses.midiStatus === "idle"
             ? "off"
-            : eng.midiStatus === "unsupported"
+            : ses.midiStatus === "unsupported"
               ? "n/a"
-              : eng.midiStatus}
+              : ses.midiStatus}
         </span>
         {ed.armedChannel && (
           <>

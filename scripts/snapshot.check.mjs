@@ -11,7 +11,7 @@
  *
  *   node scripts/snapshot.check.mjs
  */
-import { snapshotStore, sameValue, versionedStore } from "../src/daw/engine/snapshot.ts";
+import { snapshotStore, sameValue, versionedStore, eventStore } from "../src/daw/engine/snapshot.ts";
 
 let fails = 0;
 const ok = (c, m) => {
@@ -110,6 +110,42 @@ ok(v3 !== v2 && v3.value === liveRef, "versioned: a replaced tree is a change ev
 unA();
 unB();
 ok((ls.get("arrange") ?? []).length === 0 && (ls.get("clip") ?? []).length === 0, "versioned: the engine listener goes with the last subscriber");
+
+// event store (session): rebuilt once per event, never between — a view that drifts on its own
+// (outputLatency, a frame-time average) must not hand React a new object on back-to-back reads.
+let drift = 0;
+let esReads = 0;
+let evState = { status: "idle" };
+const es = eventStore(emitter, ["transport"], () => {
+  esReads++;
+  return { ...evState, drift: drift++ };
+});
+const e1 = es.getSnapshot();
+ok(es.getSnapshot() === e1 && esReads === 1, "event store: back-to-back reads return the same object (no rebuild between events)");
+let eh = 0;
+const unE1 = es.subscribe(() => eh++);
+const unE2 = es.subscribe(() => eh++);
+ok((ls.get("transport") ?? []).length === 1, "event store: one engine listener for all subscribers");
+emitter.emit("transport");
+const e2 = es.getSnapshot();
+ok(eh === 2 && e2 !== e1 && esReads === 2, "event store: an event → subscribers told, one rebuild on the next read");
+ok(es.getSnapshot() === e2 && esReads === 2, "event store: stable again until the next event");
+// an event that changes nothing this view shows keeps the same object
+let calm = { status: "idle" };
+const es2 = eventStore(emitter, ["save"], () => ({ ...calm }), true);
+const unC = es2.subscribe(() => {});
+const c1 = es2.getSnapshot();
+emitter.emit("save");
+ok(es2.getSnapshot() === c1, "event store: an event that changed nothing → same object (no re-render)");
+calm = { status: "error" };
+emitter.emit("save");
+const c2 = es2.getSnapshot();
+ok(c2 !== c1 && c2.status === "error", "event store: a real change → a new object");
+ok(Object.isFrozen(c2), "event store: frozen when freeze is on (dev)");
+unE1();
+unE2();
+unC();
+ok((ls.get("transport") ?? []).length === 0 && (ls.get("save") ?? []).length === 0, "event store: the engine listener goes with the last subscriber");
 
 console.log(fails ? `snapshot check: ${fails} failure(s)` : "snapshot check: ok");
 process.exit(fails ? 1 : 0);

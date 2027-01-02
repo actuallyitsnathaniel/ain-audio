@@ -4,18 +4,18 @@
 // save a .ain file to disk (the FileMenu "save as" command).
 
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
+import { useSaveState } from "../../hooks/useSession";
 
 export function AutosaveBanner() {
-  const eng = useEngine(["save"]);
-  if (eng.saveStatus !== "failed") return null;
+  const save = useSaveState();
+  if (save.status !== "failed") return null;
   return (
     <div
       className="flex items-start gap-2 rounded-sm border border-red-500/60 bg-[color-mix(in_srgb,#ef4444_10%,#0e0e12)] px-2.5 py-1.5 font-mono text-[12.5px] leading-snug text-dim"
       role="alert"
     >
       <span className="min-w-0 flex-1">
-        Autosave failed{eng.saveError ? ` (${eng.saveError})` : ""}: changes
+        Autosave failed{save.error ? ` (${save.error})` : ""}: changes
         aren't being saved in this browser.
       </span>
       <button
