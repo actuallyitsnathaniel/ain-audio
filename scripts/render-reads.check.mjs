@@ -1,20 +1,19 @@
 #!/usr/bin/env node
 /**
- * Render-reads check (02-PLAN 3.4): no component reads mutable engine state DURING RENDER.
+ * Render-reads check (02-PLAN 3.4): no component reads engine state DURING RENDER — strict.
  *
- * Render must read immutable snapshots (`useTransport()` …). The engine itself may still be
- * read where the live value is what you want: event handlers, effects, rAF loops, timers.
+ * Render reads the snapshot hooks only (useTransport(), useArrangement(), useMixer(),
+ * useSession(), useLibrary(), useInstrument() …); `useEngine()` — subscribe + re-render — is gone.
+ * The engine itself may still be read where the live value is what you want: event handlers,
+ * effects, rAF loops, timers.
  *
- * How: the TypeScript compiler parses every .tsx/.ts under src/daw (not engine.ts or
- * engine/), finds each read of a checked field on the engine — `engine.x`, or `<v>.x` where
- * `<v>` holds `useEngine(...)` — and walks up to the nearest enclosing function:
- *   - a component (function / arrow named Capitalized), a hook (named use…), or a callback
- *     passed to useMemo — that's render: FAIL
+ * How: the TypeScript compiler parses every .tsx/.ts under src/daw (not engine.ts or engine/),
+ * finds EVERY `engine.x` read, and walks up to the nearest enclosing function:
+ *   - a component (function / arrow named Capitalized), a hook (named use…), a callback passed
+ *     to useMemo, or a callback invoked inside JSX — that's render: FAIL
  *   - any other nested function (onClick, useEffect, useRafLoop, setTimeout …) — allowed
  *   - top level of a module — allowed (runs once, not per render)
- *
- * The checked fields grow module by module as each moves to snapshots (3.4 strangler):
- * today, the transport.
+ * CHECKED maps fields to their module only so a failure can name the hook to use.
  *
  *   node scripts/render-reads.check.mjs
  */
@@ -97,23 +96,19 @@ const fails = [];
 let reads = 0;
 for (const file of walk(SRC)) {
   const text = readFileSync(file, "utf8");
-  if (!/\bengine\b|useEngine/.test(text)) continue;
+  if (!/\bengine\b/.test(text)) continue;
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  // identifiers that hold the engine in this file
   const holders = new Set(["engine"]);
-  const visitDecl = (n) => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isCallExpression(n.initializer) && calleeName(n.initializer) === "useEngine")
-      holders.add(n.name.text);
-    ts.forEachChild(n, visitDecl);
-  };
-  visitDecl(sf);
   const visit = (n) => {
     if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && holders.has(n.expression.text)) {
-      const f = FIELDS.get(n.name.text);
-      if (f) {
-        const isCall = ts.isCallExpression(n.parent) && n.parent.expression === n;
+      // strict: ANY engine member read during render fails — the field table only names the
+      // hook to use instead
+      const isCall = ts.isCallExpression(n.parent) && n.parent.expression === n;
+      const known = FIELDS.get(n.name.text);
+      const f = { mod: known?.mod ?? "engine", call: isCall };
+      {
         const isWrite = ts.isBinaryExpression(n.parent) && n.parent.left === n && n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-        if (f.call === isCall && !isWrite) {
+        if (!isWrite) {
           reads++;
           const why = renderContext(n);
           if (why) {
@@ -129,7 +124,7 @@ for (const file of walk(SRC)) {
 }
 
 if (fails.length) {
-  console.error(`render-reads check: ${fails.length} render read(s) of engine state — read the module's snapshot hook instead (useTransport() …):\n  ` + fails.join("\n  "));
+  console.error(`render-reads check: ${fails.length} render read(s) of engine state — read a snapshot hook instead (useTransport(), useArrangement(), useMixer(), useSession(), useLibrary(), useInstrument() …):\n  ` + fails.join("\n  "));
   process.exit(1);
 }
-console.log(`render-reads check: ok (${reads} engine reads of checked fields, all outside render)`);
+console.log(`render-reads check: ok (${reads} engine reads, none during render)`);

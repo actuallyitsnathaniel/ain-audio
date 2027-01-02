@@ -872,9 +872,10 @@ legacy/global path — prefer the FX-rack device for new work.
 
 ## Events (`EngineEvent`)
 
-`state | wet | fx | track | ready | synth | preset | transport | clip | midi | patch | arrange`. Subscribe with
-`useEngine([...])` (the hook force-re-renders on those events). **The union is duplicated** in
-[hooks/useEngine.ts](hooks/useEngine.ts) — update both when adding an event.
+`state | wet | fx | track | ready | synth | preset | transport | clip | midi | patch | arrange | select | save`
+(the union lives in `engine.ts`). The UI doesn't subscribe to events directly: each snapshot hook
+(`hooks/`) lists the events that can change its view — when adding an event, or engine state the UI
+shows, add it to the right store's list (see CLAUDE.md, Hooks).
 
 ## Gotchas
 

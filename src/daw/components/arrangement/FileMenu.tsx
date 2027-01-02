@@ -4,7 +4,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AIN_ICON } from "../../ain-pack";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
 import { useSession } from "../../hooks/useSession";
 import { useTransport } from "../../hooks/useTransport";
 import { pickAinProject } from "../../file-source";
@@ -15,6 +14,7 @@ import { AutosaveBanner } from "./AutosaveBanner";
 import { DspUnavailableBanner } from "../DspUnavailableBanner";
 import { BounceMixPanel } from "./BounceMixPanel";
 import { SaveAinPanel } from "./SaveAinPanel";
+import { useProject } from "../../hooks/useLibrary";
 
 function AinMark({ className = "" }: { className?: string }) {
   return (
@@ -59,9 +59,7 @@ export function FileMenu({
   prefsOpen: boolean;
   onPrefsOpenChange: (open: boolean) => void;
 }) {
-  // still needed: `engine.projectFileName()` below is read in render and stays current only by
-  // this re-render — it moves to a store with the project-file state (the last useEngine PR)
-  useEngine(["transport", "arrange"]);
+  const project = useProject();
   const ses = useSession();
   const tp = useTransport();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -200,7 +198,7 @@ export function FileMenu({
     onNewProject();
   };
 
-  const proj = engine.projectFileName();
+  const proj = project.fileName;
   const fileLabel =
     busy === "save"
       ? "File · saving…"

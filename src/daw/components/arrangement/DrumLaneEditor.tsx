@@ -5,7 +5,6 @@
 import { useEffect, useRef } from "react";
 import type { PointerEvent as ReactPointerEvent, DragEvent as ReactDragEvent } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { findKit } from "../../data/kits";
 import {
@@ -31,6 +30,7 @@ import { Knob } from "../Knob";
 import { EnvGraph } from "../audio-lab/EnvGraph";
 import { FilterGraph } from "../audio-lab/FilterGraph";
 import { fmtSec } from "../audio-lab/synth-ui";
+import { useLibrary } from "../../hooks/useLibrary";
 
 const FILT_TYPES = ["lowpass", "highpass", "bandpass", "notch"] as const;
 const PARTIAL_FILT_MODES: DrumFiltMode[] = [
@@ -55,7 +55,7 @@ export function DrumLaneEditor({
   /** When a builtin kit is promoted, parent updates clip.pattern.kitId. */
   onKitId?: (id: string) => void;
 }) {
-  useEngine(["arrange", "transport"]);
+  const lib = useLibrary();
   const kit = findKit(kitId);
   const lane = kit.lanes.find((l) => l.id === laneId) ?? kit.lanes[0];
   const fileRef = useRef<HTMLInputElement>(null);
@@ -68,7 +68,8 @@ export function DrumLaneEditor({
 
   if (!lane) return null;
 
-  const hasSample = engine.hasDrumLaneSample(lane, kit.id);
+  const laneSecs = lib.laneSeconds[kit.id + ":" + lane.id] ?? 0;
+  const hasSample = laneSecs > 0;
   const amp = lane.ampEnv ?? DEFAULT_DRUM_AMP;
   const filt = lane.filter ?? DEFAULT_DRUM_FILT;
   const fe = lane.filtEnv ?? DEFAULT_DRUM_FILT_ENV;
@@ -106,7 +107,7 @@ export function DrumLaneEditor({
     });
   };
 
-  const secs = hasSample ? engine.drumLaneSeconds(lane.id, kit.id) : 0;
+  const secs = laneSecs;
 
   return (
     <div

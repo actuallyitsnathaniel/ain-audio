@@ -6,7 +6,7 @@
 import { useRef } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { engine } from "../engine";
-import { useEngine } from "../hooks/useEngine";
+import { useHeldNotes } from "../hooks/useInstrument";
 
 const PL_START = 48; // C3
 const PL_END = 64; // E4
@@ -37,8 +37,7 @@ const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", 
 const midiLabel = (m: number) => NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
 
 export function PresetKeyboard({ octave, vel }: { octave: number; vel: number }) {
-  useEngine(["synth"]);
-  const active = engine.activeNotes();
+  const active = useHeldNotes();
   const layout = plBuildKeys(octave);
   const down = useRef<Record<number, boolean>>({});
 

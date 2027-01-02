@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
+import { useInstrument } from "../../hooks/useInstrument";
 import { useTransport } from "../../hooks/useTransport";
 import { useArrangement } from "../../hooks/useArrangement";
 import { useMixer, useTrackFx } from "../../hooks/useMixer";
@@ -87,6 +87,7 @@ function TrackHeader({
   onArm: (id: string) => void;
   onFx: (id: string) => void;
 }) {
+  const ins = useInstrument();
   const [editing, setEditing] = useState(false);
   const hasFx = !!t.devices?.length;
   return (
@@ -241,7 +242,7 @@ function TrackHeader({
             aria-label="instrument"
             title={t.presetId}
           >
-            {engine.synthPatches.map((key) => (
+            {ins.patches.map((key) => (
               <option key={key} value={key} className="bg-panel2">
                 {key}
               </option>
@@ -308,7 +309,7 @@ function TrackFxPanel({ t }: { t: DeepReadonly<ArrTrack> }) {
 }
 
 export function ArrangementPage() {
-  const eng = useEngine(["arrange", "transport", "preset", "patch", "synth", "select", "fx", "clip"]);
+  const ins = useInstrument();
   const ses = useSession();
   const tp = useTransport();
   useAinFileLaunch();
@@ -357,7 +358,7 @@ export function ArrangementPage() {
     fn?.();
   };
   const tryArm = (id: string) => {
-    const next = eng.armedChannel === id ? null : id;
+    const next = engine.armedChannel === id ? null : id;
     const t = next ? tracks.find((x) => x.id === next) : null;
     if (t?.kind === "audio" && !engine.hasAudioAccepted()) {
       requestAccept(() => engine.armChannel(next));
@@ -763,7 +764,9 @@ export function ArrangementPage() {
       );
     if (dest && dest.presetId !== engine.synthPatch)
       engine.setTrackPreset(dest.id, engine.synthPatch);
-  }, [eng.synthPatch]);
+    // (follow-up, audit U4: this "state changed → write it back" effect belongs where the patch
+    // changes, not after a render)
+  }, [ins.patchId]);
 
   const addTrack = (kind: TrackKind) => {
     engine.addTrack(kind);

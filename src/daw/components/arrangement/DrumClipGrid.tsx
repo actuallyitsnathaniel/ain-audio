@@ -9,7 +9,6 @@
 
 import { useRef } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { findKit, type SequenceClip } from "../../data/kits";
 import type { NoteClip } from "../../data/clips";
@@ -20,6 +19,7 @@ import {
 } from "../../library-drag";
 import { filesFromDataTransfer } from "../../file-source";
 import { mutableCopy, type DeepReadonly } from "../../engine/snapshot";
+import { useLibrary } from "../../hooks/useLibrary";
 
 const BAR_STEPS = 16;
 const STEP_BEATS = 0.25;
@@ -41,7 +41,7 @@ export function DrumClipGrid({
   onSelectLane: (laneId: string) => void;
   onCommit: (p: SequenceClip) => void;
 }) {
-  useEngine(["transport", "arrange"]);
+  const lib = useLibrary();
   const kit = findKit(kitId || pattern.kitId);
   const gridRef = useRef<HTMLDivElement>(null);
   const bars = Math.ceil(pattern.steps / BAR_STEPS);
@@ -120,7 +120,7 @@ export function DrumClipGrid({
       <div className="flex shrink-0 flex-col gap-1.25">
         {kit.lanes.map((lane) => {
           const mix = pattern.laneMix?.[lane.id];
-          const hasSample = engine.hasDrumLaneSample(lane, kit.id);
+          const hasSample = (lib.laneSeconds[kit.id + ":" + lane.id] ?? 0) > 0;
           const selected = selectedLaneId === lane.id;
           return (
             <div

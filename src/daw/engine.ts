@@ -377,6 +377,45 @@ export interface SessionView {
   report: Omit<AudioCapabilityReport, "uiFrameAvgMs" | "uiFrameLoadPct" | "heapMb">;
 }
 
+/** The instrument for render (useInstrument): the global synth patch, the patch list (and
+ * which are built in), the resolved current patch, the computer keyboard's octave / velocity. */
+export interface InstrumentView {
+  patchId: string;
+  patches: string[];
+  builtin: string[];
+  current: SynthPatch;
+  octave: number;
+  vel: number;
+}
+
+/** Keyboard + grid settings for render (useKeys). */
+export interface KeysView {
+  midiKeys: boolean;
+  snapBeats: number;
+  rollSnapBeats: number;
+}
+
+/** Library, imports and samples for render (useLibrary). Parameterized reads are
+ * precomputed: `imports` is seconds by buffer id (absent = not decoded), `laneSeconds` is
+ * seconds by `kitId:laneId` for the current kit and every kit a drum clip uses (0 = no
+ * sample), `audioLoops` is whether each audio clip loops, by clip id. */
+export interface LibraryView {
+  entries: LibraryEntry[];
+  persistFailed: boolean;
+  storage: LibraryStorage | null;
+  imports: Record<string, number>;
+  kitId: string;
+  laneSeconds: Record<string, number>;
+  audioLoops: Record<string, boolean>;
+}
+
+/** The project file + bounce for render (useProject). */
+export interface ProjectView {
+  fileName: string | null;
+  hasMixBounce: boolean;
+  bounceSec: { full: number; loop: number };
+}
+
 /** Autosave state for render (useSaveState). */
 export interface SaveView {
   status: SaveStatus;
@@ -787,6 +826,52 @@ class AudioEngine {
       effectiveLatencyMs: this.effectiveLatencyMs(),
       monitorFxLatencyMs: this.monitorFxLatencyMs(),
       report: structuredClone(report),
+    };
+  }
+  instrumentView(): InstrumentView {
+    const patches = [...this.synthPatches];
+    return {
+      patchId: this.synthPatch,
+      patches,
+      builtin: patches.filter((id) => this.isBuiltinPatch(id)),
+      current: structuredClone(this.currentPatch()),
+      octave: this.midiOctave,
+      vel: this.midiVel,
+    };
+  }
+  keysView(): KeysView {
+    return { midiKeys: this.midiKeys, snapBeats: this.snapBeats, rollSnapBeats: this.rollSnapBeats };
+  }
+  libraryView(): LibraryView {
+    const imports: Record<string, number> = {};
+    for (const [id, b] of Object.entries(this._importBufs)) if (b) imports[id] = b.duration;
+    const audioLoops: Record<string, boolean> = {};
+    for (const t of this.arrangement.tracks)
+      for (const c of t.clips) if (c.content.kind === "audio") audioLoops[c.id] = this.audioClipLoops(c);
+    // every kit (built-in + user; the engine's current kit object wins for its own id), so
+    // any lane editor finds its kit — a missing key would read as "no sample"
+    const laneSeconds: Record<string, number> = {};
+    for (const k of allKits()) {
+      const kit = k.id === this.kit.id ? this.kit : k;
+      for (const lane of kit.lanes) laneSeconds[kit.id + ":" + lane.id] = this.resolveDrumLaneBuf(lane, kit.id)?.duration ?? 0;
+    }
+    if (!allKits().some((k) => k.id === this.kit.id))
+      for (const lane of this.kit.lanes) laneSeconds[this.kit.id + ":" + lane.id] = this.resolveDrumLaneBuf(lane, this.kit.id)?.duration ?? 0;
+    return {
+      entries: structuredClone(this.listLibrary()),
+      persistFailed: this.libraryPersistFailed(),
+      storage: this.libraryStorage() ? { ...this.libraryStorage()! } : null,
+      imports,
+      kitId: this.kit.id,
+      laneSeconds,
+      audioLoops,
+    };
+  }
+  projectView(): ProjectView {
+    return {
+      fileName: this.projectFileName(),
+      hasMixBounce: this.hasMixBounce(),
+      bounceSec: { full: this.bounceLengthSec("full"), loop: this.bounceLengthSec("loop") },
     };
   }
   saveView(): SaveView {

@@ -17,6 +17,7 @@ import { allKits, findKit, resizeRow } from "../../data/kits";
 import type { SequenceClip } from "../../data/kits";
 import type { NoteClip } from "../../data/clips";
 import { patternToNotes, notesToPattern, pitchLaneName, reconcileGridEdit } from "../../data/drum-midi";
+import { useLibrary } from "../../hooks/useLibrary";
 
 // per-clip swing (optional, like Ableton): 50% = straight (off) → 75% = hard. Applied
 // at schedule time — the roll/grid always shows the straight positions.
@@ -41,6 +42,7 @@ function SwingKnob({ trackId, clipId, value }: { trackId: string; clipId: string
 // hatch-flags any step whose notes it can't fully represent. A grid edit is on-grid, so
 // it regenerates the notes from the grid.
 function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: { trackId: string; clipId: string; pat: DeepReadonly<SequenceClip>; notes?: DeepReadonly<NoteClip>; startBeat: number; swing?: number; stamp: string }) {
+  const lib = useLibrary();
   const [view, setView] = useState<"seq" | "roll">("seq");
   const kit = findKit(pat.kitId);
   const [laneId, setLaneId] = useState(kit.lanes[0]?.id ?? "kick");
@@ -93,7 +95,7 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
         {/* per-clip kit picker — switching kits re-voices the same pattern (lane ids match) */}
         <span className="relative inline-flex items-center">
           <select
-            value={pat.kitId || engine.kit.id}
+            value={pat.kitId || lib.kitId}
             onChange={(e) => {
               const id = e.target.value;
               engine.setClipContent(trackId, clipId, { kind: "drum", pattern: { ...pat, kitId: id }, notes });
@@ -176,6 +178,7 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
 }
 
 export function ClipEditor({ trackId, clipId }: { trackId: string; clipId: string }) {
+  const lib = useLibrary();
   const arr = useArrangement();
   const ed = useEdit();
   const clip = findArrClip(arr, trackId, clipId);
@@ -213,7 +216,7 @@ export function ClipEditor({ trackId, clipId }: { trackId: string; clipId: strin
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-line bg-[#0e0e12] p-2.5">
       <span className="font-mono text-[12.5px] tracking-[0.08em] text-faint">CLIP · {clip.name || "audio"}</span>
-      <AudioClipEditor content={audio} looping={engine.audioClipLoops(clip)} onCommit={(c) => engine.setClipContent(trackId, clipId, c)} />
+      <AudioClipEditor content={audio} looping={!!lib.audioLoops[clip.id]} onCommit={(c) => engine.setClipContent(trackId, clipId, c)} />
     </div>
   );
 }

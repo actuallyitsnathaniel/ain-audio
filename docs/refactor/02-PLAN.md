@@ -181,8 +181,13 @@ rebuilt once per event, never between, because the latency estimate reads `ctx.o
 which drifts on its own — a read-every-time compare could hand React a new object on
 back-to-back reads. The live metrics (UI frame time / load, heap, the "frame pacing" warning)
 left the snapshot for a 4 Hz DOM readout; the prefs panel no longer re-renders itself 4x/s,
-and its two effects became a ref callback on its root (U4). Next: the last `useEngine` users
-(instrument / preset, project file, clip editors, library), then `useEngine` goes. `engine.ts` stays where it
+and its two effects became a ref callback on its root (U4). Tenth, and last: the remaining
+`useEngine` users → `useInstrument()` / `useKeys()` / `useHeldNotes()` and `useLibrary()` /
+`useProject()` (event stores; parameterized reads — `hasImport(id)`, `hasDrumLaneSample(lane,
+kit)`, `audioClipLoops(clip)` — precomputed as maps; static data like the sample presets
+imported directly). **`useEngine` is deleted, and `check:render-reads` is strict: any engine
+member read during render fails** — 3.4 is done. Next: the U4 effect pass over the last
+effect-heavy files (ArrangementPage, FileMenu, Instrument, DrumLaneEditor, GridMenu, LibraryPanel). `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 
@@ -211,7 +216,7 @@ src/daw/state/          # UI-only state: selection, clipboard, snap, follow — 
 | 3.1 | Strangler pattern: `engine/index.ts` keeps today's API; methods move one module at a time; components don't change until their module is done | Each move is its own PR with green CI |
 | 3.2 | Transport FSM per 03-STATE-MACHINES §4 — a single `TransportState` union; every verb is `dispatch(event)`; illegal transitions throw in dev | Unit tests cover the full transition table |
 | 3.3 | Recording FSM with `arming` (fixes R1 structurally), Bounce FSM, Context FSM, Loader FSM | Transition-table tests |
-| 3.4 | React binding: replace `useEngine(events)` with `useSyncExternalStore` over **immutable snapshots** per module (`useTransport()`, `useArrangement()`, …) | No component reads mutable engine fields during render |
+| 3.4 | React binding: replace `useEngine(events)` with `useSyncExternalStore` over **immutable snapshots** per module (`useTransport()`, `useArrangement()`, …) | No component reads mutable engine fields during render — **done**: `useEngine` deleted, `check:render-reads` strict |
 | 3.5 | Persistence (D4) + patch-based undo (D5) | Quota failure shows UI; undo memory flat w.r.t. session size |
 | 3.6 | Code-split: the marketing home loads a small lab player; `/studio` loads the full engine | Home JS < 50% of today |
 | 3.7 | **Measurement gate for D1.** On a reference session (e.g. 24 tracks, 6 custom devices, heavy UI), record late-scheduled events + underruns while doing UI work | Numbers in PERF.md → decide T2 yes/no |

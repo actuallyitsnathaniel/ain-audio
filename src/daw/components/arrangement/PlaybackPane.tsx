@@ -5,7 +5,6 @@
 
 import { useRef, type ReactNode } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
 import { useTransport } from "../../hooks/useTransport";
 import { useArrangement } from "../../hooks/useArrangement";
 import { useEdit } from "../../hooks/useEdit";
@@ -13,6 +12,7 @@ import { useRafLoop } from "../../hooks/useRafLoop";
 import { Knob } from "../Knob";
 import { GridMenu } from "./GridMenu";
 import { writeText } from "../../dom-write";
+import { useKeys } from "../../hooks/useInstrument";
 
 const SIGS: [number, string][] = [
   [4, "4/4"],
@@ -75,7 +75,7 @@ function fmtBarBeat(beat: number, bpb: number): string {
 }
 
 export function PlaybackPane() {
-  const eng = useEngine(["transport", "arrange", "clip", "select"]);
+  const keys = useKeys();
   const tp = useTransport();
   const audition = !!tp.previewing;
   const playing = (tp.seqPlaying && tp.arranging) || audition;
@@ -98,7 +98,7 @@ export function PlaybackPane() {
       writeText(barBeat.current, `${bar}.${b}.${sub}`);
     }
     if (timeStr.current) {
-      const secs = beat * (60 / eng.arrangement.bpm);
+      const secs = beat * (60 / engine.arrangement.bpm);
       const m = Math.floor(secs / 60);
       const s = Math.floor(secs % 60);
       const ms = Math.floor((secs % 1) * 1000);
@@ -339,11 +339,11 @@ export function PlaybackPane() {
         <GridMenu />
 
         <button
-          className={ctl + px + onOff(eng.midiKeys)}
+          className={ctl + px + onOff(keys.midiKeys)}
           onClick={() => engine.toggleMidiKeys()}
           title="Computer MIDI Keyboard (M): ON = A–; plays the armed / selected MIDI track"
         >
-          keys {eng.midiKeys ? "on" : "off"}
+          keys {keys.midiKeys ? "on" : "off"}
         </button>
 
         {/* tempo */}
