@@ -165,9 +165,10 @@ the track headers (add / rename / arm / remove) and the tempo knob; `check:snaps
 the versioned store; `npm run perf:studio` measures it (PERF.md "Studio UI"). Then a
 **profiling spike** on the production build (PERF.md "Production profile"): React is 2–60 ms/s
 of main thread in every state — no UI rewrite. The cost was the timeline canvas (sized to every
-track and repainted every frame: P5, P6 — fixed, `check:timeline-redraw`), the scheduler (P7)
-and always-on meters / background canvas (P8). Next, one PR each: P7 (audible-adjacent: ear
-check), P8, then the modules — mixer, session (input / nudges) — then `useEngine` goes. `engine.ts` stays where it
+track and repainted every frame: P5, P6 — fixed, `check:timeline-redraw`), the scheduler (P7 —
+fixed: window culling, engine 240 → 42 ms/s, `check:sched-cull`) and always-on meters /
+background canvas (P8). Next, one PR each: P8, then the modules — mixer, session (input /
+nudges) — then `useEngine` goes. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 
