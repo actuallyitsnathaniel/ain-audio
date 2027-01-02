@@ -6,11 +6,11 @@
 
 import { useRef } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { Knob } from "../Knob";
 import { DeviceShell } from "../DeviceShell";
 import { FxChainRack } from "../FxChainRack";
+import { useMixer } from "../../hooks/useMixer";
 
 // Live gain-reduction indicator for the safety limiter (imperative, rAF-driven).
 function LimitLed() {
@@ -27,15 +27,15 @@ function LimitLed() {
 }
 
 export function FxRack({ hint }: { hint?: string }) {
-  const eng = useEngine(["fx"]);
-  const limiter = eng.limiter;
+  const mix = useMixer();
+  const limiter = mix.limiter;
   return (
     <div className="border-t border-line pt-4.5">
       <div className="mb-3 font-mono text-[13px] tracking-[0.06em] text-faint">
         {hint ?? "visitor fx — mangle it, i don't mind · the master chain: add devices, drag ⠿ to reorder"}
       </div>
       <FxChainRack
-        devices={eng.masterDevices()}
+        devices={mix.master}
         onAdd={(t) => engine.addMasterDevice(t)}
         onRemove={(id) => engine.removeMasterDevice(id)}
         onMove={(id, to) => engine.moveMasterDevice(id, to)}
@@ -43,8 +43,8 @@ export function FxRack({ hint }: { hint?: string }) {
         onCopy={(id) => engine.copyMasterDevice(id)}
         onPaste={() => engine.pasteMasterDevice()}
         onDuplicate={(id) => engine.duplicateMasterDevice(id)}
-        canPaste={engine.hasFxClipboard()}
-        pasteLabel={engine.fxClipboardLabel()}
+        canPaste={mix.clipboard !== null}
+        pasteLabel={mix.clipboard}
         readViz={(id) => engine.readMasterFxViz(id)}
         tail={
           <>

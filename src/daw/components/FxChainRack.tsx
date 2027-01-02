@@ -5,7 +5,7 @@
 // track's chain and the master bus. `tail` renders fixed, non-reorderable panels
 // after the chain (the master's safety limiter).
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -2140,25 +2140,34 @@ export function FxChainRack({
     if (!el) return;
     const left = el.scrollLeft > 1;
     const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-    // bail out on no change so the every-render effect below can't loop
     setEdges((prev) =>
       prev.left === left && prev.right === right ? prev : { left, right },
     );
   }, []);
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    el.addEventListener("scroll", updateEdges, { passive: true });
-    const ro = new ResizeObserver(updateEdges);
-    ro.observe(el);
-    return () => {
-      el.removeEventListener("scroll", updateEdges);
-      ro.disconnect();
-    };
-  }, [updateEdges]);
-  // content changes (add/remove/fold) re-render without resizing the container —
-  // re-measure after every render (three property reads, cheap)
-  useEffect(updateEdges);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  // The scroller's subscriptions live as long as the element (a React 19 ref callback with
+  // cleanup — no effects, audit U4). The ResizeObserver watches the scroller (the viewport
+  // changed) AND its content row (a device added / removed / folded: scrollWidth changes
+  // while the scroller's own box doesn't) — which used to take an effect after every render.
+  const scrollerRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      scroller.current = el;
+      if (!el) return;
+      el.addEventListener("scroll", updateEdges, { passive: true });
+      const ro = new ResizeObserver(updateEdges);
+      ro.observe(el);
+      if (el.firstElementChild) ro.observe(el.firstElementChild);
+      return () => {
+        scroller.current = null;
+        el.removeEventListener("scroll", updateEdges);
+        ro.disconnect();
+        // unmounted mid-drag (panel closed, hot reload): drop the window listeners
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = null;
+      };
+    },
+    [updateEdges],
+  );
 
   // Ableton-style pick-up reorder: lift a floating ghost, open a gap under the
   // cursor, commit onMove once on release (no live audio rewires mid-drag).
@@ -2178,32 +2187,27 @@ export function FxChainRack({
     y: number;
     label: string;
     on: boolean;
+    /** The chain's device ids and the move callback as of the pick-up — the session
+     * carries what it needs instead of effect-synced "latest" refs (audit U4). */
+    ids: string[];
+    commit: (id: string, toIndex: number) => void;
   };
   const [dragUi, setDragUi] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
-  const dragCleanupRef = useRef<(() => void) | null>(null);
   // FLIP: visual lefts of sibling devices *before* the next gap move.
   const flipFromRef = useRef<Map<string, number>>(new Map());
-  const devicesRef = useRef(devices);
-  const onMoveRef = useRef(onMove);
-  useEffect(() => {
-    devicesRef.current = devices;
-  }, [devices]);
-  useEffect(() => {
-    onMoveRef.current = onMove;
-  }, [onMove]);
 
-  const dropIndexAt = useCallback((clientX: number, id: string): number => {
+  const dropIndexAt = useCallback((clientX: number, ids: string[], id: string): number => {
     // Index among remaining devices (matches FxChain.moveDevice after splice-out).
     // Use offsetLeft (layout box), not getBoundingClientRect — siblings may be
     // mid-FLIP with a translateX that would skew hit-testing.
     const root = scroller.current;
     if (!root) return 0;
     const origin = root.getBoundingClientRect().left - root.scrollLeft;
-    const list = devicesRef.current.filter((d) => d.id !== id);
+    const list = ids.filter((x) => x !== id);
     for (let i = 0; i < list.length; i++) {
       const el = root.querySelector(
-        `[data-fxid="${list[i].id}"]`,
+        `[data-fxid="${list[i]}"]`,
       ) as HTMLElement | null;
       if (!el) continue;
       const mid = origin + el.offsetLeft + el.offsetWidth / 2;
@@ -2221,19 +2225,19 @@ export function FxChainRack({
     else if (clientX > r.right - edge) el.scrollLeft += 14;
   }, []);
 
-  const captureFlipFrom = useCallback((liftId: string) => {
+  const captureFlipFrom = useCallback((ids: string[], liftId: string) => {
     const map = new Map<string, number>();
     const root = scroller.current;
     if (!root) {
       flipFromRef.current = map;
       return;
     }
-    for (const d of devicesRef.current) {
-      if (d.id === liftId) continue;
-      const el = root.querySelector(`[data-fxid="${d.id}"]`) as HTMLElement | null;
+    for (const id of ids) {
+      if (id === liftId) continue;
+      const el = root.querySelector(`[data-fxid="${id}"]`) as HTMLElement | null;
       if (!el) continue;
       // Visual left (includes mid-flight transform) so chained gap moves stay smooth.
-      map.set(d.id, el.getBoundingClientRect().left);
+      map.set(id, el.getBoundingClientRect().left);
     }
     flipFromRef.current = map;
   }, []);
@@ -2261,11 +2265,11 @@ export function FxChainRack({
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const playing: HTMLElement[] = [];
 
-    for (const d of devicesRef.current) {
-      if (d.id === dragUi.id) continue;
-      const el = root.querySelector(`[data-fxid="${d.id}"]`) as HTMLElement | null;
+    for (const id of dragUi.ids) {
+      if (id === dragUi.id) continue;
+      const el = root.querySelector(`[data-fxid="${id}"]`) as HTMLElement | null;
       if (!el) continue;
-      const first = from.get(d.id);
+      const first = from.get(id);
       if (first === undefined) continue;
       // Resting layout left (strip any in-flight FLIP before measuring Last).
       el.style.transition = "none";
@@ -2303,7 +2307,7 @@ export function FxChainRack({
     if (!commit || !cur) return;
     // from/drop share the same coordinate system: index among others after lift
     // (from was the pre-lift index, which equals the no-op insert slot).
-    if (cur.drop !== cur.from) onMoveRef.current(cur.id, cur.drop);
+    if (cur.drop !== cur.from) cur.commit(cur.id, cur.drop);
   }, [clearFlipStyles, stopDragTracking]);
 
   const startDrag =
@@ -2331,21 +2335,23 @@ export function FxChainRack({
         y: r.top,
         label: FX_DEVICES[d.type].label,
         on: !!(d.params as { on?: boolean }).on,
+        ids: devices.map((x) => x.id),
+        commit: onMove,
       };
       // Snapshot siblings before the lift reflow (gap replaces the device).
-      captureFlipFrom(id);
+      captureFlipFrom(next.ids, id);
       dragRef.current = next;
       setDragUi(next);
 
       const prevUserSelect = document.body.style.userSelect;
       document.body.style.userSelect = "none";
 
-      const onMove = (ev: PointerEvent) => {
+      const onPointerMove = (ev: PointerEvent) => {
         const cur = dragRef.current;
         if (!cur) return;
         autoScroll(ev.clientX);
-        const drop = dropIndexAt(ev.clientX, cur.id);
-        if (drop !== cur.drop) captureFlipFrom(cur.id);
+        const drop = dropIndexAt(ev.clientX, cur.ids, cur.id);
+        if (drop !== cur.drop) captureFlipFrom(cur.ids, cur.id);
         const updated: DragState = {
           ...cur,
           drop,
@@ -2358,31 +2364,25 @@ export function FxChainRack({
       };
       const onUp = () => endDrag(true);
       const onCancel = () => endDrag(false);
+      // Esc cancels — registered with the drag's other listeners, gone when it ends
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key !== "Escape") return;
+        ev.preventDefault();
+        endDrag(false);
+      };
 
-      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("keydown", onKey, true);
       dragCleanupRef.current = () => {
-        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("keydown", onKey, true);
         document.body.style.userSelect = prevUserSelect;
       };
     };
-
-  useEffect(() => {
-    if (!dragUi) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      endDrag(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [dragUi, endDrag]);
-
-  // Unmount / hot-reload: drop listeners so we don't leak.
-  useEffect(() => () => stopDragTracking(), [stopDragTracking]);
 
   // Visual order while dragging: others + a gap slot at `drop`.
   const dragSlots: Array<{ kind: "device"; d: (typeof devices)[0] } | { kind: "gap" }> =
@@ -2401,10 +2401,9 @@ export function FxChainRack({
   return (
     // ONE row, never wraps — the chain scrolls horizontally forever, like Ableton's device view
     <div className="relative">
-      <div
-        ref={scroller}
-        className="fx-scroll relative flex flex-nowrap items-stretch gap-2.5 overflow-x-auto pb-1.5"
-      >
+      <div ref={scrollerRef} className="fx-scroll relative overflow-x-auto pb-1.5">
+        {/* the content row: its own box, so the ResizeObserver sees the chain grow / shrink */}
+        <div className="flex w-max min-w-full flex-nowrap items-stretch gap-2.5">
         {dragSlots.map((slot) => {
           if (slot.kind === "gap" && dragUi) {
             return (
@@ -2581,6 +2580,7 @@ export function FxChainRack({
           + device
         </button>
         {tail}
+        </div>
       </div>
       {/* clipped-content indicators — pointer-events-none, stop above the scrollbar (6px pad + 8px bar) */}
       {edges.left && (

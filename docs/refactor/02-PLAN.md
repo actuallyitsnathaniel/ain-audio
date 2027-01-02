@@ -169,7 +169,13 @@ track and repainted every frame: P5, P6 — fixed, `check:timeline-redraw`), the
 fixed: window culling, engine 240 → 42 ms/s, `check:sched-cull`) and always-on meters /
 background canvas (P8 — fixed: the stopped studio 723–803 → 188–204 ms/s, `check:idle-render`).
 Open: P9 (the playhead repaints the whole timeline while playing — a separate overlay layer).
-Next, one PR each: the modules — mixer, session (input / nudges) — then `useEngine` goes. `engine.ts` stays where it
+Eighth: the **mixer** → `useMixer()` (master fader, limiter, master chain, FX clipboard) and
+`useTrackFx(id)` (one track's chain), value-compared snapshots kept small on purpose — one view
+of every chain measured 0.9 ms per read at 99 devices, read per subscriber per event (~60/s while
+a knob turns); split, 0.1 ms. The module's components also lose their `useEffect`s where they
+weren't external sync (U4): `FxChainRack` 7 → 1 (the FLIP layout measurement). New
+`check:fx-rack-ui` drives the rack through the mouse, including every control of every device
+against the frozen dev snapshot. Next: session (input / nudges), then `useEngine` goes. `engine.ts` stays where it
 is for now; modules land in `src/daw/engine/` beside it and the file becomes `engine/index.ts`
 once enough has moved out to make that a small diff.
 

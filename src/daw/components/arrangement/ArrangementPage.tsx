@@ -10,6 +10,7 @@ import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
 import { useTransport } from "../../hooks/useTransport";
 import { useArrangement } from "../../hooks/useArrangement";
+import { useMixer, useTrackFx } from "../../hooks/useMixer";
 import { useEdit } from "../../hooks/useEdit";
 import { findArrClip } from "../../hooks/useArrangement";
 import type { DeepReadonly } from "../../engine/snapshot";
@@ -259,7 +260,7 @@ const MASTER_ID = "__master__";
 // The MASTER track's header — denser 2-row strip matching TrackHeader.
 // pre/post meter tap lives on StudioStatusStrip (don't duplicate here).
 function MasterHeader({ fxOpen, onFx }: { fxOpen: boolean; onFx: () => void }) {
-  const eng = useEngine(["fx"]);
+  const mix = useMixer();
   return (
     <div className="flex flex-col justify-center gap-0.5 px-2 py-1" style={{ height: ROW_H }}>
       <div className="flex items-center gap-1">
@@ -270,7 +271,7 @@ function MasterHeader({ fxOpen, onFx }: { fxOpen: boolean; onFx: () => void }) {
         </button>
       </div>
       <TrackFader
-        gain={eng.masterVol}
+        gain={mix.masterVol}
         getLevel={() => engine.masterLevel()}
         onChange={(g) => engine.setMasterVol(g)}
         className="w-full"
@@ -281,14 +282,15 @@ function MasterHeader({ fxOpen, onFx }: { fxOpen: boolean; onFx: () => void }) {
 
 // The selected track's FX chain, bound to the engine's per-track device API.
 function TrackFxPanel({ t }: { t: DeepReadonly<ArrTrack> }) {
-  useEngine(["fx"]);
+  const mix = useMixer();
+  const devices = useTrackFx(t.id);
   return (
     <div className="border-t border-line pt-3.5">
       <div className="mb-2.5 font-mono text-[13px] tracking-[0.06em] text-faint">
         track fx — <span className="text-dim">{t.name}</span> · inserted between the track's volume and pan
       </div>
       <FxChainRack
-        devices={engine.trackDevices(t.id)}
+        devices={devices}
         onAdd={(ty) => engine.addTrackDevice(t.id, ty)}
         onRemove={(id) => engine.removeTrackDevice(t.id, id)}
         onMove={(id, to) => engine.moveTrackDevice(t.id, id, to)}
@@ -296,8 +298,8 @@ function TrackFxPanel({ t }: { t: DeepReadonly<ArrTrack> }) {
         onCopy={(id) => engine.copyTrackDevice(t.id, id)}
         onPaste={() => engine.pasteTrackDevice(t.id)}
         onDuplicate={(id) => engine.duplicateTrackDevice(t.id, id)}
-        canPaste={engine.hasFxClipboard()}
-        pasteLabel={engine.fxClipboardLabel()}
+        canPaste={mix.clipboard !== null}
+        pasteLabel={mix.clipboard}
         readViz={(id) => engine.readTrackFxViz(t.id, id)}
       />
     </div>

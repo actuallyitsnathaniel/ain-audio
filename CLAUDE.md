@@ -38,10 +38,10 @@ npm run check:fx-dispose && npm run check:record-arming && npm run check:record-
   && npm run check:launch-live && npm run check:ui-snapshots && npm run check:sched-cull \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
   && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle \
-  && npm run check:timeline-redraw && npm run check:idle-render
+  && npm run check:timeline-redraw && npm run check:idle-render && npm run check:fx-rack-ui
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the thirteen browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the fourteen browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -86,8 +86,11 @@ The live site is **`src/daw/`**. Almost everything is there.
   `dsp/crates/ain-export` via `export-wav.ts` (BS.1770-4 loudness, true peak, TPDF dither, WAV).
   Anything new that's random, timer-driven or posts to a worklet must stay deterministic offline
   (`rng.ts`, `_offline` guards, acked `postToDevice`) — `check:offline-bounce` catches it.
-- **Hooks** (`src/daw/hooks/`): `useTransport()`, `useLab()`, `useArrangement()` and `useEdit()`
-  (snapshots over `useSyncExternalStore`, `engine/snapshot.ts`). The arrangement is the engine's
+- **Hooks** (`src/daw/hooks/`): `useTransport()`, `useLab()`, `useArrangement()`, `useEdit()`,
+  `useMixer()` and `useTrackFx(id)` (snapshots over `useSyncExternalStore`, `engine/snapshot.ts`).
+  A value-compared snapshot re-reads its view per subscriber per event, so **keep each view
+  small**: the mixer is split (master vs one track's chain) because one view of every chain
+  cost 0.9 ms a read at 99 devices, ~60 events/s while a knob turns. The arrangement is the engine's
   **live** tree behind a versioned handle (`versionedStore`: a new handle per arrange/clip event,
   never copied — copying it was 8x slower, 01-AUDIT P4), typed `DeepReadonly`: read-only by type
   only, so engine setters that store a UI-provided object `structuredClone` it, and a component
