@@ -339,6 +339,20 @@ export interface EditView {
   recordStamp: number;
 }
 
+/** The mixer for render (useMixer, 02-PLAN 3.4): master fader, the safety limiter, the master
+ * chain and the FX clipboard. A fresh plain copy each read — no engine internals. Track
+ * chains are separate (`trackFxView`, useTrackFx): one view with every track's chain cost
+ * ~0.9 ms per read at 99 devices, read per subscriber per event — ~60 events/s while a knob
+ * turns. */
+export interface MixerView {
+  masterVol: number;
+  limiter: { on: boolean; ceiling: number };
+  /** the master bus chain, in order */
+  master: FxDeviceState[];
+  /** the FX clipboard's device label, or null when it's empty */
+  clipboard: string | null;
+}
+
 export type EngineEvent =
   | "state"
   | "wet"
@@ -714,6 +728,20 @@ class AudioEngine {
     return this._tp;
   }
   /** The editing state as plain copied data, for `useEdit()` (hooks/useEdit.ts). */
+  mixerView(): MixerView {
+    return {
+      masterVol: this.masterVol,
+      limiter: { on: this.limiter.on, ceiling: this.limiter.ceiling },
+      master: this.masterDevices(),
+      clipboard: this.fxClipboardLabel(),
+    };
+  }
+  /** One track's insert chain for render (useTrackFx): a fresh copy (trackDevices hands back
+   * the LIVE saved array for a track without a strip yet). */
+  trackFxView(trackId: string): FxDeviceState[] {
+    return structuredClone(this.trackDevices(trackId));
+  }
+
   editView(): EditView {
     const ts = this.timeSel;
     return {

@@ -19,6 +19,9 @@
  *   I) armChannel flips the header's arm button
  *   J) setArrangementBpm repaints the tempo knob
  *   K) removeTrack removes the header
+ *   The mixer (useMixer — a value-compared snapshot of the master fader, limiter, FX chains):
+ *   L) setMasterVol from code repaints the master fader's dB readout
+ *   M) addTrackDevice from code shows the device in that track's open FX panel
  *   + React never warns that getSnapshot isn't cached, and no update loop / page error
  *
  *   npm run dev   # then:
@@ -151,6 +154,39 @@ await page.evaluate((id) => window.__ainEngine.removeTrack(id), tid);
 await page.waitForTimeout(120);
 ok(!(await headerText("chk-arr-b")), "K: removeTrack → the header goes away");
 await page.evaluate(() => window.__ainEngine.setArrangementBpm(120));
+
+// ── the mixer, through `useMixer()` ──
+const masterDb = () =>
+  page.evaluate(() => {
+    const m = [...document.querySelectorAll("span")].find((x) => x.textContent?.trim() === "master");
+    const row = m?.closest("div.flex.flex-col");
+    return row?.querySelector('span[title="click to type dB"], span[data-tip="click to type dB"]')?.textContent?.trim() ?? null;
+  });
+const vol0 = await page.evaluate(() => window.__ainEngine.masterVol);
+await page.evaluate(() => window.__ainEngine.setMasterVol(0.25));
+await page.waitForTimeout(200);
+const dbA = await masterDb();
+await page.evaluate(() => window.__ainEngine.setMasterVol(1));
+await page.waitForTimeout(200);
+const dbB = await masterDb();
+await page.evaluate((v) => window.__ainEngine.setMasterVol(v), vol0);
+ok(dbA !== null && dbB !== null && dbA !== dbB && /12/.test(dbA), `L: setMasterVol → the master fader readout repaints (${dbA} → ${dbB})`);
+
+const fxTid = await page.evaluate(() => window.__ainEngine.addTrack("midi", "chk-mix").id);
+await page.waitForTimeout(150);
+await page.evaluate(() => {
+  const b = [...document.querySelectorAll('button[title="rename"], button[data-tip="rename"]')].find((x) => x.textContent?.trim() === "chk-mix");
+  const fx = [...(b?.closest("div.flex.flex-col")?.parentElement?.querySelectorAll("button") ?? [])].find((x) => (x.getAttribute("title") || x.getAttribute("data-tip") || "").startsWith("track fx"));
+  fx?.click();
+});
+await page.waitForTimeout(200);
+const nDev = () => page.evaluate(() => document.querySelectorAll("[data-fxid]").length);
+const d0 = await nDev();
+await page.evaluate((id) => window.__ainEngine.addTrackDevice(id, "delay"), fxTid);
+await page.waitForTimeout(200);
+const d1 = await nDev();
+ok(d1 === d0 + 1, `M: addTrackDevice → the open track FX panel shows it (${d0} → ${d1} devices)`);
+await page.evaluate((id) => window.__ainEngine.removeTrack(id), fxTid);
 
 // ── JLM's project page: the lab player ──
 await page.goto(base + "/projects/jlm", { waitUntil: "domcontentloaded" });

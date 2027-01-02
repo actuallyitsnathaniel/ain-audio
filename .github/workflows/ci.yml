@@ -115,6 +115,8 @@ jobs:
       - run: npm run check:timeline-redraw
       # the stopped studio doesn't render every frame: no DOM churn, ambient bg at 15 fps (audit P8)
       - run: npm run check:idle-render
+      # the FX rack through the mouse: drag reorder, Esc, overflow cues, every control of every device (frozen snapshot)
+      - run: npm run check:fx-rack-ui
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
       # (tolerance-based — CI's Chromium differs from the one the golden was made with)
       - run: npm run dsp:golden
