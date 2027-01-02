@@ -9,6 +9,7 @@ import { engine } from "../../engine";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { Knob } from "../Knob";
 import { libraryBufIdFromDrag } from "../../library-drag";
+import { useLibrary } from "../../hooks/useLibrary";
 import {
   filesFromDataTransfer,
   pickAudioFiles,
@@ -33,7 +34,8 @@ export function AudioClipEditor({
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const hasBuf = !!content.bufId && engine.hasImport(content.bufId);
+  const lib = useLibrary();
+  const hasBuf = !!content.bufId && content.bufId in lib.imports;
 
   const doImport = async (file: File, source?: ImportSource) => {
     setBusy(true);
@@ -231,7 +233,7 @@ export function AudioClipEditor({
 
       <div className="flex items-center gap-2 font-mono text-[11.5px] text-faint">
         <span className="truncate text-dim">♪ {content.name || "audio"}</span>
-        <span>· {engine.importSeconds(content.bufId!).toFixed(2)}s</span>
+        <span>· {(lib.imports[content.bufId!] ?? 0).toFixed(2)}s</span>
         {content.key && <span className="text-accent">· {content.key}</span>}
         {/* native tempo (detected from filename, editable) — drives grid-sync */}
         <label

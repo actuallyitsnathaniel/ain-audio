@@ -27,6 +27,11 @@
  *   O) the prefs panel's system tab: its live UI-frame readout and the "struggling" warning
  *      follow the engine's frame average with nothing else in the panel re-rendering
  *   P) the prefs panel closes on Esc and on a click outside
+ *   The keyboard / grid settings (useKeys):
+ *   Q) setSnapBeats from code repaints the grid menu's summary
+ *   R) setMidiKeys from code repaints the "keys" toggle
+ *   S) setRollSnapBeats from code repaints the piano roll's note-grid select (it used to rely
+ *      on its parent happening to re-render on the same event; now it subscribes itself)
  *   + React never warns that getSnapshot isn't cached, and no update loop / page error
  *
  *   npm run dev   # then:
@@ -253,6 +258,51 @@ await page.mouse.click(8, 940); // far from the panel
 await page.waitForTimeout(200);
 const outsideClosed = !(await prefsOpen());
 ok(opened && escClosed && reopened && outsideClosed, `P: the prefs panel opened (${opened}), closes on Esc (${escClosed}), reopens (${reopened}) and closes on a click outside (${outsideClosed})`);
+
+// ── keyboard / grid settings, through `useKeys()` ──
+const gridSummary = () =>
+  page.evaluate(() => [...document.querySelectorAll("button, span")].map((x) => x.textContent?.trim() || "").find((t) => /^grid · /.test(t)) ?? null);
+const snap0 = await page.evaluate(() => window.__ainEngine.snapBeats);
+await page.evaluate(() => window.__ainEngine.setSnapBeats(4));
+await page.waitForTimeout(150);
+const gA = await gridSummary();
+await page.evaluate(() => window.__ainEngine.setSnapBeats(0.5));
+await page.waitForTimeout(150);
+const gB = await gridSummary();
+await page.evaluate((v) => window.__ainEngine.setSnapBeats(v), snap0);
+ok(gA !== null && gB !== null && gA !== gB, `Q: setSnapBeats → the grid menu repaints (${gA} → ${gB})`);
+
+const keysToggle = () =>
+  page.evaluate(() => [...document.querySelectorAll("button")].map((b) => b.textContent?.trim() || "").find((t) => /^keys (on|off)$/.test(t)) ?? null);
+const mk0 = await page.evaluate(() => window.__ainEngine.midiKeys);
+await page.evaluate(() => window.__ainEngine.setMidiKeys(true));
+await page.waitForTimeout(150);
+const kOn = await keysToggle();
+await page.evaluate(() => window.__ainEngine.setMidiKeys(false));
+await page.waitForTimeout(150);
+const kOff = await keysToggle();
+await page.evaluate((v) => window.__ainEngine.setMidiKeys(v), mk0);
+ok(kOn === "keys on" && kOff === "keys off", `R: setMidiKeys → the keys toggle repaints (${kOn} → ${kOff})`);
+
+const rollTid = await page.evaluate(() => {
+  const e = window.__ainEngine;
+  const t = e.addTrack("midi", "chk-roll");
+  e.addClip(t.id, { startBeat: 0, lengthBeats: 8, loop: false, content: { kind: "midi", clip: { bars: 2, beatsPerBar: 4, notes: [{ id: "r1", pitch: 60, start: 0, length: 1, vel: 0.8 }], autos: [] } } });
+  e.selectClip(e.arrangement.tracks.find((x) => x.id === t.id).clips[0].id);
+  return t.id;
+});
+await page.waitForTimeout(400);
+const rollSel = () => page.evaluate(() => document.querySelector('select[aria-label="note grid"]')?.value ?? null);
+const rs0 = await page.evaluate(() => window.__ainEngine.rollSnapBeats);
+await page.evaluate(() => window.__ainEngine.setRollSnapBeats(0.5));
+await page.waitForTimeout(150);
+const rA = await rollSel();
+await page.evaluate(() => window.__ainEngine.setRollSnapBeats(1));
+await page.waitForTimeout(150);
+const rB = await rollSel();
+await page.evaluate((v) => window.__ainEngine.setRollSnapBeats(v), rs0);
+ok(rA === "0.5" && rB === "1", `S: setRollSnapBeats → the piano roll's note-grid select repaints (${rA} → ${rB})`);
+await page.evaluate((id) => window.__ainEngine.removeTrack(id), rollTid);
 
 // ── JLM's project page: the lab player ──
 await page.goto(base + "/projects/jlm", { waitUntil: "domcontentloaded" });

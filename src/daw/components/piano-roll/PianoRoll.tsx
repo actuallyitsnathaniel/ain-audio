@@ -31,6 +31,7 @@ import { useRafLoop } from "../../hooks/useRafLoop";
 import type { DeepReadonly } from "../../engine/snapshot";
 import { cloneClip, clipBeats, newNoteId, type AutoPoint, type Note, type NoteClip } from "../../data/clips";
 import { Knob } from "../Knob";
+import { useKeys } from "../../hooks/useInstrument";
 
 // the roll's grid size comes from the engine (adjustable, separate from the timeline's
 // snap): the drawn grid, note creation, nudge steps and min lengths all follow it live
@@ -83,6 +84,9 @@ interface View {
 // through that track's instrument; undefined ⇒ the global Audio-Lab patch.
 export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchLabel }: { height?: number; trackId?: string; initialClip?: DeepReadonly<NoteClip>; onCommit?: (clip: NoteClip) => void; pitchLabel?: (pitch: number) => string | null }) {
   const auditionId = trackId;
+  // the note-grid select reads this in render. It had no subscription of its own — it stayed
+  // current only because the parent happens to re-render on the same event; now it's explicit
+  const { rollSnapBeats } = useKeys();
   const ref = useRef<HTMLCanvasElement>(null);
   const clipRef = useRef<NoteClip | null>(null);
   const sel = useRef<Set<string>>(new Set()); // selected note ids
@@ -1149,7 +1153,7 @@ export function PianoRoll({ height = 350, trackId, initialClip, onCommit, pitchL
         </button>
         {/* the roll's OWN grid — independent of the timeline's snap setting */}
         <select
-          value={String(engine.rollSnapBeats)}
+          value={String(rollSnapBeats)}
           onChange={(e) => engine.setRollSnapBeats(Number(e.target.value))}
           className="pointer-events-auto ml-0.5 cursor-pointer appearance-none rounded-[3px] border border-line bg-panel px-1.25 py-0.5 font-mono text-[11.5px] leading-none text-faint transition-colors hover:text-accent focus:outline-none"
           title="note grid (⌘1 finer · ⌘2 coarser while the editor pane is focused)"

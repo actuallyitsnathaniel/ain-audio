@@ -117,6 +117,8 @@ jobs:
       - run: npm run check:idle-render
       # the FX rack through the mouse: drag reorder, Esc, overflow cues, every control of every device (frozen snapshot)
       - run: npm run check:fx-rack-ui
+      # instrument / library / audio + drum clip editors / bounce panel, operated against frozen snapshots
+      - run: npm run check:studio-panels
       # DSP golden renders: every custom device's output vs scripts/golden/dsp-golden.json
       # (tolerance-based — CI's Chromium differs from the one the golden was made with)
       - run: npm run dsp:golden

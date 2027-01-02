@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
+import { useKeys } from "../../hooks/useInstrument";
 import { useTransport } from "../../hooks/useTransport";
 import { useArrangement } from "../../hooks/useArrangement";
 
@@ -66,7 +66,7 @@ function launchLabel(n: number, bpb: number): string {
 }
 
 export function GridMenu() {
-  const eng = useEngine(["transport", "arrange"]);
+  const keys = useKeys();
   const tp = useTransport();
   const bpb = useArrangement().beatsPerBar;
   const [open, setOpen] = useState(false);
@@ -91,8 +91,8 @@ export function GridMenu() {
     };
   }, [open]);
 
-  const summary = snapLabel(eng.snapBeats, bpb);
-  const activeExtras = eng.midiKeys || tp.launchQuant > 0;
+  const summary = snapLabel(keys.snapBeats, bpb);
+  const activeExtras = keys.midiKeys || tp.launchQuant > 0;
 
   return (
     <div ref={root} className="relative">
@@ -104,7 +104,7 @@ export function GridMenu() {
         aria-expanded={open}
       >
         grid · {summary}
-        {eng.midiKeys ? " · keys" : ""}
+        {keys.midiKeys ? " · keys" : ""}
       </button>
 
       {open && (
@@ -116,7 +116,7 @@ export function GridMenu() {
           <label className="mb-2.5 flex flex-col gap-1">
             <span className={cap}>snap</span>
             <Select
-              value={eng.snapBeats}
+              value={keys.snapBeats}
               onChange={(n) => engine.setSnapBeats(n)}
               title="clip snap grid (⌘1 finer · ⌘2 coarser)"
             >
@@ -150,11 +150,11 @@ export function GridMenu() {
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
-              className={ctl + px + onOff(eng.midiKeys)}
+              className={ctl + px + onOff(keys.midiKeys)}
               onClick={() => engine.toggleMidiKeys()}
               title="Computer MIDI Keyboard (M): ON = A–; play the armed/selected track"
             >
-              keys {eng.midiKeys ? "on" : "off"}
+              keys {keys.midiKeys ? "on" : "off"}
             </button>
           </div>
         </div>

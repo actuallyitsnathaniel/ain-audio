@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AIN_EXT, AIN_ICON, safeAinFilename } from "../../ain-pack";
 import { engine } from "../../engine";
 import { canSaveFilePicker } from "../../file-source";
+import { useProject } from "../../hooks/useLibrary";
 
 const field =
   "h-9 w-full rounded-sm border border-line2 bg-panel2 px-2 font-mono text-[12.5px] text-daw-text placeholder:text-faint focus:border-accent focus:outline-none";
@@ -42,7 +43,7 @@ export function SaveAinPanel({
   }, [busy, onClose]);
 
   const filename = safeAinFilename(name, { wavMask });
-  const needsBounce = !engine.hasMixBounce();
+  const needsBounce = !useProject().hasMixBounce;
 
   const save = async () => {
     if (busy) return;

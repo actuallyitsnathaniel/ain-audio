@@ -19,7 +19,7 @@ npm run check:transport-fsm  # transport transition table, Node only (CI gate)
 npm run check:record-fsm     # record transition table, Node only (CI gate)
 npm run check:launch-brace   # launch queue + loop brace math, Node only (CI gate)
 npm run check:snapshot       # the UI snapshot store's contract, Node only (CI gate)
-npm run check:render-reads   # no component reads snapshotted engine state during render (CI gate)
+npm run check:render-reads   # no component reads ANY engine state during render — strict (CI gate)
 
 # DSP regression: render every custom device × preset offline in Chromium, on the implementation
 # that ships, compare to scripts/golden/dsp-golden.json (bit-exact). A deliberate DSP change → :update and commit
@@ -38,10 +38,11 @@ npm run check:fx-dispose && npm run check:record-arming && npm run check:record-
   && npm run check:launch-live && npm run check:ui-snapshots && npm run check:sched-cull \
   && npm run check:arrangement-persist && npm run check:fx-rewire-click \
   && npm run check:monitor-fx && npm run check:offline-bounce && npm run check:context-lifecycle \
-  && npm run check:timeline-redraw && npm run check:idle-render && npm run check:fx-rack-ui
+  && npm run check:timeline-redraw && npm run check:idle-render && npm run check:fx-rack-ui \
+  && npm run check:studio-panels
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the fourteen browser checks
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build, `check:docs`, `check:context-fsm`, `check:transport-fsm`, `check:record-fsm`, `check:launch-brace`, `check:snapshot`, `check:render-reads`, the fifteen browser checks
 and `dsp:golden` on every push and PR. `check:fx-rewire-click` exits 2 ("inconclusive") when the machine itself
 has audio underruns; CI treats that as a warning, any other non-zero as a failure.
 Browser checks drive the app's own engine via the dev-only `window.__ainEngine` hook —
@@ -87,8 +88,9 @@ The live site is **`src/daw/`**. Almost everything is there.
   Anything new that's random, timer-driven or posts to a worklet must stay deterministic offline
   (`rng.ts`, `_offline` guards, acked `postToDevice`) — `check:offline-bounce` catches it.
 - **Hooks** (`src/daw/hooks/`): `useTransport()`, `useLab()`, `useArrangement()`, `useEdit()`,
-  `useMixer()`, `useTrackFx(id)`, `useSession()` and `useSaveState()` (snapshots over
-  `useSyncExternalStore`, `engine/snapshot.ts`). A view that reads something drifting on its own
+  `useMixer()`, `useTrackFx(id)`, `useSession()`, `useSaveState()`, `useInstrument()`,
+  `useKeys()`, `useHeldNotes()`, `useLibrary()` and `useProject()` — snapshots over
+  `useSyncExternalStore` (`engine/snapshot.ts`), the ONLY way render reads engine state. A view that reads something drifting on its own
   (`ctx.outputLatency`, a frame-time average) uses `eventStore` — rebuilt once per event, never
   between — because a read-every-time compare would hand React a new object on back-to-back
   reads; values that change every frame don't go in a snapshot at all (write them to the DOM
@@ -99,11 +101,13 @@ The live site is **`src/daw/`**. Almost everything is there.
   **live** tree behind a versioned handle (`versionedStore`: a new handle per arrange/clip event,
   never copied — copying it was 8x slower, 01-AUDIT P4), typed `DeepReadonly`: read-only by type
   only, so engine setters that store a UI-provided object `structuredClone` it, and a component
-  edits a `mutableCopy()`, never the snapshot. Also `useEngine(events?)` (subscribe + re-render —
-  being replaced module by module, 02-PLAN 3.4), `useRafLoop(fn)` (rAF loop with a stall
-  fallback), `useMediaQuery(q)`. **In render, read the snapshot hooks, not engine fields**
-  (`check:render-reads` fails the build): `tp.seqPlaying`, never `engine.sequencePlaying`.
-  Handlers, effects and rAF callbacks may read the engine — they want the live value.
+  edits a `mutableCopy()`, never the snapshot. Parameterized reads are precomputed in the view
+  (`useLibrary().imports[bufId]`, `laneSeconds["kit:lane"]`, `audioLoops[clipId]`). Also
+  `useRafLoop(fn)` (rAF loop with a stall fallback) and `useMediaQuery(q)`. `useEngine` (subscribe
+  + re-render) is gone (02-PLAN 3.4). **In render, read the snapshot hooks — never `engine.*`**:
+  `check:render-reads` is strict and fails the build on ANY engine member read during render.
+  Handlers, effects and rAF callbacks may read the engine — they want the live value. A new piece
+  of engine state the UI shows goes into a view (and its event into the store's list).
 - **Shell**: `DawShell` (fixed transport bar + audio-reactive bg canvas + sets the default track)
   wraps both the home and the project route.
 - **Home sections**: `Hero`, `ContactSection` (hire), `ProjectsSection`, `PressSection` (assembled

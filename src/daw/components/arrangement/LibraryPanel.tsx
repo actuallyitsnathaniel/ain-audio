@@ -6,12 +6,12 @@
 
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { engine, type LibraryEntry } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
 import { useTransport } from "../../hooks/useTransport";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { fmtTime } from "../../lab-time";
 import { openContextMenu } from "../context-menu-bus";
 import { setLibraryDrag, libraryBufIdFromDrag } from "../../library-drag";
+import { useLibrary } from "../../hooks/useLibrary";
 import {
   filesFromDataTransfer,
   pickAudioFiles,
@@ -59,7 +59,7 @@ export function LibraryPanel({
   }) => void;
   onClose?: () => void;
 }) {
-  useEngine(["arrange"]);
+  const lib = useLibrary();
   const tp = useTransport();
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -73,16 +73,16 @@ export function LibraryPanel({
   const listRef = useRef<HTMLDivElement>(null);
   const typeBuf = useRef({ s: "", tid: 0 }); // window.setTimeout id (number)
 
-  const items = engine.listLibrary().filter((it) => {
+  const items = lib.entries.filter((it) => {
     if (!q.trim()) return true;
     const hay = (it.name + " " + (it.sourcePath ?? "")).toLowerCase();
     return hay.includes(q.trim().toLowerCase());
   });
   const ids = items.map((it) => it.bufId);
   const selected = ids.filter((id) => sel.has(id));
-  const persistFailed = engine.libraryPersistFailed();
+  const persistFailed = lib.persistFailed;
   const previewing = tp.previewing;
-  const storage = engine.libraryStorage();
+  const storage = lib.storage;
 
   const importPicked = async (picked: ImportFile[]) => {
     const got = await engine.importAudioBatch(picked);
@@ -596,6 +596,7 @@ function LibraryRow({
   onFileDragOver: (e: DragEvent) => void;
   onFileDrop: (e: DragEvent) => void;
 }) {
+  const lib = useLibrary();
   const commitRename = (value: string) => {
     const next = value.trim();
     if (next && next !== it.name) void engine.renameLibraryItem(it.bufId, next);
@@ -607,7 +608,7 @@ function LibraryRow({
       data-lib-id={it.bufId}
       role="option"
       aria-selected={selected}
-      draggable={!editing && engine.hasImport(it.bufId)}
+      draggable={!editing && it.bufId in lib.imports}
       onDragStart={(e) => {
         engine.stopLibraryPreview();
         if (!selected) onDragUnselected();
@@ -688,7 +689,7 @@ function LibraryRow({
           <span>{KIND[it.kind]}</span>
           <span aria-hidden>·</span>
           <span>
-            {it.seconds > 0 ? fmtTime(it.seconds) : engine.hasImport(it.bufId) ? "…" : "broken"}
+            {it.seconds > 0 ? fmtTime(it.seconds) : it.bufId in lib.imports ? "…" : "broken"}
           </span>
           {it.sourcePath && it.sourcePath !== it.name && (
             <span className="min-w-0 truncate" title={it.sourcePath}>

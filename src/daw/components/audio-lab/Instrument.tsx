@@ -6,7 +6,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { engine } from "../../engine";
-import { useEngine } from "../../hooks/useEngine";
+import { useInstrument } from "../../hooks/useInstrument";
+import { PRESETS } from "../../data/presets";
 import { useSession } from "../../hooks/useSession";
 import { Knob } from "../Knob";
 import { LabPanel } from "./LabPanel";
@@ -57,11 +58,11 @@ const TABS = [
 ] as const;
 
 export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boolean } = {}) {
-  const eng = useEngine(["patch", "synth", "preset", "midi", "transport"]);
+  const ins = useInstrument();
   const ses = useSession();
-  const id = eng.synthPatch;
-  const p: SynthPatch = eng.currentPatch();
-  const builtin = eng.isBuiltinPatch(id);
+  const id = ins.patchId;
+  const p: SynthPatch = ins.current;
+  const builtin = ins.builtin.includes(id);
   const midiStatus = ses.midiStatus;
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"sources" | "filter" | "amp" | "lfo" | "voices">("sources");
@@ -73,8 +74,8 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
   const [localVel, setLocalVel] = useState(0.85);
   const octaveRef = useRef(0);
   const velRef = useRef(0.85);
-  const octave = enableTypingKeys ? localOctave : eng.midiOctave;
-  const vel = enableTypingKeys ? localVel : eng.midiVel;
+  const octave = enableTypingKeys ? localOctave : ins.octave;
+  const vel = enableTypingKeys ? localVel : ins.vel;
   useEffect(() => {
     octaveRef.current = octave;
     velRef.current = vel;
@@ -132,7 +133,7 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
   const us = (partial: Partial<import("../../data/patches").SampleSource>) => u({ sample: partial } as Parameters<typeof engine.updateActivePatch>[0]);
   // add / remove the sample source (points at a sampled preset; C4 waveform shows it)
   const sampleOn = !!(p.sample && p.sample.level > 0);
-  const firstPreset = engine.samplePresets.find((pr) => pr.zones.length > 0)?.id || "";
+  const firstPreset = PRESETS.find((pr) => pr.zones.length > 0)?.id || "";
 
   // ── header: one instrument selector + patch bar + oct/vel/midi chips ──
   const controls = (
@@ -144,10 +145,10 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
           aria-label="instrument"
           className="cursor-pointer appearance-none rounded-[3px] border border-line2 bg-panel2 py-1.25 pr-6 pl-2.5 font-mono text-[14px] tracking-[0.03em] text-daw-text hover:border-accent focus:border-accent focus:outline-none"
         >
-          {eng.synthPatches.map((n) => (
+          {ins.patches.map((n) => (
             <option key={n} value={n} className="bg-panel2 text-daw-text">
               {n}
-              {eng.isBuiltinPatch(n) ? "" : " ·"}
+              {ins.builtin.includes(n) ? "" : " ·"}
             </option>
           ))}
         </select>
@@ -282,7 +283,7 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
                   aria-label="sample preset"
                   className="cursor-pointer appearance-none rounded-xs border border-line2 bg-panel2 py-0.75 pr-4.5 pl-1.5 font-mono text-[11.5px] text-daw-text hover:border-accent focus:outline-none"
                 >
-                  {engine.samplePresets.filter((pr) => pr.zones.length > 0).map((pr) => (
+                  {PRESETS.filter((pr) => pr.zones.length > 0).map((pr) => (
                     <option key={pr.id} value={pr.id} className="bg-panel2">
                       {pr.name}
                     </option>

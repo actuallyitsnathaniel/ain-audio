@@ -6,6 +6,7 @@ import { engine } from "../../engine";
 import { useTransport } from "../../hooks/useTransport";
 import { useArrangement } from "../../hooks/useArrangement";
 import { WAV_FORMATS, type BounceReport, type WavFormat } from "../../export-wav";
+import { useProject } from "../../hooks/useLibrary";
 
 const field =
   "h-9 w-full rounded-sm border border-line2 bg-panel2 px-2 font-mono text-[12.5px] text-daw-text placeholder:text-faint focus:border-accent focus:outline-none";
@@ -37,7 +38,7 @@ export function BounceMixPanel({
   const [note, setNote] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const tp = useTransport(); // render progress
-  const lengthSec = engine.bounceLengthSec(range);
+  const lengthSec = useProject().bounceSec[range];
 
   useEffect(() => {
     nameRef.current?.focus();
