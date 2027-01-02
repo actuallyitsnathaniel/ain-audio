@@ -34,6 +34,7 @@ const CHECKED = {
     "transportState()", "contextState()",
   ],
   lab: ["track", "buffers", "loading", "ready", "error", "duration", "levelMatch", "lmDb", "wet"],
+  session: ["audioNudges", "midiStatus", "hasMidiInput", "inputStatus", "audioPrefs", "inputDevices", "outputDevices", "audioDevicesLabeled", "calibrateStatus", "lastCalibrateMs", "supportsSinkId()", "selectedInputLabel()", "estimatedLatencyMs()", "effectiveLatencyMs()", "monitorFxLatencyMs()", "audioCapabilityReport()", "saveStatus", "saveError", "masterMeterPost"],
   mixer: ["masterVol", "limiter", "masterDevices()", "trackDevices()", "hasFxClipboard()", "fxClipboardLabel()"],
   arrangement: ["arrangement", "insertBeat", "selTrackId", "selClip", "armedChannel", "braceFocus", "timeSel", "selClips", "primaryClip()", "getArrClip()", "undoStamp", "recordStamp"],
 };

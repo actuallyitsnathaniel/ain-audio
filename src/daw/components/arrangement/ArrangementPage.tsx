@@ -11,6 +11,7 @@ import { useEngine } from "../../hooks/useEngine";
 import { useTransport } from "../../hooks/useTransport";
 import { useArrangement } from "../../hooks/useArrangement";
 import { useMixer, useTrackFx } from "../../hooks/useMixer";
+import { useSession } from "../../hooks/useSession";
 import { useEdit } from "../../hooks/useEdit";
 import { findArrClip } from "../../hooks/useArrangement";
 import type { DeepReadonly } from "../../engine/snapshot";
@@ -308,6 +309,7 @@ function TrackFxPanel({ t }: { t: DeepReadonly<ArrTrack> }) {
 
 export function ArrangementPage() {
   const eng = useEngine(["arrange", "transport", "preset", "patch", "synth", "select", "fx", "clip"]);
+  const ses = useSession();
   const tp = useTransport();
   useAinFileLaunch();
   const arr = useArrangement();
@@ -936,7 +938,7 @@ export function ArrangementPage() {
                         arming={
                           ed.armedChannel === t.id &&
                           t.kind === "audio" &&
-                          eng.inputStatus === "pending"
+                          ses.inputStatus === "pending"
                         }
                         selected={ed.selTrackId === t.id}
                         fxOpen={fxTrackId === t.id}

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { AIN_ICON } from "../../ain-pack";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useSession } from "../../hooks/useSession";
 import { useTransport } from "../../hooks/useTransport";
 import { pickAinProject } from "../../file-source";
 import { AudioPrefsPanel } from "./AudioPrefsPanel";
@@ -58,7 +59,10 @@ export function FileMenu({
   prefsOpen: boolean;
   onPrefsOpenChange: (open: boolean) => void;
 }) {
-  const eng = useEngine(["transport", "arrange"]);
+  // still needed: `engine.projectFileName()` below is read in render and stays current only by
+  // this re-render — it moves to a store with the project-file state (the last useEngine PR)
+  useEngine(["transport", "arrange"]);
+  const ses = useSession();
   const tp = useTransport();
   const [menuOpen, setMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
@@ -180,8 +184,8 @@ export function FileMenu({
 
   const ioLive =
     prefsOpen ||
-    eng.inputStatus === "live" ||
-    eng.inputStatus === "pending";
+    ses.inputStatus === "live" ||
+    ses.inputStatus === "pending";
 
   const openBounce = () => {
     setMenuOpen(false);
@@ -205,7 +209,7 @@ export function FileMenu({
         : busy === "bounce" || tp.bouncing
           ? "File · bounce…"
           : ioLive
-            ? eng.inputStatus === "pending"
+            ? ses.inputStatus === "pending"
               ? "File · I/O…"
               : "File · I/O live"
             : proj
@@ -322,11 +326,11 @@ export function FileMenu({
             >
               <span>
                 I/O Preferences…
-                {eng.inputStatus === "live"
+                {ses.inputStatus === "live"
                   ? " · live"
-                  : eng.inputStatus === "denied"
+                  : ses.inputStatus === "denied"
                     ? " · denied"
-                    : eng.inputStatus === "pending"
+                    : ses.inputStatus === "pending"
                       ? "…"
                       : ""}
               </span>
@@ -357,7 +361,7 @@ export function FileMenu({
 
         {prefsOpen && (
           <AudioPrefsPanel
-            onClose={() => onPrefsOpenChange(false)}
+            onOpenChange={onPrefsOpenChange}
             onRereadAccept={() => setRereadAccept(true)}
           />
         )}

@@ -351,6 +351,36 @@ export interface MixerView {
   master: FxDeviceState[];
   /** the FX clipboard's device label, or null when it's empty */
   clipboard: string | null;
+  /** the status strip's master meter taps post-fader (else pre) */
+  meterPost: boolean;
+}
+
+/** The audio session for render (useSession, 02-PLAN 3.4): input / output devices, prefs,
+ * latency, calibration, MIDI, the setup nudges, and the capability report WITHOUT its live
+ * metrics (UI frame time, load, heap — they drift every frame; `LiveUiMetrics` shows them). */
+export interface SessionView {
+  nudges: AudioNudge[];
+  midiStatus: string;
+  hasMidiInput: boolean;
+  inputStatus: "idle" | "pending" | "live" | "denied" | "unsupported";
+  prefs: AudioPrefs;
+  inputDevices: { deviceId: string; label: string }[];
+  outputDevices: { deviceId: string; label: string }[];
+  devicesLabeled: boolean;
+  calibrateStatus: AudioEngine["calibrateStatus"];
+  lastCalibrateMs: number | null;
+  sinkIdSupported: boolean;
+  inputLabel: string | null;
+  estimatedLatencyMs: number;
+  effectiveLatencyMs: number;
+  monitorFxLatencyMs: number;
+  report: Omit<AudioCapabilityReport, "uiFrameAvgMs" | "uiFrameLoadPct" | "heapMb">;
+}
+
+/** Autosave state for render (useSaveState). */
+export interface SaveView {
+  status: SaveStatus;
+  error: string | null;
 }
 
 export type EngineEvent =
@@ -734,7 +764,33 @@ class AudioEngine {
       limiter: { on: this.limiter.on, ceiling: this.limiter.ceiling },
       master: this.masterDevices(),
       clipboard: this.fxClipboardLabel(),
+      meterPost: this.masterMeterPost,
     };
+  }
+  sessionView(): SessionView {
+    // the report minus its live metrics: they change every frame (see SessionView)
+    const { uiFrameAvgMs: _f, uiFrameLoadPct: _l, heapMb: _h, ...report } = this.audioCapabilityReport({ live: false });
+    return {
+      nudges: structuredClone(this.audioNudges),
+      midiStatus: this.midiStatus,
+      hasMidiInput: this.hasMidiInput,
+      inputStatus: this.inputStatus,
+      prefs: { ...this.audioPrefs },
+      inputDevices: this.inputDevices.map((d) => ({ ...d })),
+      outputDevices: this.outputDevices.map((d) => ({ ...d })),
+      devicesLabeled: this.audioDevicesLabeled,
+      calibrateStatus: this.calibrateStatus,
+      lastCalibrateMs: this.lastCalibrateMs,
+      sinkIdSupported: this.supportsSinkId(),
+      inputLabel: this.selectedInputLabel(),
+      estimatedLatencyMs: this.estimatedLatencyMs(),
+      effectiveLatencyMs: this.effectiveLatencyMs(),
+      monitorFxLatencyMs: this.monitorFxLatencyMs(),
+      report: structuredClone(report),
+    };
+  }
+  saveView(): SaveView {
+    return { status: this.saveStatus, error: this.saveError ?? null };
   }
   /** One track's insert chain for render (useTrackFx): a fresh copy (trackDevices hands back
    * the LIVE saved array for a track without a strip yet). */
@@ -3189,7 +3245,10 @@ class AudioEngine {
     }
   }
 
-  audioCapabilityReport(): AudioCapabilityReport {
+  /** `live: false` builds it without the UI frame-time reading (so without the "frame pacing is
+   * struggling" recommendation): the session snapshot uses that, and `LiveUiMetrics` shows the
+   * live part. */
+  audioCapabilityReport(opts?: { live?: boolean }): AudioCapabilityReport {
     return buildCapabilityReport({
       prefs: this.audioPrefs,
       inputDevices: this.inputDevices,
@@ -3203,7 +3262,7 @@ class AudioEngine {
       hasCaptureNode: !!(this._recWorklet || this._recProc),
       estimatedLatencyMs: this.estimatedLatencyMs(),
       effectiveLatencyMs: this.effectiveLatencyMs(),
-      uiFrameAvgMs: this._uiFrameAvgMs,
+      uiFrameAvgMs: opts?.live === false ? 0 : this._uiFrameAvgMs,
     });
   }
 

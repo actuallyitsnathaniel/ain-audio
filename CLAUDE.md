@@ -87,7 +87,12 @@ The live site is **`src/daw/`**. Almost everything is there.
   Anything new that's random, timer-driven or posts to a worklet must stay deterministic offline
   (`rng.ts`, `_offline` guards, acked `postToDevice`) — `check:offline-bounce` catches it.
 - **Hooks** (`src/daw/hooks/`): `useTransport()`, `useLab()`, `useArrangement()`, `useEdit()`,
-  `useMixer()` and `useTrackFx(id)` (snapshots over `useSyncExternalStore`, `engine/snapshot.ts`).
+  `useMixer()`, `useTrackFx(id)`, `useSession()` and `useSaveState()` (snapshots over
+  `useSyncExternalStore`, `engine/snapshot.ts`). A view that reads something drifting on its own
+  (`ctx.outputLatency`, a frame-time average) uses `eventStore` — rebuilt once per event, never
+  between — because a read-every-time compare would hand React a new object on back-to-back
+  reads; values that change every frame don't go in a snapshot at all (write them to the DOM
+  from a rAF loop through `dom-write.ts`, like `LiveUiMetrics` in the prefs panel).
   A value-compared snapshot re-reads its view per subscriber per event, so **keep each view
   small**: the mixer is split (master vs one track's chain) because one view of every chain
   cost 0.9 ms a read at 99 devices, ~60 events/s while a knob turns. The arrangement is the engine's

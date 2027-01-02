@@ -1,6 +1,6 @@
 // ── AUDIO PREFS — Ableton-style panel: prefs | system (capability probe)
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   AUDIO_BUFFER_SIZES,
   INPUT_CHANNEL_MODES,
@@ -9,7 +9,8 @@ import {
   type InputChannelMode,
 } from "../../engine";
 import { shortDeviceLabel } from "../../audio-capability";
-import { useEngine } from "../../hooks/useEngine";
+import { useSession } from "../../hooks/useSession";
+import { writeText, writeStyle } from "../../dom-write";
 import { useRafLoop } from "../../hooks/useRafLoop";
 import { requestMidiEnable } from "../midi-gate-bus";
 
@@ -69,51 +70,75 @@ function ceilingMonitorLine(report: {
   return "Software monitor cannot beat an interface’s hardware direct monitor.";
 }
 
+// The capability report's live part — UI frame time / load, heap, and the "frame pacing is
+// struggling" warning — written straight to the DOM at 4 Hz (dom-write: unchanged text isn't
+// rewritten). It changes every frame, so it isn't in the session snapshot, and the panel no
+// longer re-renders itself 4 times a second to refresh it (audit U4).
+const FRAME_STRUGGLE_MS = 32; // audio-capability.ts's threshold for the same warning
+function useLiveUiMetrics() {
+  const frames = useRef<HTMLSpanElement>(null);
+  const heap = useRef<HTMLSpanElement>(null);
+  const warn = useRef<HTMLLIElement>(null);
+  const last = useRef(0);
+  useRafLoop(() => {
+    const now = performance.now();
+    if (now - last.current < 250) return;
+    last.current = now;
+    const r = engine.audioCapabilityReport();
+    writeText(frames.current, `UI frames ~${r.uiFrameAvgMs} ms (${r.uiFrameLoadPct}% load — not DSP)`);
+    writeText(heap.current, r.heapMb != null ? ` · heap ${r.heapMb} MB` : "");
+    writeStyle(warn.current, "display", r.uiFrameAvgMs > FRAME_STRUGGLE_MS ? "" : "none");
+  });
+  return { frames, heap, warn };
+}
+
 export function AudioPrefsPanel({
-  onClose,
+  onOpenChange,
   onRereadAccept,
 }: {
-  onClose: () => void;
+  /** the parent's open-state setter — stable, so the panel's lifetime hooks attach once */
+  onOpenChange: (open: boolean) => void;
   onRereadAccept?: () => void;
 }) {
-  const eng = useEngine(["transport", "clip", "midi"]);
-  const prefs = eng.audioPrefs;
-  const root = useRef<HTMLDivElement>(null);
+  const ses = useSession();
+  const prefs = ses.prefs;
   const [tab, setTab] = useState<"prefs" | "system">("prefs");
-  const [, bump] = useState(0);
   const lastSample = useRef(0);
-  const lastBump = useRef(0);
+  const { frames: framesRef, heap: heapRef, warn: warnRef } = useLiveUiMetrics();
 
-  useEffect(() => {
-    void (async () => {
-      await engine.refreshAudioDevices();
-      // If the browser already granted mic (labels present) we're done. If not,
-      // don't auto-prompt — the allow button below unlocks the real device list.
-      void engine.probePersistCodec();
-    })();
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    const onPtr = (e: PointerEvent) => {
-      const el = root.current;
+  // Everything that lasts as long as the panel is open hangs off its root element — a React 19
+  // ref callback with cleanup, not effects (audit U4): refresh the device list once on open,
+  // and close on Esc / a click outside.
+  const rootRef = useCallback(
+    (el: HTMLDivElement | null) => {
       if (!el) return;
-      const t = e.target as Node;
-      if (el.contains(t)) return;
-      if ((t as HTMLElement).closest?.("[data-audio-prefs-open]")) return;
-      if ((t as HTMLElement).closest?.("[data-file-menu]")) return;
-      if ((t as HTMLElement).closest?.("[data-audio-accept]")) return;
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPtr, true);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPtr, true);
-    };
-  }, [onClose]);
+      void (async () => {
+        await engine.refreshAudioDevices();
+        // If the browser already granted mic (labels present) we're done. If not,
+        // don't auto-prompt — the allow button below unlocks the real device list.
+        void engine.probePersistCodec();
+      })();
+      const close = () => onOpenChange(false);
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") close();
+      };
+      const onPtr = (e: PointerEvent) => {
+        const t = e.target as Node;
+        if (el.contains(t)) return;
+        if ((t as HTMLElement).closest?.("[data-audio-prefs-open]")) return;
+        if ((t as HTMLElement).closest?.("[data-file-menu]")) return;
+        if ((t as HTMLElement).closest?.("[data-audio-accept]")) return;
+        close();
+      };
+      window.addEventListener("keydown", onKey);
+      window.addEventListener("pointerdown", onPtr, true);
+      return () => {
+        window.removeEventListener("keydown", onKey);
+        window.removeEventListener("pointerdown", onPtr, true);
+      };
+    },
+    [onOpenChange],
+  );
 
   useRafLoop(() => {
     const now = performance.now();
@@ -124,19 +149,15 @@ export function AudioPrefsPanel({
     const dt = now - lastSample.current;
     lastSample.current = now;
     engine.sampleUiFrame(dt);
-    if (tab === "system" && now - lastBump.current > 250) {
-      lastBump.current = now;
-      bump((x) => x + 1);
-    }
   });
 
-  const est = eng.estimatedLatencyMs();
-  const eff = eng.effectiveLatencyMs();
-  const report = eng.audioCapabilityReport();
+  const est = ses.estimatedLatencyMs;
+  const eff = ses.effectiveLatencyMs;
+  const report = ses.report;
 
   return (
     <div
-      ref={root}
+      ref={rootRef}
       role="dialog"
       aria-label="audio preferences"
       className="absolute top-[calc(100%+6px)] left-0 z-40 w-[min(340px,calc(100vw-24px))] rounded-sm border border-line bg-[#0e0e12] p-3 shadow-[0_12px_40px_rgba(0,0,0,0.55)]"
@@ -158,27 +179,27 @@ export function AudioPrefsPanel({
             system
           </button>
         </div>
-        <span className={cap}>{STATUS[eng.inputStatus] || eng.inputStatus}</span>
+        <span className={cap}>{STATUS[ses.inputStatus] || ses.inputStatus}</span>
       </div>
 
       {tab === "prefs" ? (
         <>
-          {!eng.audioDevicesLabeled && eng.inputStatus !== "unsupported" && (
+          {!ses.devicesLabeled && ses.inputStatus !== "unsupported" && (
             <div className="mb-2.5 flex flex-col gap-1">
               <button
                 type="button"
                 className={
                   ctl +
                   "px-2.5 " +
-                  onOff(eng.inputStatus === "live" || eng.inputStatus === "pending")
+                  onOff(ses.inputStatus === "live" || ses.inputStatus === "pending")
                 }
-                disabled={eng.inputStatus === "pending"}
+                disabled={ses.inputStatus === "pending"}
                 onClick={() => void engine.unlockAudioDevices()}
                 title="Browser needs microphone permission before it will name USB interfaces / built-in mics"
               >
-                {eng.inputStatus === "pending"
+                {ses.inputStatus === "pending"
                   ? "allowing mic…"
-                  : eng.inputStatus === "denied"
+                  : ses.inputStatus === "denied"
                     ? "mic denied — retry allow"
                     : "allow mic to list devices…"}
               </button>
@@ -203,20 +224,20 @@ export function AudioPrefsPanel({
             >
               <option value="">Default</option>
               {prefs.inputDeviceId &&
-                !eng.inputDevices.some(
+                !ses.inputDevices.some(
                   (d) => d.deviceId === prefs.inputDeviceId,
                 ) && (
                   <option value={prefs.inputDeviceId}>
                     saved device — allow mic to resolve
                   </option>
                 )}
-              {eng.inputDevices.map((d) => (
+              {ses.inputDevices.map((d) => (
                 <option key={d.deviceId} value={d.deviceId}>
                   {d.label}
                 </option>
               ))}
             </select>
-            {eng.audioDevicesLabeled && eng.inputDevices.length === 0 && (
+            {ses.devicesLabeled && ses.inputDevices.length === 0 && (
               <span className={cap}>no audio inputs reported by the browser</span>
             )}
           </label>
@@ -226,34 +247,34 @@ export function AudioPrefsPanel({
             <select
               className={field}
               value={prefs.outputDeviceId || ""}
-              disabled={!eng.supportsSinkId()}
+              disabled={!ses.sinkIdSupported}
               onChange={(e) =>
                 engine.setAudioPrefs({
                   outputDeviceId: e.target.value || null,
                 })
               }
               title={
-                eng.supportsSinkId()
+                ses.sinkIdSupported
                   ? "audio output device (AudioContext.setSinkId)"
                   : "setSinkId not supported in this browser — system default only"
               }
             >
               <option value="">Default</option>
               {prefs.outputDeviceId &&
-                !eng.outputDevices.some(
+                !ses.outputDevices.some(
                   (d) => d.deviceId === prefs.outputDeviceId,
                 ) && (
                   <option value={prefs.outputDeviceId}>
                     saved device — allow mic to resolve
                   </option>
                 )}
-              {eng.outputDevices.map((d) => (
+              {ses.outputDevices.map((d) => (
                 <option key={d.deviceId} value={d.deviceId}>
                   {d.label}
                 </option>
               ))}
             </select>
-            {!eng.supportsSinkId() && (
+            {!ses.sinkIdSupported && (
               <span className={cap}>
                 this browser can’t pick an output sink — system default
               </span>
@@ -268,20 +289,20 @@ export function AudioPrefsPanel({
                 className={
                   ctl +
                   "flex-1 px-2.5 " +
-                  onOff(eng.hasMidiInput)
+                  onOff(ses.hasMidiInput)
                 }
                 onClick={() => requestMidiEnable()}
                 title="Connect a hardware MIDI keyboard / controller (Web MIDI)"
               >
-                {eng.midiStatus === "idle"
+                {ses.midiStatus === "idle"
                   ? "connect MIDI…"
-                  : eng.midiStatus === "unsupported"
+                  : ses.midiStatus === "unsupported"
                     ? "MIDI unsupported"
-                    : eng.midiStatus === "denied"
+                    : ses.midiStatus === "denied"
                       ? "MIDI denied — retry"
-                      : eng.midiStatus === "no device"
+                      : ses.midiStatus === "no device"
                         ? "no device — retry"
-                        : eng.midiStatus}
+                        : ses.midiStatus}
               </button>
               <button
                 type="button"
@@ -404,7 +425,7 @@ export function AudioPrefsPanel({
               <button
                 type="button"
                 className={ctl + "px-2.5 " + idle}
-                disabled={eng.calibrateStatus === "running"}
+                disabled={ses.calibrateStatus === "running"}
                 onClick={() => void engine.calibrateLatency()}
                 title="play a click — clap (or peak) against it to measure round-trip → sets manual ms"
               >
@@ -413,14 +434,14 @@ export function AudioPrefsPanel({
             </div>
             <span className={cap}>
               takes shift earlier by ~{eff} ms · USB/OS buffers not included
-              {eng.calibrateStatus !== "idle" && CALIB[eng.calibrateStatus]
-                ? ` · ${CALIB[eng.calibrateStatus]}${
-                    eng.calibrateStatus === "done" && eng.lastCalibrateMs != null
-                      ? ` ${eng.lastCalibrateMs} ms`
+              {ses.calibrateStatus !== "idle" && CALIB[ses.calibrateStatus]
+                ? ` · ${CALIB[ses.calibrateStatus]}${
+                    ses.calibrateStatus === "done" && ses.lastCalibrateMs != null
+                      ? ` ${ses.lastCalibrateMs} ms`
                       : ""
                   }`
-                : eng.lastCalibrateMs != null
-                  ? ` · last calibrate ${eng.lastCalibrateMs} ms`
+                : ses.lastCalibrateMs != null
+                  ? ` · last calibrate ${ses.lastCalibrateMs} ms`
                   : ""}
             </span>
           </div>
@@ -449,7 +470,7 @@ export function AudioPrefsPanel({
               <button
                 type="button"
                 className={ctl + "px-2 " + idle}
-                onClick={onClose}
+                onClick={() => onOpenChange(false)}
                 title="close"
               >
                 ✕
@@ -458,24 +479,24 @@ export function AudioPrefsPanel({
             <span className={cap}>
               speakers can feedback — prefer headphones ·{" "}
               {prefs.monitorFx
-                ? `through the track's fx, not master (+${engine.monitorFxLatencyMs()} ms) · records dry`
+                ? `through the track's fx, not master (+${ses.monitorFxLatencyMs} ms) · records dry`
                 : "bypasses FX/limiter"}
             </span>
           </div>
         </>
       ) : (
         <div className="flex flex-col gap-2.5">
-          {!eng.audioDevicesLabeled && eng.inputStatus !== "unsupported" && (
+          {!ses.devicesLabeled && ses.inputStatus !== "unsupported" && (
             <button
               type="button"
               className={ctl + "px-2.5 " + idle}
-              disabled={eng.inputStatus === "pending"}
+              disabled={ses.inputStatus === "pending"}
               onClick={() => void engine.unlockAudioDevices()}
               title="Unlock enumerateDevices labels via getUserMedia"
             >
-              {eng.inputStatus === "pending"
+              {ses.inputStatus === "pending"
                 ? "allowing mic…"
-                : eng.inputStatus === "denied"
+                : ses.inputStatus === "denied"
                   ? "mic denied — retry allow"
                   : "allow mic to list devices…"}
             </button>
@@ -516,14 +537,14 @@ export function AudioPrefsPanel({
               capture{" "}
               <span className="text-daw-text">{report.capturePath}</span>
               {" · "}~{report.effectiveLatencyMs} ms comp
-              {" · "}UI frames ~{report.uiFrameAvgMs} ms (
-              {report.uiFrameLoadPct}% load — not DSP)
+              {" · "}
+              <span ref={framesRef}>UI frames …</span>
             </div>
             {(report.baseLatencyMs != null || report.outputLatencyMs != null) && (
               <div className="mt-1 text-faint">
                 ctx base {report.baseLatencyMs ?? "—"} ms · out{" "}
                 {report.outputLatencyMs ?? "—"} ms
-                {report.heapMb != null ? ` · heap ${report.heapMb} MB` : ""}
+                <span ref={heapRef} />
               </div>
             )}
           </div>
@@ -553,6 +574,10 @@ export function AudioPrefsPanel({
                   · {line}
                 </li>
               ))}
+              {/* the live-metric recommendation: shown / hidden by useLiveUiMetrics, not React */}
+              <li ref={warnRef} style={{ display: "none" }} className="font-mono text-[12px] leading-snug text-dim">
+                · UI frame pacing is struggling (not the same as audio DSP load). Close other tabs or simplify the session if playback stutters.
+              </li>
             </ul>
           </div>
 
@@ -560,7 +585,7 @@ export function AudioPrefsPanel({
             <button
               type="button"
               className={ctl + "px-2.5 " + idle}
-              disabled={eng.calibrateStatus === "running"}
+              disabled={ses.calibrateStatus === "running"}
               onClick={() => void engine.calibrateLatency()}
               title="play a click — clap against it to measure latency → manual ms"
             >
@@ -578,22 +603,22 @@ export function AudioPrefsPanel({
             <button
               type="button"
               className={ctl + "ml-auto px-2 " + idle}
-              onClick={onClose}
+              onClick={() => onOpenChange(false)}
               title="close"
             >
               ✕
             </button>
           </div>
-          {(eng.calibrateStatus !== "idle" || eng.lastCalibrateMs != null) && (
+          {(ses.calibrateStatus !== "idle" || ses.lastCalibrateMs != null) && (
             <span className={cap}>
-              {eng.calibrateStatus !== "idle" && CALIB[eng.calibrateStatus]
-                ? `${CALIB[eng.calibrateStatus]}${
-                    eng.calibrateStatus === "done" && eng.lastCalibrateMs != null
-                      ? ` ${eng.lastCalibrateMs} ms`
+              {ses.calibrateStatus !== "idle" && CALIB[ses.calibrateStatus]
+                ? `${CALIB[ses.calibrateStatus]}${
+                    ses.calibrateStatus === "done" && ses.lastCalibrateMs != null
+                      ? ` ${ses.lastCalibrateMs} ms`
                       : ""
                   }`
-                : eng.lastCalibrateMs != null
-                  ? `last calibrate ${eng.lastCalibrateMs} ms`
+                : ses.lastCalibrateMs != null
+                  ? `last calibrate ${ses.lastCalibrateMs} ms`
                   : ""}
             </span>
           )}

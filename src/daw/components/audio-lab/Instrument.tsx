@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { engine } from "../../engine";
 import { useEngine } from "../../hooks/useEngine";
+import { useSession } from "../../hooks/useSession";
 import { Knob } from "../Knob";
 import { LabPanel } from "./LabPanel";
 import { PresetKeyboard } from "../preset-lab";
@@ -57,10 +58,11 @@ const TABS = [
 
 export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boolean } = {}) {
   const eng = useEngine(["patch", "synth", "preset", "midi", "transport"]);
+  const ses = useSession();
   const id = eng.synthPatch;
   const p: SynthPatch = eng.currentPatch();
   const builtin = eng.isBuiltinPatch(id);
-  const midiStatus = eng.midiStatus;
+  const midiStatus = ses.midiStatus;
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"sources" | "filter" | "amp" | "lfo" | "voices">("sources");
 
@@ -124,7 +126,7 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
     phase: 0,
   };
   const uv = (patch: Partial<NonNullable<SynthPatch["voices"]>>) => u({ voices: { ...vc, ...patch } } as Parameters<typeof engine.updateActivePatch>[0]);
-  const humanizeOn = eng.audioPrefs.voiceHumanize;
+  const humanizeOn = ses.prefs.voiceHumanize;
   // partial merge of the (guaranteed-present) sample source — deepMerge keeps the rest.
   // `sample?` on SynthPatch defeats DeepPartial's object-narrowing, so cast the shape.
   const us = (partial: Partial<import("../../data/patches").SampleSource>) => u({ sample: partial } as Parameters<typeof engine.updateActivePatch>[0]);
@@ -200,7 +202,7 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
           onClick={() => requestMidiEnable()}
           className={
             "rounded-[3px] border px-2 py-1 font-mono text-[13px] tracking-wider whitespace-nowrap transition-colors " +
-            (eng.hasMidiInput
+            (ses.hasMidiInput
               ? "border-[color-mix(in_srgb,var(--accent)_50%,transparent)] text-accent"
               : midiStatus === "idle"
                 ? "border-line text-faint hover:border-accent hover:text-accent"
