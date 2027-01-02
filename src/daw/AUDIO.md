@@ -843,11 +843,17 @@ stops oscs + sub + noise + **sampleSrc** + all LFOs. A voice is ≤ ~14 nodes (b
 - **Patch store** — `engine.patches` = `BUILTIN_PATCHES` (glass pad / neon pluck / sub bass) merged over
   user patches (`localStorage["ain-synth-patches"]`), **plus one seeded patch per sampled preset**
   (`seedPresetPatches`, keyed by preset name, `patchFromPreset` → sample source on). `engine.synthPatches`
-  (the keys) is the **single unified instrument list** used everywhere. `resolvePatch(id)` accepts a patch
-  key OR a legacy raw preset id (resolves to the seeded name-patch); `warmPatch`/`warmPreset` pre-decode
-  zones. API (all emit `patch`): `updateActivePatch(deepPartial)` (live edit, latched per next note),
-  `saveUserPatch`, `deleteUserPatch`, `revertPatch`, `isBuiltinPatch`. Built-ins edit live but never persist.
-- **INSTRUMENT panel** — [components/audio-lab/Instrument.tsx](components/audio-lab/Instrument.tsx) merges
+  (the keys) is the **single unified instrument list** used everywhere. `patchKey(id)` maps a patch
+  key OR a legacy raw preset id to a key (the seeded name-patch); `resolvePatch` and `trackPatchView` go
+  through it. `warmPatch`/`warmPreset` pre-decode zones. API (all emit `patch`), every edit BY KEY:
+  `updatePatch(key, deepPartial)` (live edit, latched per next note), `savePatchAs(from, name)` (same
+  name = save in place), `deleteUserPatch` (every MIDI track on it → the factory fallback),
+  `revertPatch`, `isBuiltinPatch`. Built-ins edit live but never persist. The global `synthPatch`
+  (`setSynthPatch`) is only the Audio-Lab demo voice outside the studio; in the studio every voice
+  resolves from its track's `presetId`.
+- **INSTRUMENT panel** — shows and edits ONE track's patch: `<Instrument trackId>` (the studio's target:
+  armed → selected clip's track → focused track) reads `useTrackPatch(trackId)`; picking, save-as and
+  delete repoint the track in their handlers — no effect syncs a global patch back. [components/audio-lab/Instrument.tsx](components/audio-lab/Instrument.tsx) merges
   the old PRESET LAB + SYNTH into one panel: instrument selector (`synthPatches`) + patch bar + on-screen
   `PresetKeyboard` + a **tabbed dashboard** (SOURCES / FILTER / AMP / LFO). Live visuals:
   [EnvGraph](components/audio-lab/EnvGraph.tsx) (ADSR curve, on AMP + FILTER tabs),

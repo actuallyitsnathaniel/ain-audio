@@ -11,6 +11,12 @@
  *   C) audio clip editor: that sample as a clip — the editor shows its length from the snapshot
  *   D) drum clip: the step grid and lane editor render, and clicking through the lanes works
  *   E) bounce panel: opens from the File menu and shows a length from the project snapshot
+ *   F) instrument target (audit U4): the panel shows and edits the TARGET track's patch (armed →
+ *      selected clip's track → focused track) — knobs touch only that patch; disarming while
+ *      selecting another track leaves both tracks' patches alone; picking sets only the target (the old sync effects' race
+ *      overwrote the disarmed track); save-as repoints the target; delete moves EVERY track on
+ *      the deleted patch to the factory fallback; a legacy preset id shows as its patch key;
+ *      an audio-track focus with nothing armed shows no panel and writes nothing
  *
  *   npm run dev   # then:
  *   node scripts/studio-panels.check.mjs [--base=http://127.0.0.1:3000]
@@ -49,7 +55,8 @@ const midiTid = await page.evaluate(() => {
 });
 await page.waitForTimeout(400);
 {
-  const before = await page.evaluate(() => JSON.stringify(window.__ainEngine.currentPatch()));
+  const trackPatch = (id) => page.evaluate((id) => JSON.stringify(window.__ainEngine.trackPatchView(id)?.patch ?? null), id);
+  const before = await trackPatch(midiTid);
   const knobs = page.locator('svg[style*="ns-resize"]');
   const n = await knobs.count();
   let dragged = 0;
@@ -63,8 +70,8 @@ await page.waitForTimeout(400);
     dragged++;
   }
   await page.waitForTimeout(200);
-  const after = await page.evaluate(() => JSON.stringify(window.__ainEngine.currentPatch()));
-  ok(dragged >= 6 && before !== after, `A: instrument — ${dragged} knobs dragged, the engine's patch changed`);
+  const after = await trackPatch(midiTid);
+  ok(dragged >= 6 && before !== "null" && before !== after, `A: instrument — ${dragged} knobs dragged, the track's patch changed`);
   // the editor shows the engine's value after a change from code (the instrument snapshot)
   const shows = await page.evaluate(async () => {
     const e = window.__ainEngine;
@@ -169,6 +176,87 @@ const bounceLen = await page.evaluate(() => {
 });
 ok(bounceLen.open, `E: the bounce panel opens from the File menu` + (bounceLen.m ? ` (${bounceLen.m})` : ""));
 await page.keyboard.press("Escape");
+
+// F — the instrument target
+{
+  const panelPicker = () => page.evaluate(() => [...document.querySelectorAll('select[aria-label="instrument"]')].find((s) => getComputedStyle(s).fontSize === "14px")?.value ?? null);
+  const presets = () => page.evaluate(() => Object.fromEntries(window.__ainEngine.arrangement.tracks.filter((t) => t.name.startsWith("pf-")).map((t) => [t.name, t.presetId])));
+  const patchJson = (key) => page.evaluate((k) => JSON.stringify(window.__ainEngine.patches[k] ?? null), key);
+  const knob = async () => {
+    const top = await page.evaluate(() => [...document.querySelectorAll('select[aria-label="instrument"]')].find((s) => getComputedStyle(s).fontSize === "14px")?.getBoundingClientRect().y ?? 1e9);
+    const ks = page.locator('svg[style*="ns-resize"]');
+    for (let i = 0, n = await ks.count(); i < n; i++) {
+      const b = await ks.nth(i).boundingBox();
+      if (!b || b.width < 4 || b.y < top || b.y > 940) continue;
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 20, { steps: 3 });
+      await page.mouse.up();
+      await page.waitForTimeout(150);
+      return true;
+    }
+    return false;
+  };
+  const names = await page.evaluate(() => window.__ainEngine.synthPatches);
+  const [X, Y] = [names[1], names[2]];
+  const ids = await page.evaluate(([X, Y]) => {
+    const e = window.__ainEngine;
+    const mk = (n, p) => { const t = e.addTrack("midi", n); e.setTrackPreset(t.id, p); return t.id; };
+    const audio = e.addTrack("audio", "pf-audio").id;
+    return { A: mk("pf-A", X), B: mk("pf-B", Y), C: mk("pf-C", X), audio };
+  }, [X, Y]);
+  await page.evaluate(({ A, B }) => { const e = window.__ainEngine; e.selectTrack(A); e.armChannel(B); }, ids);
+  await page.waitForTimeout(300);
+  ok((await panelPicker()) === Y, `F: armed B — the panel shows B's patch (${await panelPicker()})`);
+  const [x0, y0] = [await patchJson(X), await patchJson(Y)];
+  const turned = await knob();
+  ok(turned && (await patchJson(Y)) !== y0 && (await patchJson(X)) === x0, "F: a knob edits B's patch only");
+
+  // picking in the panel sets the target's preset (and nothing else)
+  const Z = names[3];
+  await page.locator('select[aria-label="instrument"]').filter({ has: page.locator(`option[value="${Z}"]`) }).last().selectOption(Z);
+  await page.waitForTimeout(300);
+  let pr = await presets();
+  ok(pr["pf-B"] === Z && pr["pf-A"] === X && (await panelPicker()) === Z, `F: picking ${Z} in the panel sets B only`);
+  await page.evaluate(([{ B }, Y]) => window.__ainEngine.setTrackPreset(B, Y), [ids, Y]);
+
+  await page.evaluate(({ A }) => { const e = window.__ainEngine; e.armChannel(null); e.selectTrack(A); }, ids);
+  await page.waitForTimeout(300);
+  pr = await presets();
+  ok(pr["pf-A"] === X && pr["pf-B"] === Y && (await panelPicker()) === X, `F: disarm + select A — both presets kept, the panel follows A (${JSON.stringify(pr)})`);
+
+  await page.evaluate(({ B }) => window.__ainEngine.armChannel(B), ids);
+  await page.waitForTimeout(300);
+  await page.locator("button", { hasText: /^save as$/ }).first().click();
+  await page.waitForTimeout(150);
+  await page.keyboard.type("pf-mine");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  pr = await presets();
+  ok(pr["pf-B"] === "pf-mine" && pr["pf-A"] === X && (await patchJson("pf-mine")) === (await patchJson(Y)) && (await panelPicker()) === "pf-mine", "F: save as — a copy of B's sound, B repointed, A untouched");
+
+  await page.evaluate(({ C }) => window.__ainEngine.setTrackPreset(C, "pf-mine"), ids);
+  await page.locator("button", { hasText: /^delete$/ }).first().click();
+  await page.waitForTimeout(300);
+  const fallback = await page.evaluate(() => window.__ainEngine.synthPatches[0]);
+  pr = await presets();
+  ok(pr["pf-B"] === fallback && pr["pf-C"] === fallback && pr["pf-A"] === X && (await patchJson("pf-mine")) === "null", `F: delete — every track on it moves to ${fallback} (${JSON.stringify(pr)})`);
+
+  const legacy = await page.evaluate(() => { const p = window.__ainEngine.samplePresets.find((p) => p.zones.length > 0); return p ? { id: p.id, name: p.name } : null; });
+  if (legacy && legacy.id !== legacy.name) {
+    await page.evaluate(([{ C }, id]) => { const e = window.__ainEngine; e.armChannel(null); e.setTrackPreset(C, id); e.selectTrack(C); }, [ids, legacy.id]);
+    await page.waitForTimeout(300);
+    const l0 = await patchJson(legacy.name);
+    await knob();
+    ok((await panelPicker()) === legacy.name && (await patchJson(legacy.name)) !== l0, `F: legacy preset id ${legacy.id} → shows and edits "${legacy.name}"`);
+  }
+
+  const before = await presets();
+  await page.evaluate(({ audio }) => { const e = window.__ainEngine; e.armChannel(null); e.selectTrack(audio); }, ids);
+  await page.waitForTimeout(300);
+  ok((await panelPicker()) === null && JSON.stringify(await presets()) === JSON.stringify(before), "F: audio track focused, nothing armed — no panel, no preset writes");
+  await page.evaluate((ids) => Object.values(ids).forEach((id) => window.__ainEngine.removeTrack(id)), ids);
+}
 
 ok(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
 await browser.close();
