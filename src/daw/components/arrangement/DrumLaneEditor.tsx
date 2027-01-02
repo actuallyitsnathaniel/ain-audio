@@ -2,7 +2,7 @@
 // Docked under the drum grid; always bound to selectedLaneId (no second picker).
 // Waveform + EnvGraph + FilterGraph mirror the Instrument sample/filter/amp tabs.
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import type { PointerEvent as ReactPointerEvent, DragEvent as ReactDragEvent } from "react";
 import { engine } from "../../engine";
 import { useRafLoop } from "../../hooks/useRafLoop";
@@ -46,12 +46,10 @@ const fmtHz = (v: number) =>
 export function DrumLaneEditor({
   kitId,
   laneId,
-  onLaneId,
   onKitId,
 }: {
   kitId: string;
   laneId: string;
-  onLaneId?: (id: string) => void;
   /** When a builtin kit is promoted, parent updates clip.pattern.kitId. */
   onKitId?: (id: string) => void;
 }) {
@@ -59,12 +57,8 @@ export function DrumLaneEditor({
   const kit = findKit(kitId);
   const lane = kit.lanes.find((l) => l.id === laneId) ?? kit.lanes[0];
   const fileRef = useRef<HTMLInputElement>(null);
-  const resolvedId = lane?.id;
-
-  // keep selection valid when kit lanes change
-  useEffect(() => {
-    if (resolvedId && resolvedId !== laneId) onLaneId?.(resolvedId);
-  }, [resolvedId, laneId, onLaneId]);
+  // the parent passes a lane that exists in this kit (ClipEditor derives it during render); the
+  // fallback to the first lane is just a guard — no effect pushes a correction back up (U4)
 
   if (!lane) return null;
 
@@ -976,10 +970,8 @@ function LaneWave({
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drag = useRef<null | "a" | "b">(null);
-  const live = useRef({ a, b });
-  useEffect(() => {
-    live.current = { a, b };
-  }, [a, b]);
+  // the draw loop and the pointer handlers read `a` / `b` straight from props: useRafLoop calls
+  // the latest callback, and handlers are this render's — no effect-synced "latest" ref (U4)
 
   useRafLoop(() => {
     const cv = ref.current;
@@ -1011,7 +1003,7 @@ function LaneWave({
       g.textAlign = "left";
       return;
     }
-    const { a: la, b: lb } = live.current;
+    const la = a, lb = b;
 
     g.fillStyle = "#5a6f78";
     const bw = w / peaks.length;
@@ -1052,14 +1044,14 @@ function LaneWave({
   };
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const f = frac(e);
-    const { a: la, b: lb } = live.current;
+    const la = a, lb = b;
     drag.current = Math.abs(f - la) <= Math.abs(f - lb) ? "a" : "b";
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const move = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!drag.current) return;
     const f = frac(e);
-    const { a: la, b: lb } = live.current;
+    const la = a, lb = b;
     if (drag.current === "a") onTrim(Math.min(f, lb - 0.01), lb);
     else onTrim(la, Math.max(f, la + 0.01));
   };

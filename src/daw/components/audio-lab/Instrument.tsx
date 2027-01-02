@@ -4,7 +4,7 @@
 // including a SAMPLE source section (loop/one-shot + level + the C4 waveform) since a
 // sample is now just another oscillator into the shared filter → amp spine.
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { engine } from "../../engine";
 import { useInstrument } from "../../hooks/useInstrument";
 import { PRESETS } from "../../data/presets";
@@ -13,7 +13,7 @@ import { Knob } from "../Knob";
 import { LabPanel } from "./LabPanel";
 import { PresetKeyboard } from "../preset-lab";
 import { requestMidiEnable } from "../midi-gate-bus";
-import { WAVES, WAVE_GLYPH, fmtSec, lfoDepthMax, PL_KEYMAP } from "./synth-ui";
+import { WAVES, WAVE_GLYPH, fmtSec, lfoDepthMax } from "./synth-ui";
 import { SampleWave } from "./SampleWave";
 import { EnvGraph } from "./EnvGraph";
 import { FilterGraph } from "./FilterGraph";
@@ -57,7 +57,7 @@ const TABS = [
   { id: "voices", label: "VOICES" },
 ] as const;
 
-export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boolean } = {}) {
+export function Instrument() {
   const ins = useInstrument();
   const ses = useSession();
   const id = ins.patchId;
@@ -67,53 +67,10 @@ export function Instrument({ enableTypingKeys = true }: { enableTypingKeys?: boo
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"sources" | "filter" | "amp" | "lfo" | "voices">("sources");
 
-  // computer-keyboard state (Ableton convention): Z/X octave, C/V velocity.
-  // Studio ArrangementPage owns typing keys when `enableTypingKeys` is false (M toggle)
-  // — then oct/vel chips read engine.midiOctave / midiVel instead.
-  const [localOctave, setLocalOctave] = useState(0);
-  const [localVel, setLocalVel] = useState(0.85);
-  const octaveRef = useRef(0);
-  const velRef = useRef(0.85);
-  const octave = enableTypingKeys ? localOctave : ins.octave;
-  const vel = enableTypingKeys ? localVel : ins.vel;
-  useEffect(() => {
-    octaveRef.current = octave;
-    velRef.current = vel;
-  }, [octave, vel]);
-  useEffect(() => {
-    if (!enableTypingKeys) return;
-    const held: Record<string, number> = {};
-    const dn = (e: KeyboardEvent) => {
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement;
-      const tag = (target.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || target.isContentEditable) return;
-      const key = e.key.toLowerCase();
-      if (key === "z") return setLocalOctave((o) => Math.max(-3, o - 1));
-      if (key === "x") return setLocalOctave((o) => Math.min(3, o + 1));
-      if (key === "c") return setLocalVel((v) => Math.max(0.1, Math.round((v - 0.1) * 100) / 100));
-      if (key === "v") return setLocalVel((v) => Math.min(1, Math.round((v + 0.1) * 100) / 100));
-      const base = PL_KEYMAP[key];
-      if (base !== undefined && held[key] === undefined) {
-        const m = base + octaveRef.current * 12;
-        held[key] = m;
-        engine.noteOn(m, velRef.current);
-      }
-    };
-    const up = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase();
-      if (held[key] !== undefined) {
-        engine.noteOff(held[key]);
-        delete held[key];
-      }
-    };
-    window.addEventListener("keydown", dn);
-    window.addEventListener("keyup", up);
-    return () => {
-      window.removeEventListener("keydown", dn);
-      window.removeEventListener("keyup", up);
-    };
-  }, [enableTypingKeys]);
+  // the computer keyboard (Z/X octave, C/V velocity, the letter row) is the studio's — see
+  // ArrangementPage; this panel just shows its octave / velocity
+  const octave = ins.octave;
+  const vel = ins.vel;
 
   const u = (partial: Parameters<typeof engine.updateActivePatch>[0]) => engine.updateActivePatch(partial);
   // voicing (poly/mono + unison): read with UX-friendly defaults so raising the voices

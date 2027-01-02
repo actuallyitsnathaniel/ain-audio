@@ -45,7 +45,11 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
   const lib = useLibrary();
   const [view, setView] = useState<"seq" | "roll">("seq");
   const kit = findKit(pat.kitId);
-  const [laneId, setLaneId] = useState(kit.lanes[0]?.id ?? "kick");
+  const [pickedLane, setLaneId] = useState(kit.lanes[0]?.id ?? "kick");
+  // the lane shown: the picked one if this kit has it, else the kit's first — derived here,
+  // during render, for both the step grid and the lane editor (the editor used to push a
+  // correction back up from an effect, audit U4)
+  const laneId = kit.lanes.some((l) => l.id === pickedLane) ? pickedLane : (kit.lanes[0]?.id ?? pickedLane);
   // sequence-view pattern: derive from notes when they're the truth, else the raw pattern
   const gridPat = notes ? { ...pat, ...notesToPattern(notes, kit, pat.steps) } : pat;
   // grid edit → reconcile against existing notes so off-grid/held detail on untouched
@@ -164,7 +168,6 @@ function DrumClipView({ trackId, clipId, pat, notes, startBeat, swing, stamp }: 
       <DrumLaneEditor
         kitId={pat.kitId || kit.id}
         laneId={laneId}
-        onLaneId={setLaneId}
         onKitId={(id) =>
           engine.setClipContent(trackId, clipId, {
             kind: "drum",
