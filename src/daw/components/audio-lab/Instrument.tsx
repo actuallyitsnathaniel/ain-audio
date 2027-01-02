@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { engine } from "../../engine";
-import { useInstrument } from "../../hooks/useInstrument";
+import { useInstrument, useTrackPatch } from "../../hooks/useInstrument";
 import { PRESETS } from "../../data/presets";
 import { useSession } from "../../hooks/useSession";
 import { Knob } from "../Knob";
@@ -57,12 +57,18 @@ const TABS = [
   { id: "voices", label: "VOICES" },
 ] as const;
 
-export function Instrument() {
+// The panel shows and edits ONE MIDI track's patch — the studio's instrument target (armed →
+// selected clip's track → focused track). Every write goes to that patch by key, and picking,
+// save-as and delete repoint the track in the same handler: nothing to sync back afterwards.
+export function Instrument({ trackId }: { trackId: string }) {
+  const tp = useTrackPatch(trackId);
+  if (!tp) return null;
+  return <InstrumentPanel trackId={trackId} id={tp.key} p={tp.patch} builtin={tp.builtin} />;
+}
+
+function InstrumentPanel({ trackId, id, p, builtin }: { trackId: string; id: string; p: SynthPatch; builtin: boolean }) {
   const ins = useInstrument();
   const ses = useSession();
-  const id = ins.patchId;
-  const p: SynthPatch = ins.current;
-  const builtin = ins.builtin.includes(id);
   const midiStatus = ses.midiStatus;
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"sources" | "filter" | "amp" | "lfo" | "voices">("sources");
@@ -72,7 +78,8 @@ export function Instrument() {
   const octave = ins.octave;
   const vel = ins.vel;
 
-  const u = (partial: Parameters<typeof engine.updateActivePatch>[0]) => engine.updateActivePatch(partial);
+  type Partial_ = Parameters<typeof engine.updatePatch>[1];
+  const u = (partial: Partial_) => engine.updatePatch(id, partial);
   // voicing (poly/mono + unison): read with UX-friendly defaults so raising the voices
   // knob on an old patch gets a musical detune/width; ALWAYS write the full object
   // (deepMerge over an absent `voices` would store a partial otherwise).
@@ -83,11 +90,11 @@ export function Instrument() {
     width: 0.6,
     phase: 0,
   };
-  const uv = (patch: Partial<NonNullable<SynthPatch["voices"]>>) => u({ voices: { ...vc, ...patch } } as Parameters<typeof engine.updateActivePatch>[0]);
+  const uv = (patch: Partial<NonNullable<SynthPatch["voices"]>>) => u({ voices: { ...vc, ...patch } } as Partial_);
   const humanizeOn = ses.prefs.voiceHumanize;
   // partial merge of the (guaranteed-present) sample source — deepMerge keeps the rest.
   // `sample?` on SynthPatch defeats DeepPartial's object-narrowing, so cast the shape.
-  const us = (partial: Partial<import("../../data/patches").SampleSource>) => u({ sample: partial } as Parameters<typeof engine.updateActivePatch>[0]);
+  const us = (partial: Partial<import("../../data/patches").SampleSource>) => u({ sample: partial } as Partial_);
   // add / remove the sample source (points at a sampled preset; C4 waveform shows it)
   const sampleOn = !!(p.sample && p.sample.level > 0);
   const firstPreset = PRESETS.find((pr) => pr.zones.length > 0)?.id || "";
@@ -98,7 +105,7 @@ export function Instrument() {
       <span className="relative inline-flex items-center">
         <select
           value={id}
-          onChange={(e) => engine.setSynthPatch(e.target.value)}
+          onChange={(e) => engine.setTrackPreset(trackId, e.target.value)}
           aria-label="instrument"
           className="cursor-pointer appearance-none rounded-[3px] border border-line2 bg-panel2 py-1.25 pr-6 pl-2.5 font-mono text-[14px] tracking-[0.03em] text-daw-text hover:border-accent focus:border-accent focus:outline-none"
         >
@@ -118,7 +125,8 @@ export function Instrument() {
           autoFocus
           placeholder="patch name"
           onBlur={(e) => {
-            if (e.target.value.trim()) engine.saveUserPatch(e.target.value);
+            const name = e.target.value.trim();
+            if (name && engine.savePatchAs(id, name)) engine.setTrackPreset(trackId, name);
             setSaving(false);
           }}
           onKeyDown={(e) => {
@@ -130,7 +138,7 @@ export function Instrument() {
       ) : (
         <span className="flex items-center gap-1.5">
           {!builtin && (
-            <button onClick={() => engine.saveUserPatch(id)} title="save changes" className="rounded-[3px] border border-line px-2.25 py-1 font-mono text-[12.5px] text-dim transition-colors hover:border-accent hover:text-accent">
+            <button onClick={() => engine.savePatchAs(id, id)} title="save changes" className="rounded-[3px] border border-line px-2.25 py-1 font-mono text-[12.5px] text-dim transition-colors hover:border-accent hover:text-accent">
               save
             </button>
           )}

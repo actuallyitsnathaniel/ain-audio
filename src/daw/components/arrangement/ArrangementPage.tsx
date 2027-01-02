@@ -5,7 +5,7 @@
 // vocabulary (name/mute/solo/vol/pan/preset). The timeline schedules from the
 // engine's arrangement; everything auto-saves to localStorage.
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useRef, useState, useCallback } from "react";
 import { engine } from "../../engine";
 import { useInstrument } from "../../hooks/useInstrument";
 import { useTransport } from "../../hooks/useTransport";
@@ -309,7 +309,6 @@ function TrackFxPanel({ t }: { t: DeepReadonly<ArrTrack> }) {
 }
 
 export function ArrangementPage() {
-  const ins = useInstrument();
   const ses = useSession();
   const tp = useTransport();
   useAinFileLaunch();
@@ -756,27 +755,6 @@ export function ArrangementPage() {
   // own note keys live on its DOM-focused canvas, so they're exclusive by nature; when
   // the timeline takes focus back we blur that canvas so keys can't double-fire.
 
-  // load the track's patch into the shared Instrument (armed / selected MIDI track)
-  useEffect(() => {
-    if (selMidiTrack?.presetId) engine.setSynthPatch(selMidiTrack.presetId);
-  }, [selMidiTrack?.id, selMidiTrack?.presetId]);
-
-  // write Instrument selector changes back onto the live MIDI destination only —
-  // do NOT depend on the track object, or arming another track can clobber its preset
-  // with the previous track's patch in the same effect flush.
-  useEffect(() => {
-    const dest =
-      engine.arrangement.tracks.find(
-        (x) => x.id === engine.armedChannel && x.kind === "midi",
-      ) ||
-      engine.arrangement.tracks.find(
-        (x) => x.id === engine.selTrackId && x.kind === "midi",
-      );
-    if (dest && dest.presetId !== engine.synthPatch)
-      engine.setTrackPreset(dest.id, engine.synthPatch);
-    // (follow-up, audit U4: this "state changed → write it back" effect belongs where the patch
-    // changes, not after a render)
-  }, [ins.patchId]);
 
   const addTrack = (kind: TrackKind) => {
     engine.addTrack(kind);
@@ -1030,7 +1008,7 @@ export function ArrangementPage() {
                 </span>
               </div>
               {sel && <ClipEditor trackId={sel.trackId} clipId={sel.clipId} />}
-              {selMidiTrack && <Instrument />}
+              {selMidiTrack && <Instrument trackId={selMidiTrack.id} />}
               {fxTrack && <TrackFxPanel t={fxTrack} />}
               {fxTrackId === MASTER_ID && (
                 <FxRack hint="master fx — every track sums into this chain · add devices, drag ⠿ to reorder" />

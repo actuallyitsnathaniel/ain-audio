@@ -380,12 +380,17 @@ export interface SessionView {
 /** The instrument for render (useInstrument): the global synth patch, the patch list (and
  * which are built in), the resolved current patch, the computer keyboard's octave / velocity. */
 export interface InstrumentView {
-  patchId: string;
   patches: string[];
   builtin: string[];
-  current: SynthPatch;
   octave: number;
   vel: number;
+}
+
+/** One MIDI track's patch for the Instrument panel (useTrackPatch). */
+export interface TrackPatchView {
+  key: string;
+  builtin: boolean;
+  patch: SynthPatch;
 }
 
 /** Keyboard + grid settings for render (useKeys). */
@@ -685,35 +690,46 @@ class AudioEngine {
     }
   }
 
-  // ── synth patch editing + save/recall (live; the SynthEditor calls these) ──
-  // Deep-merge a partial into the ACTIVE patch. Voices pick it up on the next note
-  // (no live re-voicing of held notes — matches how a hardware synth latches per
-  // note). Persists if the active patch is a user patch. Emits `patch`.
-  updateActivePatch(partial: DeepPartial<SynthPatch>) {
-    const cur = this.patches[this.synthPatch];
+  // ── synth patch editing + save/recall (live; the studio's Instrument panel calls these) ──
+  // The panel edits the TARGET TRACK's patch by key (`trackPatchView(id).key`), never a
+  // global "active" patch — so there is nothing to sync back onto the track afterwards
+  // (audit U4: the two ArrangementPage sync effects, and the disarm race they had).
+  // Deep-merge a partial into patch `key`. Voices pick it up on the next note (no live
+  // re-voicing of held notes — a hardware synth latches per note). Persists user patches.
+  updatePatch(key: string, partial: DeepPartial<SynthPatch>) {
+    const cur = this.patches[key];
     if (!cur) return;
-    this.patches[this.synthPatch] = deepMerge(cur, partial);
-    if (!this.isBuiltinPatch(this.synthPatch)) this.persistUserPatches();
+    this.patches[key] = deepMerge(cur, partial);
+    if (!this.isBuiltinPatch(key)) this.persistUserPatches();
     this.emit("patch");
   }
-  // Save the active patch's current sound under `name` as a user patch, select it.
-  // Saving over a built-in name is disallowed (keeps factory presets pristine).
-  saveUserPatch(name: string): boolean {
+  // Copy patch `from`'s current sound to user patch `name` (same name = save in place).
+  // Saving over a built-in name is disallowed (keeps factory presets pristine). The caller
+  // points whatever should use it at `name` (the panel: `setTrackPreset`).
+  savePatchAs(from: string, name: string): boolean {
     name = name.trim();
-    if (!name || name in BUILTIN_PATCHES) return false;
-    this.patches[name] = structuredClone(this.currentPatch());
-    this.synthPatch = name;
+    const src = this.patches[from];
+    if (!src || !name || name in BUILTIN_PATCHES) return false;
+    if (from !== name) this.patches[name] = structuredClone(src);
     this.persistUserPatches();
     this.emit("patch");
-    this.emit("synth");
     return true;
   }
+  // Delete a user patch. Every track using it moves to the factory fallback in the same
+  // step — otherwise it would resolve to whatever the global patch happens to be.
   deleteUserPatch(name: string) {
     if (this.isBuiltinPatch(name) || !(name in this.patches)) return;
     delete this.patches[name];
-    if (this.synthPatch === name)
-      this.synthPatch = Object.keys(BUILTIN_PATCHES)[0];
+    const fallback = Object.keys(BUILTIN_PATCHES)[0];
+    if (this.synthPatch === name) this.synthPatch = fallback;
+    let moved = false;
+    for (const t of this.arrangement.tracks)
+      if (t.kind === "midi" && t.presetId === name) {
+        t.presetId = fallback;
+        moved = true;
+      }
     this.persistUserPatches();
+    if (moved) this.saveArr();
     this.emit("patch");
     this.emit("synth");
   }
@@ -831,13 +847,20 @@ class AudioEngine {
   instrumentView(): InstrumentView {
     const patches = [...this.synthPatches];
     return {
-      patchId: this.synthPatch,
       patches,
       builtin: patches.filter((id) => this.isBuiltinPatch(id)),
-      current: structuredClone(this.currentPatch()),
       octave: this.midiOctave,
       vel: this.midiVel,
     };
+  }
+  // One MIDI track's patch (useTrackPatch): its key (a legacy preset id normalized) and a
+  // copy of the sound. null for a missing / non-MIDI track or a preset naming nothing.
+  trackPatchView(id: string): TrackPatchView | null {
+    const t = this.findTrack(id);
+    if (!t || t.kind !== "midi") return null;
+    const key = this.patchKey(t.presetId);
+    if (!key) return null;
+    return { key, builtin: this.isBuiltinPatch(key), patch: structuredClone(this.patches[key]) };
   }
   keysView(): KeysView {
     return { midiKeys: this.midiKeys, snapBeats: this.snapBeats, rollSnapBeats: this.rollSnapBeats };
@@ -2045,19 +2068,22 @@ class AudioEngine {
   // `id` is a patch key. For back-compat it also accepts a sampled-preset id →
   // resolves to that preset's seeded patch (by preset name).
   setSynthPatch(id: string) {
-    let key = id;
-    if (!this.patches[key]) {
-      const pr = this.samplePresets.find((p) => p.id === id); // legacy preset-id call
-      if (pr) {
-        if (!(pr.name in this.patches) && pr.zones.length)
-          this.patches[pr.name] = patchFromPreset(pr, pr.id);
-        key = pr.name;
-      }
-    }
-    if (!this.patches[key]) return;
+    const key = this.patchKey(id);
+    if (!key) return;
     this.synthPatch = key;
     this.warmPatch(this.patches[key]);
     this.emit("synth");
+  }
+  // A patch key for `id`: a key as-is, or a legacy sampled-preset id → that preset's
+  // seeded patch (by preset name, seeding it if needed). null if it names nothing.
+  patchKey(id: string | undefined): string | null {
+    if (!id) return null;
+    if (this.patches[id]) return id;
+    const pr = this.samplePresets.find((p) => p.id === id);
+    if (!pr) return null;
+    if (!(pr.name in this.patches) && pr.zones.length)
+      this.patches[pr.name] = patchFromPreset(pr, pr.id);
+    return this.patches[pr.name] ? pr.name : null;
   }
   // decode the sample-source preset a patch references (no-op for osc-only patches)
   private warmPatch(p: SynthPatch) {
@@ -4567,14 +4593,8 @@ class AudioEngine {
   // resolve an instrument id (a patch key OR a legacy sampled-preset id) to a live
   // SynthPatch, seeding a preset-patch on demand. Falls back to the active patch.
   private resolvePatch(id: string | undefined): SynthPatch {
-    if (id && this.patches[id]) return this.patches[id];
-    const pr = id ? this.samplePresets.find((p) => p.id === id) : undefined;
-    if (pr) {
-      if (!(pr.name in this.patches) && pr.zones.length)
-        this.patches[pr.name] = patchFromPreset(pr, pr.id);
-      if (this.patches[pr.name]) return this.patches[pr.name];
-    }
-    return this.currentPatch();
+    const key = this.patchKey(id);
+    return key ? this.patches[key] : this.currentPatch();
   }
 
   // Group a clip's notes into FL-style legato voice runs. A `slide` note that is
